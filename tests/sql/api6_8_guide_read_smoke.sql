@@ -44,6 +44,7 @@ JOIN pg_temp.ci_guide_context c ON c.first_guide_id=g.id;
 
 CREATE TEMP TABLE ci_expected_guide AS
 SELECT investigation_id,source_run_id,first_guide_id FROM pg_temp.ci_guide_context;
+GRANT SELECT ON pg_temp.ci_expected_guide TO oauth_api;
 
 SET SESSION AUTHORIZATION oauth_api;
 
