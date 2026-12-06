@@ -1,0 +1,139 @@
+# API 10 — Explicit same-run resume contract
+
+Status: Phase A.4.1 implementation candidate; pending PostgreSQL 17 CI validation and later A.4.2 contract freeze.
+
+## Frozen public contract
+
+Endpoint:
+
+\`POST /api/v1/investigations/{investigation_id}/runs\`
+
+Request:
+
+\`\`\`json
+{"execution_mode":"resume"}
+\`\`\`
+
+Required header: \`Idempotency-Key\`.
+
+The response retains the existing run identity:
+
+\`\`\`json
+{
+  "investigation_id": "UUID",
+  "run_id": "UUID",
+  "run_number": 1,
+  "execution_mode": "resume",
+  "status": "queued",
+  "created_at": "ISO-8601 timestamp"
+}
+\`\`\`
+
+No public endpoint, event type, table, or callable \`oauth_*\` runtime function is added.
+
+## Database capability added by Migration 004
+
+The existing \`private.oauth_investigation_runs\` table receives:
+
+- \`resume_requests JSONB NOT NULL DEFAULT []\`
+- A JSON-array check constraint.
+- One RLS UPDATE policy for \`oauth_api\`.
+- Column-level SELECT/UPDATE grants for the resume path.
+- An internal BEFORE UPDATE trigger guard.
+
+Each accepted resume record contains exactly:
+
+- \`idempotency_key\`: client-supplied key.
+- \`request_hash\`: SHA-256 hash of the canonical request body.
+- \`response_json\`: the exact six-field public response.
+- \`accepted_at\`: timestamp at which the resume was accepted.
+
+The array is append-only. Previously accepted entries cannot be edited, reordered, removed, or overwritten. Duplicate keys are rejected by the database guard and must be handled as replays by FastAPI.
+
+The API can update only:
+
+- \`execution_mode\`
+- \`status\`
+- \`available_at\`
+- \`completed_at\`
+- \`updated_at\`
+- \`resume_requests\`
+
+It cannot update worker identity, lease timestamps, lease generation, claim count, event sequence, run identity, error details, or protected metadata. The trigger independently checks these invariants.
+
+The five existing callable \`oauth_*\` functions remain unchanged. The new trigger guard is an internal trigger function, not an RPC or API endpoint.
+
+## FastAPI resume transaction
+
+All steps below must run in one PostgreSQL transaction.
+
+1. Validate the exact request model and required \`Idempotency-Key\`. Reject unknown request fields.
+2. Canonicalize the request body and calculate its SHA-256 request hash.
+3. Find the latest run for the investigation and lock that run row with \`SELECT ... FOR UPDATE\`.
+4. Check the idempotency key before checking current run status:
+   - Same key and same hash: return the stored \`response_json\` unchanged.
+   - Same key and different hash: return HTTP 409.
+   - If the key exists in another run-level idempotency record or another resume history entry for this investigation, apply the same hash/replay-or-conflict rule.
+5. Validate resume eligibility:
+   - The selected run is still the latest run.
+   - Its status is \`failed\`.
+   - Its persisted failure is classified \`retryable=true\`.
+   - No unresolved investigation-level or stage-level human review exists.
+   - No other execution is active.
+   - Existing completed stage outputs/artifacts are present and pass the resume validity checks.
+   - The original submitted input and relevant stage configuration still match the persisted execution snapshot.
+6. Construct the exact public response. Append one record to \`resume_requests\`.
+7. Update the same row to \`execution_mode='resume'\`, \`status='queued'\`, \`available_at=now()\`, and \`completed_at=NULL\`. Preserve the existing \`run_id\`, \`run_number\`, attempt history, stage history, event sequence, and prior resume records.
+8. Commit. Return the persisted response.
+9. The existing worker claim function claims the queued run, rotates its lease generation, and continues the same run. New stage attempts receive new stage-run records. The worker emits the existing \`investigation.started\` event with \`execution_mode='resume'\`; no new event type is introduced.
+
+The partial unique index on active runs is the final database protection against two competing executions. The row lock serializes requests against the same run. A losing incompatible transition returns HTTP 409.
+
+## Database-enforced safeguards
+
+Migration 004 independently rejects:
+
+- Any API update that does not append exactly one resume record.
+- A transition other than failed → queued with \`execution_mode='resume'\`.
+- A failure not classified as retryable.
+- A run that is not the latest run for its investigation.
+- Any unresolved review.
+- Changes to prior resume history.
+- Reuse of an idempotency key already present in this investigation's run or resume history.
+- A response that does not match the run identity and frozen public response shape.
+- Changes to worker-owned or protected run fields.
+
+RLS and column grants restrict the API role. The trigger is an additional integrity guard, not a replacement for RLS.
+
+## Retry remains distinct
+
+\`execution_mode='retry'\` continues to create a new run with a new \`run_id\`. The prior run remains unchanged. The existing run INSERT grant, per-investigation idempotency uniqueness, run-number uniqueness, and one-active-run index support this path. FastAPI must serialize run-number allocation by locking the current latest run before inserting.
+
+## Eligibility interpretation to freeze in A.4.2
+
+The source contracts distinguish explicit resume, automatic expired-lease recovery, and human-review resumption. They do not unambiguously map every run status to API 10 eligibility. The implementation candidate uses:
+
+| Existing state | API 10 resume handling |
+|---|---|
+| \`failed\` with \`last_error.retryable=true\`, latest run, no pending review | Eligible, subject to artifact/input validation |
+| \`failed\` with \`retryable=false\` or missing classification | Reject |
+| \`running\` with a valid lease | Reject; already executing |
+| \`running\` with an expired lease | Existing worker claim function reclaims automatically; no API transition |
+| \`needs_review\` with pending review | Reject; use API 9 |
+| \`needs_review\` after review response | Existing review-resumption marker and worker claim path |
+| \`partial\` | Use explicit retry if otherwise eligible; do not convert the same run to resume |
+| \`completed\` or \`cancelled\` | Reject |
+
+This status mapping is a proposed implementation rule and must be explicitly frozen during A.4.2.
+
+## Remaining application-level requirement
+
+The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The exact fingerprint fields and comparison algorithm remain an A.4.2 contract item; no assumption should be treated as already implemented.
+
+## Validation and deployment boundary
+
+- Migration 003 remains unchanged.
+- Migration 004 must run only after Migration 003 in the disposable PostgreSQL 17 validation workflow.
+- The workflow applies Migration 004, runs schema/security assertions, API 10 smoke tests, concurrency tests, existing runtime tests, then rolls back Migration 004 before Migration 003.
+- No shared Supabase project has been modified.
+- Do not apply Migration 004 to the shared Supabase project until the CI workflow passes and the migration is reviewed.
