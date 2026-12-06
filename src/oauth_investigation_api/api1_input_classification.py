@@ -123,7 +123,8 @@ def classify_application_input(value: str) -> ApplicationInputClassification:
 
     Outer whitespace is ignored for classification/parsing, while callers retain
     the exact original value for submitted_input persistence and idempotency.
-    Any explicit URI scheme other than HTTPS is rejected rather than fetched.
+    Known non-HTTPS URI schemes and other scheme:// forms are rejected rather
+    than fetched. An ordinary colon-bearing application name remains a name.
     """
     candidate = value.strip()
     if not candidate:
@@ -150,7 +151,3 @@ def classify_application_input(value: str) -> ApplicationInputClassification:
         raise ValueError("Only explicitly supplied HTTPS URLs are supported")
 
     return ApplicationInputClassification(kind="name")
-    return ApplicationInputClassification(
-        kind="url",
-        normalized_url=normalized_url,
-    )
