@@ -1,6 +1,6 @@
 # Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11 health/version/exposure policy, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix, the rate-limit/HTTP 429 policy, the production CORS/browser-origin policy, and request body/query resource limits**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping, the conservative API 5 public event projection, and API 11's installed-package-metadata version source plus public minimal health endpoint. These decisions are frozen in this document and the linked detailed contracts. Phase A.4.2 remains open because operational/security defaults and final cross-contract verification remain unresolved. On 2026-12-07, the user explicitly approved safe deferral of unrecovered event payload schemas: preserve existing Migration 003 validation, do not invent missing semantic fields, and define/test producer schemas against actual FastAPI/worker call sites when those producers are implemented. The user also approved the operational rate limits in §2.1 of `docs/operational_security_policy_proposal.md` and HTTP 429 `rate_limited` with a bounded `Retry-After` header; enforcement is not yet configured or implemented.
+Status: **Operational/security policy baseline approved on 2026-12-07, with capacity and platform-retention verification explicitly deferred.** Approval is recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11 health/version/exposure policy, API 10 eligibility and deterministic compatibility/reuse, the stable error-code registry and endpoint HTTP status matrix, rate limits/HTTP 429, production CORS/browser-origin policy, request body/query limits, timeout budgets, the worker concurrency baseline, secrets provisioning/rotation, structured logging/30-day ordinary-log retention target, and synthetic-only public prototype data restrictions. The exact worker replica count and queue saturation cap are deferred pending Railway capacity inspection and synthetic load testing. Actual Railway log-retention capabilities and telemetry destination are deferred pending verification. Implementation and runtime tests remain outstanding.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -487,38 +487,50 @@ All domain writes and corresponding events are transactionally coupled.
 
 ## 15. Security and operational constraints
 
-Frozen:
-- Public prototype/history access; no user-level ownership model.
-- Dedicated API and worker database roles; no browser exposure of DB credentials.
+**Approved policy baseline (2026-12-07)**
+
+- Public prototype/history access remains in place; only synthetic/demo data may be submitted until an authentication and per-user ownership model exists. Guide JSON and investigation history must be treated as public.
+- Dedicated API and worker database roles; no browser exposure of DB credentials; never use Supabase `service_role`.
 - Worker lease capability fencing; no direct event/guide writes.
-- Public read projections must omit worker identity, lease secrets, capability digest, idempotency hashes, raw internal error JSON and unsafe event metadata.
+- Public read projections omit worker identity, lease secrets, capability digest, idempotency hashes, raw internal error JSON and unsafe event metadata.
 - Bound SQL parameters; no dynamic SQL built from user input.
 - No secrets in logs/events/guide JSON.
-- Use synthetic test data in CI.
+- Rate limits/HTTP 429, exact CORS origins, request/query resource limits, database/API/provider/browser/worker timeout budgets, one-run-per-worker-process concurrency baseline, secrets provisioning/90-day routine rotation, structured redacted logging with a 30-day ordinary-log retention target, and synthetic-only prototype data restrictions are approved in `docs/operational_security_policy_proposal.md`.
 
-Not yet frozen and must be decided before implementation:
-- Ingress/WAF rate-limit enforcement and monitoring configuration (policy thresholds and HTTP 429 contract are approved, but no enforcement is configured).
-- FastAPI/ingress CORS configuration and origin/preflight tests (the exact production and WeWeb editor origins are approved in `docs/operational_security_policy_proposal.md`, but enforcement is not configured).
+**Implementation/configuration still outstanding**
 
-- Request body/query resource limits are approved: API 1 8 KiB body; APIs 9/10 16 KiB JSON body; API 2 `q` 200 UTF-8 characters; API 2/7 cursor 2 KiB and aggregate query string 4 KiB. API 5 pagination and API 2's unbounded default result behavior are unchanged. FastAPI enforcement and boundary tests remain outstanding.
-- API/worker database connection pool sizes and statement/transaction timeouts.
-- Provider/browser timeouts, retry/backoff budgets and maximum concurrent investigations.
-- Secrets provisioning/rotation and Railway environment-variable ownership.
-- Log retention/redaction and trace correlation policy.
-- Whether source excerpts and browser artifacts require additional public-read redaction.
+- Ingress/WAF rate-limit enforcement and monitoring.
+- FastAPI/ingress CORS configuration and actual browser preflight/origin tests.
+- Request body/query size enforcement and boundary tests.
+- Database connection/lock/statement/transaction timeouts and API deadlines.
+- Worker lease, provider retry, browser and overall-run timeout enforcement/tests.
+- Worker implementation of one claimed run at a time per process and concurrency/lease-fencing tests.
+- Railway secrets provisioning, separate `oauth_api`/`oauth_worker` credential setup, and tested rotation procedure.
+- Structured log/telemetry implementation, redaction tests, access controls and 30-day retention configuration.
+- WeWeb warnings and UI guardrails for synthetic/demo-only data.
 
-These are security/operational decisions, not reasons to add tables/endpoints. Do not silently invent defaults. The rate-limit thresholds and 429 response are approved, but ingress/WAF enforcement remains a separate implementation/configuration task.
+**Explicitly deferred pending verification**
+
+- Exact worker replica count and global queue saturation threshold. Do not assume two replicas or configure the previously suggested >100 queued threshold until Railway plan/resource limits and synthetic load tests establish safe capacity.
+- Actual Railway log-retention/availability capability and final telemetry destination. The 30-day ordinary-log target is approved, but do not configure or claim platform retention until verified.
+- Any future source-excerpt/browser-artifact public-read policy expansion must be separately reviewed; the already-approved API 5 event projection does not make the whole public read model private.
+
+No operational approval introduces a table, callable function, endpoint, event type, investigation stage or event-envelope field.
 
 ## 16. Explicit unresolved items for Phase A.4.2 closure
 
-1. API 1 URL validation/SSRF and input/resource limits are approved and documented in the detailed API 1 contract; implementation and adversarial runtime tests remain outstanding.
-2. The stable error-code registry and endpoint-by-endpoint HTTP status matrices are approved and documented in `docs/error_registry_http_status_matrix.md`; implementation-level mapping and tests remain outstanding.
-3. The source-grounded 38-event inventory is documented in `docs/event_payload_contract_matrix.md`. It identifies the exact 18 event types with non-empty required-key arrays and the 20 event types with empty required-key arrays, plus the additional SQL checks. This is an accurate baseline, not a claim that all 38 persisted payload schemas are complete. The 20 event types' semantic schemas and several nested field schemas remain unrecovered; the repository has no FastAPI/worker producer call sites. User-approved safe deferral recorded 2026-12-07 in `docs/event_payload_contract_matrix.md`: retain current SQL checks and recover/validate producer schemas against actual producer code when implemented. Do not claim the missing semantic schemas are complete.
-4. Review and approve the remaining operational/security recommendations in `docs/operational_security_policy_proposal.md`. Rate limits/HTTP 429, CORS origins and request/query resource limits are approved and recorded; ingress/WAF enforcement, FastAPI CORS configuration and resource-limit enforcement/tests remain outstanding.
-5. API 5 public projection/redaction policy is approved and documented in `docs/api5_run_event_history_redaction_contract.md`; FastAPI serializer/repository implementation and the 32 mandatory redaction/leakage tests remain outstanding.
-6. API 11's installed-package-metadata version source and public minimal health endpoint exposure policy are approved and documented in `docs/api11_health_version_exposure_contract.md`; route implementation, package metadata and Railway deployment healthcheck configuration remain outstanding.
-7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; the deterministic input/artifact compatibility fingerprint and reuse algorithm is user-approved and documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime tests remain outstanding.
-8. Reconcile API-to-database mappings and endpoint status/error handling against the exact SQL grants, RLS policies, views, function signatures and transaction boundaries.
+1. API 1 URL validation/SSRF and input/resource limits are approved and documented; implementation and adversarial runtime tests remain outstanding.
+2. The stable error-code registry and endpoint HTTP status matrices are approved; implementation-level mapping and tests remain outstanding.
+3. The source-grounded 38-event persisted payload baseline is documented. User-approved safe deferral of unrecovered semantic schemas remains in force: retain current Migration 003 checks, do not invent fields or tighten SQL validation, and define/test producer schemas against actual producer implementations before enabling those paths.
+4. API 5 public projection/redaction policy is approved; serializer/repository implementation and mandatory redaction/leakage tests remain outstanding.
+5. API 11 version-source, response, exposure and readiness policy is approved; route implementation, package metadata and Railway deployment healthcheck configuration remain outstanding.
+6. API 10 deterministic compatibility fingerprint/reuse algorithm is approved and documented; implementation and runtime tests remain outstanding.
+7. Operational/security policy is approved as documented. Implementation and tests for ingress/WAF, CORS, request/query limits, timeout budgets, worker per-process concurrency, secrets provisioning/rotation, structured logging/redaction/retention and synthetic-only UI warnings remain outstanding.
+8. **Deferred capacity decision:** verify Railway plan/resources and run synthetic load tests before selecting worker replica count or global queue saturation threshold. The suggested >100 queued threshold is not approved.
+9. **Deferred telemetry-platform decision:** verify Railway log retention/availability and select the telemetry destination before configuring the approved 30-day ordinary-log retention target.
+10. Final cross-check against SQL grants, RLS, views, function signatures and transaction boundaries.
+
+These remaining items do not change the approved policy baseline. Phase A.4.2 must not be marked frozen until the implementation-contract cross-check is complete and each remaining implementation gate is either tested or explicitly deferred with safe constraints.
 
 ## 17. Validation and implementation gate
 
