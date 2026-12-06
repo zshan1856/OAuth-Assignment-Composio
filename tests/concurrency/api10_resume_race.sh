@@ -93,7 +93,13 @@ sleep 0.2
 ) & pid_b=$!
 
 wait "$pid_a"
-wait "$pid_b"
+if ! wait "$pid_b"; then
+  if ! grep -q "resume rejected: invalid run state transition" "$tmp_dir/b.err"; then
+    echo "FAIL: concurrent request failed for an unexpected reason"
+    cat "$tmp_dir/b.err"
+    exit 1
+  fi
+fi
 
 # The row is now committed. Assert that exactly one request was recorded.
 accepted_count="$(psql -X -qAt -v ON_ERROR_STOP=1 -c \
