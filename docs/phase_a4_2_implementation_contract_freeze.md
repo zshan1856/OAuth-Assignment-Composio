@@ -339,7 +339,7 @@ Frozen decisions: `after_sequence` defaults to 0; `limit` defaults to 100 and is
 
 Route: `GET /api/v1/health`. No request body, query parameters or idempotency header.
 
-Proposed healthy response (HTTP 200):
+Approved healthy response (HTTP 200):
 
 ```json
 {
@@ -350,9 +350,9 @@ Proposed healthy response (HTTP 200):
 }
 ```
 
-Proposed unhealthy response: HTTP 503 using the shared error envelope, with a safe non-sensitive readiness error. The health route must not disclose environment variables, hostnames, database connection strings, provider credentials, exception text or dependency internals.
+Approved unhealthy response: HTTP 503 using the shared error envelope, with a generic safe readiness error. The health route must not disclose environment variables, hostnames, database connection strings, provider credentials, exception text or dependency internals.
 
-Proposed check scope:
+Approved check scope:
 - Liveness: API process/event loop is responsive.
 - Readiness: required configuration is present and a lightweight PostgreSQL connectivity check succeeds.
 - Do not call OpenAI or launch Playwright as part of health; those are external execution dependencies and should not make the API liveness probe slow.
@@ -503,7 +503,6 @@ Not yet frozen and must be decided before implementation:
 - Provider/browser timeouts, retry/backoff budgets and maximum concurrent investigations.
 - Secrets provisioning/rotation and Railway environment-variable ownership.
 - Log retention/redaction and trace correlation policy.
-
 - Whether source excerpts and browser artifacts require additional public-read redaction.
 
 These are security/operational decisions, not reasons to add tables/endpoints. Do not silently invent defaults.
