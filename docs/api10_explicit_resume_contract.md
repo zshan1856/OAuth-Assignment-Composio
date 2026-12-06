@@ -1,6 +1,6 @@
 # API 10 — Explicit same-run resume contract
 
-Status: Phase A.4.1 Blocker 1 database/API contract candidate. Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45. The remaining A.4.2 approval items are the exact resume eligibility mapping and stage artifact/input compatibility fingerprint/reuse algorithm. No shared Supabase database was changed.
+Status: Phase A.4.1 Blocker 1 database/API contract candidate. Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45. The user approved the resume eligibility mapping in Phase A.4.2 on 2026-12-07; that mapping is frozen below. The stage artifact/input compatibility fingerprint and reuse algorithm remain application-level implementation details to specify and test. No shared Supabase database was changed.
 
 ## Frozen public contract
 
@@ -109,7 +109,7 @@ RLS and column grants restrict the API role. The trigger is an additional integr
 
 \`execution_mode='retry'\` continues to create a new run with a new \`run_id\`. The prior run remains unchanged. The existing run INSERT grant, per-investigation idempotency uniqueness, run-number uniqueness, and one-active-run index support this path. FastAPI must serialize run-number allocation by locking the current latest run before inserting.
 
-## Eligibility interpretation to freeze in A.4.2
+## Approved eligibility mapping (user approval recorded 2026-12-07)
 
 The source contracts distinguish explicit resume, automatic expired-lease recovery, and human-review resumption. They do not unambiguously map every run status to API 10 eligibility. The implementation candidate uses:
 
@@ -124,11 +124,11 @@ The source contracts distinguish explicit resume, automatic expired-lease recove
 | \`partial\` | Use explicit retry if otherwise eligible; do not convert the same run to resume |
 | \`completed\` or \`cancelled\` | Reject |
 
-This status mapping is a proposed implementation rule and must be explicitly frozen during A.4.2.
+This status mapping is approved and frozen. A failed run is eligible for same-run resume only when it is the latest run, `last_error.retryable=true`, no unresolved review exists, and the input/artifact compatibility checks pass. Expired leases are recovered by the worker claim path, human review uses API 9 and its existing continuation path, and partial runs use retry rather than same-run resume.
 
 ## Remaining application-level requirement
 
-The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The exact fingerprint fields and comparison algorithm remain an A.4.2 contract item; no assumption should be treated as already implemented.
+The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The exact fingerprint fields and comparison algorithm remain to be specified and tested before implementation; approval of the eligibility rules does not mean this compatibility algorithm has already been designed or implemented.
 
 ## Validation and deployment boundary
 
