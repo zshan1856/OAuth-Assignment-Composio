@@ -183,7 +183,7 @@ BEGIN
   SELECT investigation_id,review_id INTO v_investigation,v_review FROM pg_temp.ci_review_context;
   BEGIN
     PERFORM * FROM private.oauth_respond_to_review(
-      :'investigation_id'::uuid,:'review_id'::uuid,'complete',
+      v_investigation,v_review,'complete',
       '{"resolution":"selected_option","decision":"write","submitted_inputs":{"scope":"write"},"resolution_summary":"CI selected write access."}'::jsonb,
       'ci-review-invalid-option',repeat('d',64)
     );
