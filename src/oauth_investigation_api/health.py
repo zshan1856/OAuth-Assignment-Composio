@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 
+import psycopg
+
 from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -34,7 +36,7 @@ async def health(request: Request) -> dict[str, str]:
             connect_timeout_seconds=settings.database_connect_timeout_seconds,
             statement_timeout_ms=settings.database_statement_timeout_ms,
         )
-    except Exception:
+    except psycopg.Error:
         database_ready = False
 
     if not database_ready:
