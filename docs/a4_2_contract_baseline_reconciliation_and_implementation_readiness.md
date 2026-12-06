@@ -19,7 +19,14 @@ These are different states:
 | **A.5 planning prepared** | Test architecture, fixtures, validation plans and release gates are documented | A.5.1–A.5.6 planning documents exist |
 | **A.5 runtime validation passed** | The actual API, worker, browser, artifact and E2E paths have been implemented and tested with appropriate evidence | **Not demonstrated** |
 
-The A.5 plans can be prepared before A.4.2 implementation closure. Their presence is not evidence that runtime tests have passed.
+The A.5.1–A.5.6 planning documents have already been drafted in the repository. However, the source A.4.2 contract §17 states that the A.4.2 closure requirements must be met before Phase A.5 testing strategy begins. This creates a sequencing distinction that must not be silently reinterpreted:
+
+- Treat the existing A.5.1–A.5.6 documents as preparatory planning/reference drafts until A.4.2 is formally frozen.
+- Do not represent formal A.5 execution or its runtime validation programme as started merely because those documents exist.
+- A.4.2 still requires its own implementation and closure evidence (including the specific runtime/security tests listed in §4) before it can be frozen.
+- After A.4.2 closure is reviewed and accepted, proceed with formal A.5 test execution using the prepared A.5 documents.
+
+This preserves the explicit A.4.2 §17 gate while acknowledging the planning work already present in the repository.
 
 **Recommended working rule:** Implement against the approved contract baseline, preserve all existing closure criteria, and keep A.4.2 formally open until its required implementation and evidence are complete.
 
