@@ -140,6 +140,10 @@ class Api1InputClassificationTests(unittest.TestCase):
         result = classify_application_input("https://bücher.de")
         self.assertEqual(result.normalized_url, "https://xn--bcher-kva.de/")
 
+    def test_idna_uses_nontransitional_idna2008_mapping(self):
+        result = classify_application_input("https://faß.de")
+        self.assertEqual(result.normalized_url, "https://xn--fa-hia.de/")
+
     def test_preserves_original_submitted_value_separately(self):
         submitted = "  HTTPS://Example.COM:443/path#fragment  "
         request = InvestigationCreateRequest.model_validate(
