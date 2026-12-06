@@ -1,6 +1,6 @@
 # Phase A.4.2 — Operational and Security Policy Proposal
 
-Status: **Draft recommendations — not approved.** Prepared to close the remaining operational/security decisions in the Phase A.4.2 master contract. All numeric values below are proposed starting defaults, not facts recovered from the repository or settings already configured in Railway/WeWeb/Supabase.
+Status: **Partially approved on 2026-12-07.** Section 2.1 rate-limit thresholds and the addition of HTTP 429 `rate_limited` are user-approved. All other recommendations remain drafts; their numeric values are not facts recovered from the repository or settings already configured in Railway/WeWeb/Supabase.
 
 This proposal preserves the approved nine-table, five-callable-function, eleven-API-operation, nine-stage, 38-event and 14-field persisted event-envelope architecture. It does not authorize a new table, database function, endpoint, deployment or shared Supabase change.
 
@@ -19,7 +19,7 @@ This proposal preserves the approved nine-table, five-callable-function, eleven-
 
 ### 2.1 Rate limiting and abuse protection
 
-**Recommendation**
+**Approved policy (2026-12-07)**
 - Enforce limits at the public ingress/WAF layer, not with per-process FastAPI memory counters.
 - Use route-specific token buckets keyed by source IP and route; additionally scope API 9/10 limits by review/investigation identifier.
 - Suggested initial thresholds:
@@ -31,9 +31,14 @@ This proposal preserves the approved nine-table, five-callable-function, eleven-
 - Add a global queue saturation guard. Suggested starting threshold: reject new work when more than 100 investigations are queued, using existing `service_unavailable` / HTTP 503 with a bounded retry hint. Confirm actual worker capacity before enabling this threshold.
 - Do not store raw client IPs in domain tables. If abuse analysis needs correlation, use a keyed HMAC with a short rotation window in ingress telemetry.
 
-**Contract dependency requiring explicit approval**
-- The approved error registry currently has no HTTP 429 code and its general rule says 4xx responses are non-retryable. A standards-aligned rate-limit response would need a new `rate_limited` code, HTTP 429, `retryable=true`, and a bounded `Retry-After` policy. This is a deliberate change to the approved error registry/status matrix and must be approved before use.
-- Do not silently return an undocumented 429. If the registry is not changed, the ingress must not expose a separate 429 response that contradicts the API contract; alternatively, hold public POST exposure until a coherent policy is approved.
+**Approved HTTP contract change (2026-12-07)**
+- Add stable code `rate_limited`, HTTP 429, `retryable=true`, to the shared registry and endpoint matrix for APIs 1–11.
+- Return an integer `Retry-After` header bounded from 1 to 3,600 seconds. The shared five-field error envelope remains unchanged; the header is not a new envelope field.
+- Ingress-generated 429 responses must use the same five-field error envelope and request-ID convention as FastAPI responses.
+- This approval records policy only. It does not configure WAF/ingress rules or implement enforcement.
+
+**Not included in this approval**
+- The suggested global queue saturation threshold (>100 queued) remains unapproved and must be validated against actual worker capacity. Do not treat it as a rate limit or configure it based on this approval.
 
 ### 2.2 CORS and browser origin policy
 
@@ -144,7 +149,7 @@ This is a release-safety constraint, not a replacement for a future authenticati
 
 The following decisions materially affect API behavior or production exposure and should not be silently frozen:
 
-1. **Rate limiting:** approve the proposed route thresholds and decide whether to add the new `rate_limited` / HTTP 429 response to the shared error registry and endpoint matrix.
+1. **Rate limiting:** approved on 2026-12-07. Route thresholds and HTTP 429 `rate_limited` are frozen in `docs/error_registry_http_status_matrix.md`; enforcement remains unconfigured/unimplemented.
 2. **CORS:** provide exact production WeWeb origin(s); decide whether any preview origin is allowed.
 3. **Resource limits:** approve 16 KiB write-body cap for APIs 9/10 and the proposed API 2/7 query limits.
 4. **Timeouts:** approve the database/API/provider/browser starting budgets or specify alternatives.
@@ -155,7 +160,7 @@ The following decisions materially affect API behavior or production exposure an
 
 ## 4. Safe implementation gate
 
-Until these decisions are approved and configured:
+Until the remaining decisions are approved and configured:
 - Do not expose public creation/review/resume endpoints to unrestricted production traffic.
 - Do not accept confidential or production account data.
 - Do not assume CORS is an authentication or abuse-protection mechanism.
