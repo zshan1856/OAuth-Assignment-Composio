@@ -163,7 +163,7 @@ The 11 approved route slots are unchanged:
 | 7 | `GET /api/v1/investigations/{investigation_id}/guide-versions` | Published guide version history | Approved in Blocker 4 |
 | 8 | `GET /api/v1/guide-versions/{guide_version_id}` | Exact published guide JSON | Approved in Blocker 4 |
 | 9 | `POST /api/v1/investigations/{investigation_id}/reviews/{review_id}/response` | Complete/dismiss human review | Approved in Blocker 3 |
-| 10 | `POST /api/v1/investigations/{investigation_id}/runs` | Explicit resume or retry | Database contract and eligibility rules approved; exact compatibility fingerprint remains to be specified |
+| 10 | `POST /api/v1/investigations/{investigation_id}/runs` | Explicit resume or retry | Database/API contract, eligibility and deterministic compatibility/reuse algorithm approved; implementation and runtime tests outstanding |
 | 11 | `GET /api/v1/health` | API liveness/readiness | Approved: installed package metadata version; public minimal endpoint; detailed contract in `docs/api11_health_version_exposure_contract.md` |
 
 No API is implemented yet. API 4, API 5 (including its 14-field public projection and redaction policy) and API 11 have approved response/behaviour contracts; this does not mean the API services have been implemented.
@@ -187,7 +187,7 @@ Same key + same canonical request hash returns the exact stored creation-time re
 
 The worker's existing `application_resolution` stage establishes identity, creates/reuses the canonical application, and links the investigation. Ambiguous identity uses the existing `application_identity` human-review path. Verified identity key uniqueness protects canonical duplicates; fuzzy name alone is not proof.
 
-The approved input and outbound-fetch policy is specified in `docs/api1_application_identity_contract.md` under **Approved input, URL normalization and SSRF policy**. It freezes: `application_input` at 2,048 characters; `scenario_description` at 4,000 characters; API 1 JSON body at 8 KiB; explicit HTTPS-only fetchable URLs; rejection of explicit HTTP, other schemes, user information, IP-literal hosts and non-443 ports; scheme-less input treated as an application name; DNS validation of all answers; connection pinning to validated addresses; per-hop redirect validation (maximum five); browser-wide egress enforcement; 15-second request timeout; 60-second source-fetch budget; 10 MiB response limit; supported-content-type allowlisting; and sanitized error/log handling. These are contract requirements, not implemented runtime controls. The stable literal 4xx error-code catalogue remains unresolved.
+The approved input and outbound-fetch policy is specified in `docs/api1_application_identity_contract.md` under **Approved input, URL normalization and SSRF policy**. It freezes: `application_input` at 2,048 characters; `scenario_description` at 4,000 characters; API 1 JSON body at 8 KiB; explicit HTTPS-only fetchable URLs; rejection of explicit HTTP, other schemes, user information, IP-literal hosts and non-443 ports; scheme-less input treated as an application name; DNS validation of all answers; connection pinning to validated addresses; per-hop redirect validation (maximum five); browser-wide egress enforcement; 15-second request timeout; 60-second source-fetch budget; 10 MiB response limit; supported-content-type allowlisting; and sanitized error/log handling. These are approved contract requirements, not implemented runtime controls. Public request-time validation and URL-policy errors use the approved `validation_error` / HTTP 422 mapping in `docs/error_registry_http_status_matrix.md`.
 
 ### 5.2 API 9 — Review response
 
@@ -213,7 +213,7 @@ Response has exactly six fields: `investigation_id`, `run_id`, `run_number`, `ex
 
 **Resume:** reuses the same latest run UUID and run number, preserves stage/event history, appends one immutable resume request record, transitions an eligible failed run to queued with mode resume, and reuses only completed stage outputs/artifacts that pass input/configuration compatibility checks. New stage attempts are created for work that must run again. Worker claim rotates lease generation/capability.
 
-**Retry:** creates a new run UUID and incremented run number; preserves prior run history; may reuse only independently validated compatible artifacts. Run-number allocation is serialized by locking the current latest run. At most one active run per investigation remains enforced by the partial unique index.
+**Retry:** creates a new run UUID and incremented run number; preserves prior run history; starts the nine-stage pipeline fresh and performs no cross-run reuse of stage outputs, stage-run records, source/evidence/test rows or artifact references in v1. Run-number allocation is serialized by locking the current latest run. At most one active run per investigation remains enforced by the partial unique index. This is the approved API 10 compatibility contract.
 
 Idempotency: same key + same canonical body hash replays exact stored response; same key + different hash returns 409. Resume records are append-only in `resume_requests`; retry uses the run idempotency columns. One active run per investigation is protected transactionally and by the database index. Human review cannot be bypassed.
 
@@ -230,7 +230,7 @@ Idempotency: same key + same canonical body hash replays exact stored response; 
 | `partial` | Proposed: use retry, not same-run resume |
 | `completed` or `cancelled` | Reject |
 
-Frozen eligibility rules: only a latest `failed` run with `last_error.retryable=true`, no unresolved review, and valid compatible artifacts/input snapshot is eligible for same-run resume. A missing/false retryable classification is not eligible. Valid-lease `running` runs are rejected; expired leases are recovered by the worker claim path. Pending review is handled through API 9; post-review continuation uses the existing review-resumption marker/worker claim path. `partial` uses retry, not same-run resume. `completed` and `cancelled` runs are rejected. Remaining implementation details: exact HTTP success status, stable error-code literals, compatibility fingerprint fields/algorithm, and the deterministic compatible-artifact reuse algorithm.
+Frozen eligibility rules: only a latest `failed` run with `last_error.retryable=true`, no unresolved review, and valid compatible artifacts/input snapshot is eligible for same-run resume. A missing/false retryable classification is not eligible. Valid-lease `running` runs are rejected; expired leases are recovered by the worker claim path. Pending review is handled through API 9; post-review continuation uses the existing review-resumption marker/worker claim path. `partial` uses retry, not same-run resume. `completed` and `cancelled` runs are rejected. Successful accepted resume/retry requests return HTTP 202; stable public error codes are frozen in `docs/error_registry_http_status_matrix.md`; deterministic fingerprints, stage dependencies, artifact integrity, freshness, browser repeatability and publication reconciliation are approved in `docs/api10_resume_compatibility_and_artifact_reuse.md`. Their implementation and runtime tests remain outstanding.
 
 ## 6. API 4 — Latest run read (approved contract)
 
@@ -438,7 +438,7 @@ The shared public error envelope and approved stable code catalogue are defined 
 | 7 Guide history | Read version summaries | `oauth_investigations`, `oauth_guide_versions`, `oauth_investigation_stage_runs` |
 | 8 Exact guide | Read immutable JSON | `oauth_guide_versions`, `oauth_investigation_stage_runs` |
 | 9 Review response | Write review state, response snapshot and event | `oauth_respond_to_review`, `oauth_investigation_runs`, `oauth_investigation_stage_runs`, `oauth_investigation_events` |
-| 10 Resume/retry | Write same run or create new run | `oauth_investigations`, `oauth_investigation_runs`, `oauth_investigation_stage_runs`, review state, `oauth_events` as read source for history |
+| 10 Resume/retry | Write same run or create new run | `oauth_investigations`, `oauth_investigation_runs` (including `resume_requests`), `oauth_investigation_stage_runs`, and the `oauth_investigation_run_review_state` view for investigation-level pending-review state |
 | 11 Health | Process/config/DB readiness only | No domain table or callable function; optional read-only DB connectivity probe |
 
 Worker domain writes:
