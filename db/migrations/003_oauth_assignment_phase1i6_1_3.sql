@@ -1247,9 +1247,9 @@ BEGIN
           AND (s.started_at IS NOT NULL OR v_type='stage.skipped') AND s.status IS NULL) THEN
         RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='stage terminal event does not match a started, non-terminal stage attempt';
       END IF;
-      IF v_payload->>'stage_status' IS DISTINCT FROM CASE v_type
+      IF v_payload->>'stage_status' IS DISTINCT FROM (CASE v_type
         WHEN 'stage.completed' THEN 'completed' WHEN 'stage.needs_review' THEN 'needs_review'
-        WHEN 'stage.blocked' THEN 'blocked' WHEN 'stage.failed' THEN 'failed' WHEN 'stage.skipped' THEN 'skipped' END THEN
+        WHEN 'stage.blocked' THEN 'blocked' WHEN 'stage.failed' THEN 'failed' WHEN 'stage.skipped' THEN 'skipped' END) THEN
         RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='stage_status does not match terminal event type';
       END IF;
       UPDATE private.oauth_investigation_stage_runs s SET
