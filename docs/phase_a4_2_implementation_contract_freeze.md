@@ -515,7 +515,7 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
 5. API 5 public projection/redaction policy is approved and documented in `docs/api5_run_event_history_redaction_contract.md`; FastAPI serializer/repository implementation and the 32 mandatory redaction/leakage tests remain outstanding.
 6. API 11's installed-package-metadata version source and public minimal health endpoint exposure policy are approved and documented in `docs/api11_health_version_exposure_contract.md`; route implementation, package metadata and Railway deployment healthcheck configuration remain outstanding.
-7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; the deterministic input/artifact compatibility fingerprint and reuse algorithm is proposed in `docs/api10_resume_compatibility_and_artifact_reuse.md` and awaits explicit approval before implementation.
+7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; the deterministic input/artifact compatibility fingerprint and reuse algorithm is user-approved and documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime tests remain outstanding.
 8. Reconcile API-to-database mappings and endpoint status/error handling against the exact SQL grants, RLS policies, views, function signatures and transaction boundaries.
 
 ## 17. Validation and implementation gate
@@ -538,6 +538,7 @@ Only after the above may Phase A.4.2 be marked **FROZEN** and Phase A.5 testing 
 - `docs/api9_review_input_validation_contract.md`
 - `docs/api10_explicit_resume_contract.md`
 - `docs/api10_resume_compatibility_and_artifact_reuse.md`
+- `docs/api10_compatibility_implementation_test_plan.md`
 - `docs/error_registry_http_status_matrix.md`
 - `docs/api11_health_version_exposure_contract.md`
 - `db/migrations/003_oauth_assignment_phase1i6_1_3.sql`
