@@ -1,6 +1,6 @@
 # API 1 — Application identity resolution contract
 
-Status: Phase A.4.1 Blocker 2 approved contract. This is a contract and test candidate; it does not change Migration 003 or any deployed database.
+Status: Phase A.4.1 Blocker 2 approved contract. Migration 005 adds the narrow generated-ID INSERT grants required by this contract. The migration and API 1 smoke test passed in disposable PostgreSQL 17 CI (Run #45); no shared Supabase database was changed.
 
 ## Decision
 
@@ -31,7 +31,7 @@ Creation, initial run insertion, and the exact response snapshot are one databas
 - Same `Idempotency-Key` and same canonical request hash: replay the exact persisted response, including `application_id: null`, even if the worker has resolved the application since the original request.
 - Same key and different request hash: HTTP 409.
 - Concurrent submissions with the same key: the unique investigation idempotency index is authoritative. The losing transaction reloads the persisted row and applies the same replay/hash comparison.
-- The API response is a creation-time snapshot; it is not rewritten after background identity resolution. To persist that exact response atomically, FastAPI must generate the investigation and initial run UUIDs before insertion and include them in the INSERT statements. Migration 003 currently does not grant `oauth_api` INSERT privilege on either table's `id` column. This is a separate API 1 permission gap; the contract is not implementation-ready until the narrow `id` column grants are approved and validated.
+- The API response is a creation-time snapshot; it is not rewritten after background identity resolution. To persist that exact response atomically, FastAPI generates the investigation and initial run UUIDs before insertion and includes them in the INSERT statements. Migration 005 grants `oauth_api` INSERT privilege on only the `id` column of these two tables. The grants and API 1 smoke test passed in disposable PostgreSQL 17 CI Run #45.
 
 A later investigation read/status response or existing event history exposes the resolved application identity. API 2/3 response contracts must include the current `application_id` when available; those response shapes remain a separate A.4.1 blocker and must not be silently inferred here.
 
@@ -80,7 +80,7 @@ No additional grant or RLS policy is required for this contract.
 - `oauth_investigations.create_idempotency_key`: unique when non-null.
 - `oauth_investigations.create_request_hash` and `create_response_json`: persist request identity and exact response replay.
 
-No table or column schema change is required to support the approved behavior. However, the API 1 idempotency implementation requires a narrow privilege change: add `id` to the existing `oauth_api` INSERT column grants on `oauth_investigations` and `oauth_investigation_runs`. The API will generate UUIDs in FastAPI and persist the complete response snapshot in the same transaction. This grant change is not yet approved or implemented.
+No table or column schema change is required. Migration 005 supplies the narrow privilege change: add `id` to the existing `oauth_api` INSERT column grants on `oauth_investigations` and `oauth_investigation_runs`. FastAPI generates UUIDs and persists the complete response snapshot in the same transaction. This candidate grant migration has passed disposable PostgreSQL 17 CI; it has not been applied to shared Supabase.
 
 ## Required validation
 
