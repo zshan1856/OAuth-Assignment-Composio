@@ -137,6 +137,26 @@ class RuntimeFoundationTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_worker_lifecycle_propagates_shutdown_cleanup_failure(self):
+        async def exercise():
+            shutdown = asyncio.Event()
+            started = asyncio.Event()
+
+            async def failing_cleanup_loop(stop_event):
+                started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    raise RuntimeError("worker cleanup failed")
+
+            task = asyncio.create_task(run_worker_lifecycle(failing_cleanup_loop, shutdown))
+            await started.wait()
+            shutdown.set()
+            with self.assertRaisesRegex(RuntimeError, "worker cleanup failed"):
+                await task
+
+        asyncio.run(exercise())
+
     def test_worker_lifecycle_fails_closed_without_loop(self):
         async def exercise():
             with self.assertRaises(RuntimeError):
