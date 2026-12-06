@@ -90,7 +90,7 @@ The following is the public HTTP contract for the 11 existing routes. It does no
 - **API 7:** An existing investigation with no published versions returns HTTP 200 with an empty `versions` array. Invalid pagination/query is 422.
 - **API 8:** A malformed guide-version UUID is 422; a valid UUID with no matching published version is 404.
 - **API 9:** Preserve its approved exact mapping: malformed/unsupported/invalid stored review input 422; idempotency conflict or already-resolved review 409; missing review 404; wrong database caller role 403; unexpected failure 500 with transaction rollback. **Do not add a new API 9 503 mapping in this decision.** The database function signature, atomicity and exact eight-field success response remain unchanged.
-- **API 10:** Both accepted resume and retry requests return HTTP 202 Accepted because execution is queued for asynchronous worker processing. The six-field success response and run/idempotency semantics remain unchanged. This status approval does not alter eligibility rules or define the still-open artifact compatibility algorithm.
+- **API 10:** Both accepted resume and retry requests return HTTP 202 Accepted because execution is queued for asynchronous worker processing. The six-field success response and run/idempotency semantics remain unchanged. Eligibility and the deterministic compatibility/artifact-reuse algorithm are separately approved in the API 10 contracts; their implementation and runtime tests remain outstanding.
 - **API 11:** Readiness failure returns 503 with a safe error. Health does not imply worker health.
 
 ## 4. Retryability and transaction behaviour
