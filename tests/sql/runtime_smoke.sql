@@ -155,12 +155,17 @@ SELECT * FROM private.oauth_append_event(
 -- Resolve the review as the API role. The decision must equal the selected single_select option.
 RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION oauth_api;
+CREATE TEMP TABLE ci_review_context AS
+SELECT :'investigation_id'::uuid AS investigation_id, :'review_id'::uuid AS review_id;
+
 -- Missing server-derived resolution must fail closed and leave the review pending.
 DO $review_missing_resolution$
+DECLARE v_investigation uuid; v_review uuid;
 BEGIN
+  SELECT investigation_id,review_id INTO v_investigation,v_review FROM pg_temp.ci_review_context;
   BEGIN
     PERFORM * FROM private.oauth_respond_to_review(
-      :'investigation_id'::uuid,:'review_id'::uuid,'complete',
+      v_investigation,v_review,'complete',
       '{"decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
       'ci-review-missing-resolution',repeat('c',64)
     );
@@ -173,7 +178,9 @@ $review_missing_resolution$;
 
 -- An option value not present in required_input must fail without resolving the review.
 DO $review_invalid_option$
+DECLARE v_investigation uuid; v_review uuid;
 BEGIN
+  SELECT investigation_id,review_id INTO v_investigation,v_review FROM pg_temp.ci_review_context;
   BEGIN
     PERFORM * FROM private.oauth_respond_to_review(
       :'investigation_id'::uuid,:'review_id'::uuid,'complete',
@@ -215,8 +222,6 @@ FROM private.oauth_respond_to_review(
 );
 
 -- Reusing the same review idempotency key with a different request hash must conflict.
-CREATE TEMP TABLE ci_review_context AS
-SELECT :'investigation_id'::uuid AS investigation_id, :'review_id'::uuid AS review_id;
 DO $review_conflict$
 DECLARE v_investigation uuid; v_review uuid;
 BEGIN
