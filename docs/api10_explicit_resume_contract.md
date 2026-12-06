@@ -113,7 +113,7 @@ RLS and column grants restrict the API role. The trigger is an additional integr
 
 ## Approved eligibility mapping (user approval recorded 2026-12-07)
 
-The source contracts distinguish explicit resume, automatic expired-lease recovery, and human-review resumption. They do not unambiguously map every run status to API 10 eligibility. The implementation candidate uses:
+The source contracts distinguish explicit resume, automatic expired-lease recovery, and human-review resumption. The user-approved mapping below resolves how each run status is handled by API 10:
 
 | Existing state | API 10 resume handling |
 |---|---|
