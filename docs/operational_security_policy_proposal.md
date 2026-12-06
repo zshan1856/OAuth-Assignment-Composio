@@ -65,8 +65,9 @@ This proposal preserves the approved nine-table, five-callable-function, eleven-
 - Reject oversized request bodies before JSON parsing.
 - Reject unsupported content types for write requests.
 - API 2 `q` parameter: maximum 200 UTF-8 characters.
-- API 2 and API 7 `cursor` parameter: maximum 2 KiB.
+- API 2 `cursor` parameter: maximum 2 KiB.
 - API 2 and API 7 aggregate query string: maximum 4 KiB.
+- API 7 uses its already-approved `limit`/`offset` pagination contract, not a cursor. `offset` remains a non-negative integer; no separate maximum offset value is introduced by this policy.
 - Keep API 5's existing `limit` range 1–500 and `after_sequence` minimum 0.
 - Do not accept file uploads or multipart request bodies for these API operations.
 - Reject unknown body fields/query parameters wherever the detailed endpoint contract requires strict input.
@@ -166,7 +167,7 @@ The user approved the following operational/security baseline:
 
 1. **Rate limiting and HTTP 429:** route thresholds and shared `rate_limited`/429 contract with bounded `Retry-After`; enforcement remains unconfigured.
 2. **CORS:** exact production and WeWeb editor origins; no wildcard or credentialed CORS; FastAPI/ingress enforcement and browser-origin tests remain outstanding.
-3. **Request/query resource limits:** API 1 8 KiB; APIs 9/10 16 KiB; API 2 `q` 200 UTF-8 characters; API 2/7 cursor 2 KiB and aggregate query string 4 KiB. API 2's unbounded default and API 5 pagination remain unchanged.
+3. **Request/query resource limits:** API 1 8 KiB; APIs 9/10 16 KiB; API 2 `q` 200 UTF-8 characters; API 2 cursor 2 KiB; API 2/7 aggregate query string 4 KiB. API 7 retains its existing `limit`/`offset` pagination (non-negative integer offset; no cursor). API 2's unbounded default and API 5 pagination remain unchanged.
 4. **Timeouts:** approved database/API/provider/browser/worker budgets in §§2.4–2.5. API 1's separately approved stricter fetch budgets remain unchanged.
 5. **Concurrency:** one active run per worker process and existing PostgreSQL queue-claiming approach approved. Exact worker replica count and global queue saturation cap deferred pending Railway capacity inspection and synthetic load testing; the >100 queued suggestion is not approved.
 6. **Secrets:** Railway encrypted service variables or approved secrets manager; separate `oauth_api`/`oauth_worker` credentials; no `service_role`; routine rotation every 90 days, with immediate rotation after relevant security/access incidents.
@@ -187,7 +188,7 @@ Until the remaining decisions are approved and configured:
 
 ## 5. Source and status
 
-Source-grounded constraints are drawn from the current Phase A.4.2 master contract and detailed API 1, API 5, API 10 and error-registry documents. Numeric thresholds and operating defaults in §2 are model recommendations for review; they are not currently implemented, configured or validated.
+Source-grounded constraints are drawn from the current Phase A.4.2 master contract and detailed API 1, API 2–3, API 5, API 6–8, API 10 and error-registry documents. The numeric thresholds and operating defaults approved in §2 are policy targets; they are not currently implemented, configured or validated. Worker replica/queue-capacity numbers and actual Railway telemetry retention/destination remain explicitly deferred for verification.
 
 Related documents:
 - `docs/phase_a4_2_implementation_contract_freeze.md`
