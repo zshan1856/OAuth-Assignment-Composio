@@ -3,29 +3,33 @@ set -euo pipefail
 
 # PostgreSQL 17 CI-only concurrent worker-claim smoke test.
 tmp_dir="$(mktemp -d)"
-cleanup() { rm -rf "$tmp_dir"; }
+run_id=""
+cleanup() {
+  if [[ -n "$run_id" ]]; then
+    psql -X -v ON_ERROR_STOP=1 -c "DELETE FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid; DELETE FROM private.oauth_investigations WHERE id IN (SELECT investigation_id FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid);" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$tmp_dir"
+}
 trap cleanup EXIT
 
-fixture_file="$tmp_dir/run_id"
-psql -X -v ON_ERROR_STOP=1 -v fixture_file="$fixture_file" <<'SQL'
-INSERT INTO private.oauth_applications(canonical_name,normalized_name,identity_key)
-VALUES ('CI Phase 1I.6.1.5 Worker Race','ci phase 1i6 1 5 worker race','ci:phase1i6-1-5-worker-race')
-RETURNING id AS app_id \gset
-
-INSERT INTO private.oauth_investigations(application_id,submitted_input)
-VALUES (:'app_id'::uuid,'Synthetic concurrent worker claim validation')
-RETURNING id AS investigation_id \gset
-
-INSERT INTO private.oauth_investigation_runs(investigation_id,run_number,execution_mode,status)
-VALUES (:'investigation_id'::uuid,1,'initial','queued')
-RETURNING id \gset
-
-\o :fixture_file
-SELECT id FROM private.oauth_investigation_runs WHERE investigation_id=:'investigation_id'::uuid AND run_number=1;
-\o
+run_id="$(psql -X -qAt -v ON_ERROR_STOP=1 <<'SQL'
+WITH app AS (
+  INSERT INTO private.oauth_applications(canonical_name,normalized_name,identity_key)
+  VALUES ('CI Phase 1I.6.1.5 Worker Race','ci phase 1i6 1 5 worker race','ci:phase1i6-1-5-worker-race')
+  ON CONFLICT (identity_key) DO UPDATE SET canonical_name=EXCLUDED.canonical_name
+  RETURNING id
+), investigation AS (
+  INSERT INTO private.oauth_investigations(application_id,submitted_input)
+  SELECT id,'Synthetic concurrent worker claim validation' FROM app
+  RETURNING id
+), run AS (
+  INSERT INTO private.oauth_investigation_runs(investigation_id,run_number,execution_mode,status)
+  SELECT id,1,'initial','queued' FROM investigation
+  RETURNING id
+)
+SELECT id FROM run;
 SQL
-
-run_id="$(tr -d '[:space:]' < "$fixture_file")"
+)"
 if [[ ! "$run_id" =~ ^[0-9a-fA-F-]{36}$ ]]; then echo "FAIL: fixture run ID missing"; exit 1; fi
 
 claim_once() {
