@@ -1,6 +1,6 @@
 # Phase A.4.2 — Stable error-code registry and HTTP status matrix
 
-Status: **approved by the user on 2026-12-07**. API 10 success uses HTTP 202 Accepted. The shared stable error-code registry is approved. API 9 retains its existing unexpected-failure HTTP 500 mapping; no new API 9 HTTP 503 mapping is introduced by this decision.
+Status: **approved by the user on 2026-12-07**, including rate limits and HTTP 429 `rate_limited`. API 10 success uses HTTP 202 Accepted. API 9 retains its existing unexpected-failure HTTP 500 mapping; no new API 9 HTTP 503 mapping is introduced.
 
 This document standardizes public error identifiers and endpoint status handling. It does not add tables, columns, callable functions, endpoints, event types, stages, or event-envelope fields.
 
@@ -28,7 +28,7 @@ Rules:
 - `request_id` is the API-generated correlation identifier for the request.
 - Do not expose SQL error text, stack traces, provider secrets, raw browser traces, database internals, lease capabilities, private network addresses, DNS answers, internal URLs, or raw transport exceptions.
 - Unexpected errors default to non-retryable `internal_error`. Known temporary service/dependency failures use `service_unavailable` only where the endpoint matrix permits it.
-- Validation, not-found, forbidden, and conflict responses are non-retryable unless a specific contract explicitly says otherwise. The approved matrix does not define any retryable 4xx response.
+- Validation, not-found, forbidden, and conflict responses are non-retryable. The sole approved retryable 4xx response is HTTP 429 `rate_limited`.
 
 ## 2. Stable error-code registry
 
@@ -46,6 +46,7 @@ Rules:
 | `active_run_exists` | 409 | No | Another active run prevents the requested retry/resume operation. |
 | `forbidden` | 403 | No | The caller lacks the required API database role for the operation. This is an internal API/database boundary response, not a browser credential mechanism. |
 | `internal_error` | 500 | No by default | Unexpected internal failure. Return a sanitized message and roll back any uncommitted transaction. |
+| `rate_limited` | 429 | Yes | The caller exceeded an approved ingress rate limit. Return a bounded integer `Retry-After` header from 1 to 3,600 seconds; the shared five-field error envelope remains unchanged. |
 | `service_unavailable` | 503 | Yes | A known temporary API service or dependency failure prevents the operation; retrying later without changing input/state may succeed. |
 
 ### Code-selection rules
@@ -58,6 +59,7 @@ Rules:
 6. Missing investigation, run, review, guide, and guide version use their respective distinct 404 codes as listed above.
 7. API 9 database function caller-role rejection maps to `forbidden` (403), as already specified by the API 9 contract.
 8. Do not use `service_unavailable` to hide an unexpected programming/data-integrity failure. Those remain `internal_error` (500).
+9. Ingress rate-limit rejection uses `rate_limited` (429), `retryable: true`, and an integer `Retry-After` header bounded to 1–3,600 seconds. The header is not an additional error-envelope field. Ingress must emit the exact shared five-field error envelope and a request ID; it must not return an undocumented provider/platform-specific body.
 
 ## 3. Endpoint-specific HTTP status matrix
 
@@ -65,17 +67,17 @@ The following is the public HTTP contract for the 11 existing routes. It does no
 
 | API | Route | Success | 4xx responses | 5xx responses |
 |---:|---|---:|---|---|
-| 1 | `POST /api/v1/investigations` | 201 Created | 422 `validation_error`; 409 `idempotency_conflict` | 500 `internal_error`; 503 `service_unavailable` |
-| 2 | `GET /api/v1/investigations` | 200 OK | 422 `validation_error` | 500 `internal_error`; 503 `service_unavailable` |
-| 3 | `GET /api/v1/investigations/{investigation_id}` | 200 OK | 404 `investigation_not_found`; 422 `validation_error` | 500 `internal_error`; 503 `service_unavailable` |
-| 4 | `GET /api/v1/investigations/{investigation_id}/runs/latest` | 200 OK | 404 `investigation_not_found`; 422 `validation_error` | 500 `internal_error`; 503 `service_unavailable` |
-| 5 | `GET /api/v1/runs/{run_id}/events` | 200 OK | 404 `run_not_found`; 422 `validation_error` | 500 `internal_error`; 503 `service_unavailable` |
-| 6 | `GET /api/v1/investigations/{investigation_id}/guide` | 200 OK | 404 `investigation_not_found` or `guide_not_found`; 422 only for malformed path UUID | 500 `internal_error`; 503 `service_unavailable` |
-| 7 | `GET /api/v1/investigations/{investigation_id}/guide-versions` | 200 OK | 404 `investigation_not_found`; 422 `validation_error` | 500 `internal_error`; 503 `service_unavailable` |
-| 8 | `GET /api/v1/guide-versions/{guide_version_id}` | 200 OK | 404 `guide_version_not_found`; 422 `validation_error` for malformed UUID | 500 `internal_error`; 503 `service_unavailable` |
-| 9 | `POST /api/v1/investigations/{investigation_id}/reviews/{review_id}/response` | 200 OK | 422 `validation_error`; 409 `idempotency_conflict` or `review_already_resolved`; 404 `review_not_found`; 403 `forbidden` | 500 `internal_error` only for unexpected failure under the existing API 9 mapping |
-| 10 | `POST /api/v1/investigations/{investigation_id}/runs` | **202 Accepted** | 422 `validation_error`; 409 `idempotency_conflict`, `run_not_resumable`, or `active_run_exists`; 404 `investigation_not_found` | 500 `internal_error`; 503 `service_unavailable` |
-| 11 | `GET /api/v1/health` | 200 OK when healthy | None defined | 503 `service_unavailable` when readiness fails |
+| 1 | `POST /api/v1/investigations` | 201 Created | 422 `validation_error`; 409 `idempotency_conflict`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 2 | `GET /api/v1/investigations` | 200 OK | 422 `validation_error`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 3 | `GET /api/v1/investigations/{investigation_id}` | 200 OK | 404 `investigation_not_found`; 422 `validation_error`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 4 | `GET /api/v1/investigations/{investigation_id}/runs/latest` | 200 OK | 404 `investigation_not_found`; 422 `validation_error`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 5 | `GET /api/v1/runs/{run_id}/events` | 200 OK | 404 `run_not_found`; 422 `validation_error`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 6 | `GET /api/v1/investigations/{investigation_id}/guide` | 200 OK | 404 `investigation_not_found` or `guide_not_found`; 422 only for malformed path UUID; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 7 | `GET /api/v1/investigations/{investigation_id}/guide-versions` | 200 OK | 404 `investigation_not_found`; 422 `validation_error`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 8 | `GET /api/v1/guide-versions/{guide_version_id}` | 200 OK | 404 `guide_version_not_found`; 422 `validation_error` for malformed UUID; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 9 | `POST /api/v1/investigations/{investigation_id}/reviews/{review_id}/response` | 200 OK | 422 `validation_error`; 409 `idempotency_conflict` or `review_already_resolved`; 404 `review_not_found`; 403 `forbidden`; 429 `rate_limited` | 500 `internal_error` only for unexpected failure under the existing API 9 mapping |
+| 10 | `POST /api/v1/investigations/{investigation_id}/runs` | **202 Accepted** | 422 `validation_error`; 409 `idempotency_conflict`, `run_not_resumable`, or `active_run_exists`; 404 `investigation_not_found`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
+| 11 | `GET /api/v1/health` | 200 OK when healthy | 429 `rate_limited` | 503 `service_unavailable` when readiness fails |
 
 ### Endpoint clarifications
 
@@ -93,7 +95,8 @@ The following is the public HTTP contract for the 11 existing routes. It does no
 
 ## 4. Retryability and transaction behaviour
 
-- A 4xx response is not retryable without changing request input or application state.
+- A 4xx response is not retryable without changing request input or application state, except `rate_limited` (429).
+- `rate_limited` (429) is retryable after the interval indicated by the bounded `Retry-After` header.
 - `service_unavailable` (503) is retryable.
 - `internal_error` (500) is non-retryable by default. A later, explicit error classification may identify a known transient failure, but must not expose raw dependency exceptions.
 - API 1, API 9 and API 10 preserve their existing atomic transaction boundaries. Failed operations must not leave partial investigation/run/review/event/idempotency writes.
