@@ -26,9 +26,11 @@ async def run_worker_lifecycle(
             {task, shutdown_waiter},
             return_when=asyncio.FIRST_COMPLETED,
         )
-        if task in done and not shutdown_event.is_set():
+        if task in done:
             await task
-            raise RuntimeError("Worker execution loop exited unexpectedly.")
+            if not shutdown_event.is_set():
+                raise RuntimeError("Worker execution loop exited unexpectedly.")
+            return
         shutdown_event.set()
         if not task.done():
             task.cancel()
