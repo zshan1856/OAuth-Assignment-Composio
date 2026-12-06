@@ -1,6 +1,6 @@
 # API 10 — Explicit same-run resume contract
 
-Status: Phase A.4.1 Blocker 1 database/API contract candidate. Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45. The user approved the resume eligibility mapping in Phase A.4.2 on 2026-12-07; that mapping is frozen below. The stage artifact/input compatibility fingerprint and reuse algorithm remain application-level implementation details to specify and test. No shared Supabase database was changed.
+Status: Phase A.4.1 Blocker 1 database/API contract candidate. Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45. The user approved the resume eligibility mapping in Phase A.4.2 on 2026-12-07; that mapping is frozen below. A detailed application-level fingerprint/artifact-reuse proposal is now documented in `docs/api10_resume_compatibility_and_artifact_reuse.md` and awaits explicit approval and runtime tests. No shared Supabase database was changed.
 
 ## Frozen public contract
 
