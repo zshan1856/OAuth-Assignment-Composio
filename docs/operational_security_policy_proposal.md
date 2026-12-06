@@ -1,8 +1,8 @@
-# Phase A.4.2 — Operational and Security Policy Proposal
+# Phase A.4.2 — Operational and Security Policy
 
 Status: **Operational/security policy baseline approved on 2026-12-07, with capacity and platform-retention verification explicitly deferred.** Decisions 1–4 and 6–8 are approved as documented below. Decision 5's one-run-per-worker-process starting rule is approved; final replica count and queue saturation cap are deferred until Railway capacity/load testing. Decision 7's 30-day ordinary-log retention target is approved; the actual Railway retention capability and telemetry destination must be verified before configuration. Approval freezes policy only; it does not mean any code, service setting, ingress rule, secret or deployment has been changed.
 
-This proposal preserves the approved nine-table, five-callable-function, eleven-API-operation, nine-stage, 38-event and 14-field persisted event-envelope architecture. It does not authorize a new table, database function, endpoint, deployment or shared Supabase change.
+This policy preserves the approved nine-table, five-callable-function, eleven-API-operation, nine-stage, 38-event and 14-field persisted event-envelope architecture. It does not authorize a new table, database function, endpoint, deployment or shared Supabase change.
 
 ## 1. Current constraints that shape these recommendations
 
