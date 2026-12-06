@@ -146,7 +146,7 @@ Persisted events require `metadata.idempotency_key` and a matching top-level `id
 - Review: `review.required`, `review.completed`, `review.dismissed`.
 - Operational: `investigation.warning`, `investigation.error`, `execution.retry_scheduled`, `execution.retry_started`.
 
-Important limitation: the current SQL candidate explicitly documents that 20 of the 38 event types do not yet have complete source-recovered nested payload schemas. It enforces the exact envelope plus source-grounded partial payload invariants. Do not claim the full 38-event payload matrix is completely frozen or validated. Complete this matrix before claiming event-contract closure.
+Important limitation: the current SQL candidate explicitly documents that 20 of the 38 event types do not yet have complete source-recovered nested payload schemas. It enforces the exact envelope plus source-grounded partial payload invariants. The user-approved safe deferral records this baseline without inventing missing semantics or tightening Migration 003. Do not claim all 38 semantic payload schemas are complete. Before enabling each FastAPI/worker producer path, define and test its actual payload schema against the implementation and representative fixtures. This approved deferral does not prevent Phase A.4.2 from recording the current source-grounded baseline; it prevents claiming complete semantic payload coverage or enabling unvalidated producer paths.
 
 ## 4. Public API inventory and contract status
 
