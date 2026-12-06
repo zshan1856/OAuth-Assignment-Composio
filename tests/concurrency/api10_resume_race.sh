@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-read -r app_id investigation_id run_id < <(psql -X -qAt -v ON_ERROR_STOP=1 <<'SQL'
+IFS='|' read -r app_id investigation_id run_id < <(psql -X -qAt -F '|' -v ON_ERROR_STOP=1 <<'SQL'
 WITH app AS (
   INSERT INTO private.oauth_applications(canonical_name,normalized_name,identity_key)
   VALUES ('CI API10 Resume Race','ci api10 resume race','ci:api10-race:'||gen_random_uuid())
@@ -51,6 +51,7 @@ fi
 update_sql() {
   local key="$1"
   local hash="$2"
+  local sleep_seconds="$3"
   cat <<SQL
 BEGIN;
 SET SESSION AUTHORIZATION oauth_api;
@@ -75,19 +76,19 @@ SET execution_mode='resume',
     ))
 WHERE id='$run_id'::uuid
 RETURNING id::text;
+SELECT pg_sleep($sleep_seconds);
+COMMIT;
 SQL
 }
 
 (
-  update_sql "ci-api10-race-a" "$(printf 'a%.0s' {1..64})" |
+  update_sql "ci-api10-race-a" "$(printf 'a%.0s' {1..64})" "1" |
     psql -X -qAt -v ON_ERROR_STOP=1 >"$tmp_dir/a.out" 2>"$tmp_dir/a.err"
-  psql -X -qAt -v ON_ERROR_STOP=1 -c "SELECT pg_sleep(1);" >/dev/null
-  psql -X -qAt -v ON_ERROR_STOP=1 -c "COMMIT;" >/dev/null 2>&1 || true
 ) & pid_a=$!
 
 sleep 0.2
 (
-  update_sql "ci-api10-race-b" "$(printf 'b%.0s' {1..64})" |
+  update_sql "ci-api10-race-b" "$(printf 'b%.0s' {1..64})" "0" |
     psql -X -qAt -v ON_ERROR_STOP=1 >"$tmp_dir/b.out" 2>"$tmp_dir/b.err"
 ) & pid_b=$!
 
