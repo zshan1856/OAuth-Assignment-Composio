@@ -1,6 +1,6 @@
 # API 10 — Explicit same-run resume contract
 
-Status: Phase A.4.1 implementation candidate; pending PostgreSQL 17 CI validation and later A.4.2 contract freeze.
+Status: Phase A.4.1 Blocker 1 database/API contract candidate. Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45. The remaining A.4.2 approval items are the exact resume eligibility mapping and stage artifact/input compatibility fingerprint/reuse algorithm. No shared Supabase database was changed.
 
 ## Frozen public contract
 
