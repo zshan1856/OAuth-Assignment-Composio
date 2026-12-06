@@ -1,6 +1,6 @@
 # Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **approval recorded for API 4, API 5, API 11 and API 10 resume eligibility**. The user approved the proposed API 4/5/11 contracts and API 10 eligibility mapping on 2026-12-07. These decisions are now treated as frozen in this document. Phase A.4.2 as a whole remains open because API 1 input/SSRF controls, the stable error registry, complete event payload schemas, operational/security defaults and cross-contract verification remain unresolved. Do not treat those outstanding items as approved.
+Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5, API 11 and API 10 resume eligibility**. The user approved API 1 URL validation, SSRF protections and input/resource limits on 2026-12-07, in addition to the previously approved API 4/5/11 contracts and API 10 eligibility mapping. These decisions are treated as frozen in this document. Phase A.4.2 remains open because the stable error registry, complete event payload schemas, remaining operational/security defaults and cross-contract verification are unresolved. Do not treat those outstanding items as approved.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -187,7 +187,7 @@ Same key + same canonical request hash returns the exact stored creation-time re
 
 The worker's existing `application_resolution` stage establishes identity, creates/reuses the canonical application, and links the investigation. Ambiguous identity uses the existing `application_identity` human-review path. Verified identity key uniqueness protects canonical duplicates; fuzzy name alone is not proof.
 
-Still not frozen: maximum input lengths, accepted URL schemes, URL normalization rules, DNS/redirect/private-network SSRF protection, request-size limits, and exact 4xx code catalogue. Do not implement permissive URL fetching until SSRF controls are specified.
+The approved input and outbound-fetch policy is specified in `docs/api1_application_identity_contract.md` under **Approved input, URL normalization and SSRF policy**. It freezes: `application_input` at 2,048 characters; `scenario_description` at 4,000 characters; API 1 JSON body at 8 KiB; explicit HTTPS-only fetchable URLs; rejection of explicit HTTP, other schemes, user information, IP-literal hosts and non-443 ports; scheme-less input treated as an application name; DNS validation of all answers; connection pinning to validated addresses; per-hop redirect validation (maximum five); browser-wide egress enforcement; 15-second request timeout; 60-second source-fetch budget; 10 MiB response limit; supported-content-type allowlisting; and sanitized error/log handling. These are contract requirements, not implemented runtime controls. The stable literal 4xx error-code catalogue remains unresolved.
 
 ### 5.2 API 9 — Review response
 
@@ -509,7 +509,7 @@ Frozen:
 
 Not yet frozen and must be decided before implementation:
 - API rate limits and abuse protection for public creation/review routes.
-- URL SSRF protections for submitted URLs, redirects, DNS rebinding and private/link-local IP ranges.
+
 - CORS allowlist and deployment origin policy.
 - Request body size and field length limits.
 - API/worker database connection pool sizes and statement/transaction timeouts.
@@ -523,7 +523,7 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 
 ## 16. Explicit unresolved items for Phase A.4.2 closure
 
-1. Freeze API 1 URL validation/SSRF, input length and request-size constraints.
+1. API 1 URL validation/SSRF and input/resource limits are approved and documented in the detailed API 1 contract; implementation and adversarial runtime tests remain outstanding.
 2. Consolidate the stable error-code registry and endpoint-by-endpoint status matrices.
 3. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
 4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
@@ -535,7 +535,7 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 ## 17. Validation and implementation gate
 
 Before Phase A.4.2 can be marked frozen:
-- The approved API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts and tests.
+- The approved API 1 URL/input/SSRF policy and API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts; runtime security tests remain a pre-fetch implementation gate.
 - Remaining security/operational defaults are either explicitly approved or intentionally deferred with documented safe implementation constraints.
 - The event payload scope is accurately represented: either complete the 38-event payload matrix or explicitly defer non-required event payload strictness without claiming it is frozen.
 - The stale API 1/API 10 documentation is reconciled.
