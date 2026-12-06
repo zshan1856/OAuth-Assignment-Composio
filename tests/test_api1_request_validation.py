@@ -88,7 +88,7 @@ class Api1RequestModelTests(unittest.TestCase):
             "https://example.com:",
             "https://example.com:abc",
             "https://exa mple.com",
-            "https://example.com\\\\path",
+            "https://example.com\\path",
             "https://%65xample.com",
             "https://example.com/%ZZ",
             "https://example..com",
