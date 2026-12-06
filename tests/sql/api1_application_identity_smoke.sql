@@ -83,7 +83,7 @@ SET SESSION AUTHORIZATION oauth_worker;
 
 -- Worker claims the queued run; application writes are fenced to this live lease.
 SELECT run_id,lease_generation,lease_capability
-FROM private.oauth_claim_next_run('ci-api1-worker',60) \\gset claim_
+FROM private.oauth_claim_next_run('ci-api1-worker',60) \gset claim_
 SELECT set_config('oauth.run_id', :'claim_run_id', false);
 SELECT set_config('oauth.worker_id', 'ci-api1-worker', false);
 SELECT set_config('oauth.lease_generation', :'claim_lease_generation', false);
