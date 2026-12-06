@@ -1,6 +1,6 @@
 # API 10 — Deterministic Compatibility Fingerprint and Artifact Reuse
 
-Status: **User-approved contract (2026-12-07).** The user explicitly approved this fingerprint, stage dependency, artifact-integrity, freshness, side-effect and publication-reconciliation algorithm. Implementation and runtime validation remain outstanding. The API 10 run-state eligibility mapping and HTTP 202 response are already approved. This document proposes the application-level fingerprint, stage dependency, artifact-integrity and reuse rules. It does not claim that these rules are implemented or tested.
+Status: **User-approved contract (2026-12-07).** The user explicitly approved this fingerprint, stage dependency, artifact-integrity, freshness, side-effect and publication-reconciliation algorithm. Implementation and runtime validation remain outstanding. The API 10 run-state eligibility mapping and HTTP 202 response are already approved. This document records the approved application-level fingerprint, stage dependency, artifact-integrity and reuse rules. It does not claim that these rules are implemented or tested.
 
 This proposal preserves the frozen architecture: nine existing tables, five callable `private.oauth_*` functions, eleven API operations, nine stages, 38 event types and the existing 14-field event envelope. It adds no table, column, callable function, endpoint, event type, stage or persisted event-envelope field. Compatibility metadata is stored inside existing stage-run JSONB fields.
 
