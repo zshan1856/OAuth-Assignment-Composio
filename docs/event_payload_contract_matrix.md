@@ -40,6 +40,7 @@ Common enforced rules in Migration 003:
 - Each artifact reference has a UUID `artifact_id`, non-empty string `artifact_type`; optional `schema_version` is a string and optional `relationship` is `input`, `output` or `related`.
 - Incoming `sequence_number` is the transport sentinel 1. PostgreSQL allocates the persisted per-run sequence.
 - `metadata.idempotency_key` is required and non-empty. The database stores it in the dedicated column and adds `request_hash` to persisted metadata.
+- A non-null internal `error` object must contain `error_id`, `error_code`, `error_category`, `message`, `retryable`, `retry_after_seconds`, `http_status`, `failed_component` and `details`. The migration validates the UUID/non-empty string/category/boolean/object types; retry-after must be a non-negative number or null; HTTP status must be an integer from 100 through 599 or null; failed component must be string or null. The approved error-category enum is enforced by the function. The public API 5 error object is a different, smaller projection.
 - Technical failure events `stage.failed`, `component.failed` and `investigation.error` require the internal error envelope.
 - Event type must be one of the 38 frozen event types.
 - Event-specific required keys listed below must be present and non-null. These required-key arrays do not, by themselves, reject additional payload keys.
