@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 import psycopg
 
-from fastapi import Request
 from fastapi.testclient import TestClient
 
 from oauth_investigation_api.app import create_app
