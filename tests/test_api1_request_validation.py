@@ -1,4 +1,4 @@
-"""API 1.1 request validation tests; no database or network access is used."""
+"""API 1 request validation and URL classification tests; no network access."""
 
 import json
 import unittest
@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from oauth_investigation_api.api1_body_limit import API1_BODY_LIMIT_BYTES
+from oauth_investigation_api.api1_input_classification import classify_application_input
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.app import create_app
 
@@ -19,6 +20,7 @@ class Api1RequestModelTests(unittest.TestCase):
         )
         self.assertEqual(parsed.application_input, submitted)
         self.assertIsNone(parsed.scenario_description)
+        self.assertEqual(parsed.application_input_classification.kind, "name")
 
     def test_accepts_optional_scenario_at_exact_character_limit(self):
         scenario = "s" * 4_000
@@ -28,7 +30,7 @@ class Api1RequestModelTests(unittest.TestCase):
         self.assertEqual(parsed.scenario_description, scenario)
 
     def test_rejects_blank_application_input(self):
-        for value in ("", " ", "\t\n  "):
+        for value in ("", " ", "\\t\\n  "):
             with self.subTest(value=repr(value)):
                 with self.assertRaises(ValidationError):
                     InvestigationCreateRequest.model_validate(
@@ -65,6 +67,91 @@ class Api1RequestModelTests(unittest.TestCase):
     def test_rejects_non_object_request(self):
         with self.assertRaises(ValidationError):
             InvestigationCreateRequest.model_validate(["Example"])
+
+    def test_invalid_explicit_url_is_a_request_validation_error(self):
+        for value in (
+            "http://example.com",
+            "ftp://example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/plain,hello",
+            "gopher://example.com",
+            "https:example.com",
+            "https:/example.com",
+            "https://",
+            "https://user:password@example.com",
+            "https://@example.com",
+            "https://127.0.0.1",
+            "https://192.0.2.1",
+            "https://[::1]",
+            "https://example.com:8443",
+            "https://example.com:",
+            "https://example.com:abc",
+            "https://exa mple.com",
+            "https://example.com\\\\path",
+            "https://%65xample.com",
+            "https://example.com/%ZZ",
+            "https://example..com",
+            "https://-example.com",
+            "https://example-.com",
+            "https://127.1",
+            "https://0x7f000001",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    InvestigationCreateRequest.model_validate(
+                        {"application_input": value}
+                    )
+
+
+class Api1InputClassificationTests(unittest.TestCase):
+    def test_scheme_less_values_remain_application_names(self):
+        for value in (
+            "example.com",
+            "www.example.com/path",
+            "Example Application",
+            "  example.com  ",
+            "example.com:8080/path",
+            "localhost:8080",
+        ):
+            with self.subTest(value=value):
+                result = classify_application_input(value)
+                self.assertEqual(result.kind, "name")
+                self.assertIsNone(result.normalized_url)
+
+    def test_normalizes_https_scheme_host_default_port_and_fragment(self):
+        result = classify_application_input(
+            "  HTTPS://Example.COM:443/path?q=private#section  "
+        )
+        self.assertEqual(result.kind, "url")
+        self.assertEqual(
+            result.normalized_url,
+            "https://example.com/path?q=private",
+        )
+
+    def test_idna_normalizes_unicode_hostname(self):
+        result = classify_application_input("https://bücher.de")
+        self.assertEqual(result.normalized_url, "https://xn--bcher-kva.de/")
+
+    def test_preserves_original_submitted_value_separately(self):
+        submitted = "  HTTPS://Example.COM:443/path#fragment  "
+        request = InvestigationCreateRequest.model_validate(
+            {"application_input": submitted}
+        )
+        self.assertEqual(request.application_input, submitted)
+        self.assertEqual(
+            request.application_input_classification.normalized_url,
+            "https://example.com/path",
+        )
+
+    def test_rejects_ipv4_and_ipv6_literals_even_if_public(self):
+        for value in (
+            "https://8.8.8.8",
+            "https://[2001:4860:4860::8888]",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    classify_application_input(value)
 
 
 class Api1BodyLimitTests(unittest.TestCase):
