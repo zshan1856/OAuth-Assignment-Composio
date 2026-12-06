@@ -528,9 +528,11 @@ No operational approval introduces a table, callable function, endpoint, event t
 7. Operational/security policy is approved as documented. Implementation and tests for ingress/WAF, CORS, request/query limits, timeout budgets, worker per-process concurrency, secrets provisioning/rotation, structured logging/redaction/retention and synthetic-only UI warnings remain outstanding.
 8. **Deferred capacity decision:** verify Railway plan/resources and run synthetic load tests before selecting worker replica count or global queue saturation threshold. The suggested >100 queued threshold is not approved.
 9. **Deferred telemetry-platform decision:** verify Railway log retention/availability and select the telemetry destination before configuring the approved 30-day ordinary-log retention target.
-10. Final cross-check against SQL grants, RLS, views, function signatures and transaction boundaries.
+10. **Completed read-only SQL/contract cross-check (2026-12-07):** verified the exact nine tables and five callable `private.oauth_*` functions in Migration 003; the 11 API mappings against table/view/function availability; API/worker SELECT, INSERT, UPDATE and EXECUTE grants; public-read and worker lease-fenced RLS policies; the `oauth_investigation_run_review_state` view; Migration 004's `resume_requests` column grants, resume-only RLS policy and append-only trigger checks; Migration 005's two narrow generated-ID grants; and Migration 006's unchanged `oauth_respond_to_review` signature. No schema/function-count mismatch was found in the reviewed candidate migrations. This is a repository/CI-contract audit, not a live shared-Supabase inspection or runtime implementation test.
 
-These remaining items do not change the approved policy baseline. Phase A.4.2 must not be marked frozen until the implementation-contract cross-check is complete and each remaining implementation gate is either tested or explicitly deferred with safe constraints.
+11. **API 7 pagination limitation:** its approved contract uses `limit`/`offset`; `offset` must be non-negative but has no separate upper bound. The 4 KiB aggregate query-string limit applies, and the approved database statement-timeout target remains relevant. No new offset maximum is authorized by this audit. Revisit only if dataset/latency testing demonstrates a need for an explicit bound.
+
+These remaining items do not change the approved policy baseline. The read-only implementation-contract cross-check is complete for the current candidate migrations; Phase A.4.2 must not be marked frozen until each remaining implementation gate is either tested or explicitly deferred with safe constraints. Any future schema, grant, RLS, function-signature or transaction-boundary change requires this cross-check to be repeated.
 
 ## 17. Validation and implementation gate
 
@@ -540,7 +542,7 @@ Before Phase A.4.2 can be marked frozen:
 - The 38-event persisted payload baseline is documented in `docs/event_payload_contract_matrix.md`. The user approved safe deferral of unrecovered semantic schemas on 2026-12-07: retain current Migration 003 checks, do not invent fields or tighten SQL validation, and define/test payloads against actual producer implementations before enabling those producer paths. This deferral does not claim all semantic payload schemas are complete.
 - The stale API 1/API 10 documentation is reconciled.
 - The master contract and linked detailed contracts agree.
-- The final API-to-database matrix is checked against exact SQL grants, RLS policies, view, function signatures and transaction boundaries.
+- The API-to-database matrix has passed the read-only cross-check against current candidate SQL grants, RLS policies, review-state view, function signatures and transaction boundaries (recorded in §16.10). Repeat this audit if any related SQL contract changes.
 
 Only after the above may Phase A.4.2 be marked **FROZEN** and Phase A.5 testing strategy begin. No FastAPI/worker implementation or shared Supabase change is authorized by this document.
 
