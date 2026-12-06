@@ -22,7 +22,7 @@ This proposal preserves the approved nine-table, five-callable-function, eleven-
 **Approved policy (2026-12-07)**
 - Enforce limits at the public ingress/WAF layer, not with per-process FastAPI memory counters.
 - Use route-specific token buckets keyed by source IP and route; additionally scope API 9/10 limits by review/investigation identifier.
-- Suggested initial thresholds:
+- Approved initial thresholds:
   - API 1 creation: 5 requests/minute/IP, burst 3, plus 25/day/IP.
   - API 9 review response: 10 requests/minute/IP and 5 requests/minute/review.
   - API 10 resume/retry: 5 requests/minute/IP and 3 requests/minute/investigation.
