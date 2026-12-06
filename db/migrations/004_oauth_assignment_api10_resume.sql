@@ -62,15 +62,21 @@ CREATE POLICY oauth_runs_api_resume_update
   FOR UPDATE TO oauth_api
   USING (
     status='failed'
+    AND completed_at IS NOT NULL
+    AND worker_id IS NULL
+    AND lease_expires_at IS NULL
+    AND heartbeat_at IS NULL
     AND jsonb_typeof(last_error->'retryable')='boolean'
     AND last_error->'retryable'='true'::jsonb
   )
   WITH CHECK (
     status='queued'
     AND execution_mode='resume'
+    AND available_at<=clock_timestamp()
     AND worker_id IS NULL
     AND lease_expires_at IS NULL
     AND heartbeat_at IS NULL
+    AND completed_at IS NULL
   );
 
 -- Internal trigger guard. This is not a public RPC and is not callable by API
@@ -102,7 +108,8 @@ BEGIN
       MESSAGE='API run updates must append a resume request record';
   END IF;
 
-  IF OLD.status <> 'failed' OR NEW.status <> 'queued'
+  IF OLD.status <> 'failed' OR OLD.completed_at IS NULL
+     OR NEW.status <> 'queued'
      OR NEW.execution_mode <> 'resume'
      OR NEW.completed_at IS NOT NULL
      OR NEW.worker_id IS NOT NULL
@@ -118,6 +125,16 @@ BEGIN
      OR OLD.last_error->'retryable' IS DISTINCT FROM 'true'::jsonb THEN
     RAISE EXCEPTION USING ERRCODE='P0001',
       MESSAGE='resume rejected: failure is not classified as retryable';
+  END IF;
+
+  -- Explicit resume applies only to the latest run for the investigation.
+  IF OLD.run_number IS DISTINCT FROM (
+    SELECT max(r.run_number)
+    FROM private.oauth_investigation_runs r
+    WHERE r.investigation_id=OLD.investigation_id
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE='P0001',
+      MESSAGE='resume rejected: run is not the latest investigation run';
   END IF;
 
   -- A failed run must not be resumed while any investigation- or stage-level
@@ -203,19 +220,42 @@ BEGIN
     SELECT 1
     FROM jsonb_array_elements(OLD.resume_requests) prior
     WHERE prior->>'idempotency_key'=v_key
+  ) OR EXISTS (
+    SELECT 1
+    FROM private.oauth_investigation_runs prior_run
+    WHERE prior_run.investigation_id=OLD.investigation_id
+      AND prior_run.id<>OLD.id
+      AND prior_run.idempotency_key=v_key
+  ) OR EXISTS (
+    SELECT 1
+    FROM private.oauth_investigation_runs prior_run
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(prior_run.resume_requests)='array'
+        THEN prior_run.resume_requests ELSE '[]'::jsonb END
+    ) prior_request
+    WHERE prior_run.investigation_id=OLD.investigation_id
+      AND prior_request->>'idempotency_key'=v_key
   ) THEN
     RAISE EXCEPTION USING ERRCODE='P0001',
       MESSAGE='resume idempotency key already exists; replay the stored response';
   END IF;
 
-  IF (v_entry->'response_json'->>'investigation_id') IS DISTINCT FROM OLD.investigation_id::text
+  IF jsonb_typeof(v_entry->'response_json') IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION USING ERRCODE='22023',
+      MESSAGE='stored resume response must be a JSON object';
+  END IF;
+  IF (SELECT count(*) FROM jsonb_object_keys(v_entry->'response_json')) <> 6
+     OR NOT (v_entry->'response_json' ?& ARRAY[
+       'investigation_id','run_id','run_number','execution_mode','status','created_at'
+     ])
+     OR (v_entry->'response_json'->>'investigation_id') IS DISTINCT FROM OLD.investigation_id::text
      OR (v_entry->'response_json'->>'run_id') IS DISTINCT FROM OLD.id::text
      OR (v_entry->'response_json'->>'run_number') IS DISTINCT FROM OLD.run_number::text
      OR (v_entry->'response_json'->>'execution_mode') IS DISTINCT FROM 'resume'
      OR (v_entry->'response_json'->>'status') IS DISTINCT FROM 'queued'
      OR jsonb_typeof(v_entry->'response_json'->'created_at') IS DISTINCT FROM 'string' THEN
     RAISE EXCEPTION USING ERRCODE='22023',
-      MESSAGE='stored resume response does not match the resumed run';
+      MESSAGE='stored resume response does not match the frozen API 10 response';
   END IF;
 
   BEGIN
