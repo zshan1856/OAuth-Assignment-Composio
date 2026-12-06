@@ -10,10 +10,10 @@ SELECT set_config('ci.investigation_id', :'investigation_id', false);
 SET SESSION AUTHORIZATION oauth_api;
 
 INSERT INTO private.oauth_investigations(
-  id,application_id,submitted_input,submitted_url,scenario_input,
+  id,submitted_input,submitted_url,scenario_input,
   create_idempotency_key,create_request_hash,create_response_json
 ) VALUES (
-  :'investigation_id'::uuid,NULL,'Notion','https://www.notion.so',
+  :'investigation_id'::uuid,'Notion','https://www.notion.so',
   '{"scenario_description":"Connect Notion to an internal CRM"}'::jsonb,
   'ci-api1-create-key-001',repeat('a',64),
   jsonb_build_object(
