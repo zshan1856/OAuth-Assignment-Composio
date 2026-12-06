@@ -172,7 +172,7 @@ Stored event errors have a wider internal structure. API 5 must never return the
 
 Rules:
 
-- `error_id`: preserve only a valid UUID.
+- `error_id`: preserve only a valid UUID; otherwise return JSON null so the public error object always has exactly five keys.
 - `error_category`: preserve only one of the existing stored error categories: `input_validation_error`, `application_resolution_error`, `source_discovery_error`, `source_retrieval_error`, `managed_auth_lookup_error`, `evidence_extraction_error`, `agent_execution_error`, `browser_execution_error`, `rate_limit_error`, `provider_unavailable`, `schema_validation_error`, `database_error`, `internal_error`. Unknown category fails closed to the generic `internal_error` category.
 - `message`: generate from a fixed server-side category-to-message map; never copy the stored `message`.
 - `retryable`: preserve only a JSON boolean; otherwise false.
