@@ -11,6 +11,9 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('oauth_api','oauth_worker','oauth_function_owner')) THEN
     RAISE EXCEPTION 'OAuth roles remain after rollback';
   END IF;
+  IF to_regprocedure('private.guard_run_resume_requests_append()') IS NOT NULL THEN
+    RAISE EXCEPTION 'API 10 resume trigger function remains after rollback';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname='private')
      OR NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname='extensions')
      OR to_regprocedure('extensions.digest(bytea,text)') IS NULL
