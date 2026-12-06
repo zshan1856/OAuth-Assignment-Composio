@@ -69,6 +69,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/runtime_smoke.sql 2>&1 | tee artifacts/runtime-smoke.log
       - name: Run API 6–8 published guide read projections
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/api6_8_guide_read_smoke.sql 2>&1 | tee artifacts/api6-8-guide-read-smoke.log
+      - name: Run API 2–3 investigation read projections
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/api2_3_investigation_read_smoke.sql 2>&1 | tee artifacts/api2-3-investigation-read-smoke.log
       - name: Run concurrent worker claim validation
         run: bash tests/concurrency/worker_claim_race.sh 2>&1 | tee artifacts/worker-claim-race.log
       - name: Run concurrent API 10 resume validation
