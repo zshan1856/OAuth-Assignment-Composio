@@ -47,17 +47,10 @@ claims_b="$(tr -d '[:space:]' < "$tmp_dir/ci-worker-race-b.out")"
 if [[ $((claims_a + claims_b)) -ne 1 ]]; then echo "FAIL: expected exactly one claim; A=$claims_a B=$claims_b"; exit 1; fi
 
 psql -X -v ON_ERROR_STOP=1 -v run_id="$run_id" <<'SQL'
-DO $assert$
-DECLARE v private.oauth_investigation_runs%ROWTYPE; v_id uuid := :'run_id'::uuid;
-BEGIN
-  SELECT * INTO v FROM private.oauth_investigation_runs WHERE id=v_id;
-  IF NOT FOUND OR v.status <> 'running' OR v.claim_count <> 1 OR v.lease_generation <> 1
-     OR v.worker_id NOT IN ('ci-worker-race-a','ci-worker-race-b')
-     OR v.lease_expires_at IS NULL OR v.heartbeat_at IS NULL THEN
-    RAISE EXCEPTION 'concurrent claim invariant failed';
-  END IF;
-END
-$assert$;
+SELECT 1/(CASE WHEN status='running' AND claim_count=1 AND lease_generation=1
+  AND worker_id IN ('ci-worker-race-a','ci-worker-race-b')
+  AND lease_expires_at IS NOT NULL AND heartbeat_at IS NOT NULL THEN 1 ELSE 0 END)
+FROM private.oauth_investigation_runs WHERE id=:'run_id'::uuid;
 SELECT 'worker claim race passed' AS result;
 SQL
 echo "Concurrent claim result: worker A=$claims_a, worker B=$claims_b"
