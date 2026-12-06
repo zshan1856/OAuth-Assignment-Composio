@@ -81,6 +81,14 @@ $api_link_denied$;
 RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION oauth_worker;
 
+-- Worker claims the queued run; application writes are fenced to this live lease.
+SELECT run_id,lease_generation,lease_capability
+FROM private.oauth_claim_next_run('ci-api1-worker',60) \\gset claim_
+SELECT set_config('oauth.run_id', :'claim_run_id', false);
+SELECT set_config('oauth.worker_id', 'ci-api1-worker', false);
+SELECT set_config('oauth.lease_generation', :'claim_lease_generation', false);
+SELECT set_config('oauth.lease_capability', :'claim_lease_capability', false);
+
 -- Worker creates the canonical record and links it after the investigation has a run.
 INSERT INTO private.oauth_applications(canonical_name,normalized_name,identity_key,canonical_domain,website_url)
 VALUES ('Notion','notion','domain:notion.so','notion.so','https://www.notion.so')
