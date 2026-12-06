@@ -72,9 +72,9 @@ INSERT INTO private.oauth_investigations (
 ) RETURNING id AS api23_unresolved_investigation_id \gset
 
 INSERT INTO private.oauth_investigation_runs (
-  id,investigation_id,run_number,execution_mode,status,last_event_sequence
+  id,investigation_id,run_number,execution_mode,status,last_event_sequence,completed_at
 ) VALUES (
-  gen_random_uuid(),:'api23_unresolved_investigation_id'::uuid,1,'initial','queued',0
+  gen_random_uuid(),:'api23_unresolved_investigation_id'::uuid,1,'initial','completed',0,clock_timestamp()
 );
 
 SET SESSION AUTHORIZATION oauth_api;
