@@ -95,10 +95,7 @@ sleep 0.2
 wait "$pid_a"
 wait "$pid_b"
 
-# The first session must have kept its transaction open while the second tried.
-# The first psql process above is intentionally split only for SQL generation,
-# so perform the assertion against the committed row rather than relying on output
-# order from the two clients.
+# The row is now committed. Assert that exactly one request was recorded.
 accepted_count="$(psql -X -qAt -v ON_ERROR_STOP=1 -c \
   "SELECT jsonb_array_length(resume_requests) FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid")"
 if [[ "$accepted_count" != "1" ]]; then
