@@ -30,7 +30,7 @@ class Api1RequestModelTests(unittest.TestCase):
         self.assertEqual(parsed.scenario_description, scenario)
 
     def test_rejects_blank_application_input(self):
-        for value in ("", " ", "\\t\\n  "):
+        for value in ("", " ", "\t\n  "):
             with self.subTest(value=repr(value)):
                 with self.assertRaises(ValidationError):
                     InvestigationCreateRequest.model_validate(
