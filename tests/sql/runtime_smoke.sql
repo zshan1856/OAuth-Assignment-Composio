@@ -41,6 +41,29 @@ FROM private.oauth_append_event(:'started_event'::jsonb,'ci-worker',:'claim_leas
 SELECT 1/(CASE WHEN replayed AND sequence_number=:'event_first_sequence'::bigint THEN 1 ELSE 0 END)
 FROM private.oauth_append_event(:'started_event'::jsonb,'ci-worker',:'claim_lease_generation'::bigint,:'claim_lease_capability');
 
+-- Reusing the event idempotency key with changed content must conflict.
+CREATE TEMP TABLE ci_started_event AS SELECT :'started_event'::jsonb AS event;
+CREATE TEMP TABLE ci_worker_context AS
+SELECT 'ci-worker'::text AS worker_id,
+       :'claim_lease_generation'::bigint AS lease_generation,
+       :'claim_lease_capability'::text AS lease_capability;
+UPDATE pg_temp.ci_started_event
+SET event=jsonb_set(event,'{payload}','{"tampered":true}'::jsonb);
+DO $event_conflict$
+DECLARE v_event jsonb; v_worker text; v_generation bigint; v_capability text;
+BEGIN
+  SELECT event INTO v_event FROM pg_temp.ci_started_event;
+  SELECT worker_id,lease_generation,lease_capability
+    INTO v_worker,v_generation,v_capability FROM pg_temp.ci_worker_context;
+  BEGIN
+    PERFORM * FROM private.oauth_append_event(v_event,v_worker,v_generation,v_capability);
+    RAISE EXCEPTION 'expected event idempotency conflict';
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    IF SQLERRM <> 'idempotency key reused with different event content' THEN RAISE; END IF;
+  END;
+END
+$event_conflict$;
+
 -- Publish a complete 18-section guide JSONB document and verify it is stored.
 WITH guide AS (
   SELECT jsonb_build_object(
@@ -137,6 +160,34 @@ SELECT * FROM private.oauth_respond_to_review(
   '{"resolution":"selected_option","decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
   'ci-review-response-1',repeat('a',64)
 );
+
+-- Exact review-response retry must replay the saved API response.
+SELECT 1/(CASE WHEN replayed AND api_response->>'review_state'='completed' THEN 1 ELSE 0 END)
+FROM private.oauth_respond_to_review(
+  :'investigation_id'::uuid,:'review_id'::uuid,'complete',
+  '{"resolution":"selected_option","decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
+  'ci-review-response-1',repeat('a',64)
+);
+
+-- Reusing the same review idempotency key with a different request hash must conflict.
+CREATE TEMP TABLE ci_review_context AS
+SELECT :'investigation_id'::uuid AS investigation_id, :'review_id'::uuid AS review_id;
+DO $review_conflict$
+DECLARE v_investigation uuid; v_review uuid;
+BEGIN
+  SELECT investigation_id,review_id INTO v_investigation,v_review FROM pg_temp.ci_review_context;
+  BEGIN
+    PERFORM * FROM private.oauth_respond_to_review(
+      v_investigation,v_review,'complete',
+      '{"resolution":"selected_option","decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
+      'ci-review-response-1',repeat('b',64)
+    );
+    RAISE EXCEPTION 'expected review idempotency conflict';
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    IF SQLERRM <> 'idempotency key reused with different request' THEN RAISE; END IF;
+  END;
+END
+$review_conflict$;
 
 -- Reclaim the needs_review run using its explicit resume marker; the generation must rotate.
 RESET SESSION AUTHORIZATION;
