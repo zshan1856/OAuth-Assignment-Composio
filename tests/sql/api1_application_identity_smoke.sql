@@ -6,6 +6,7 @@ SELECT gen_random_uuid() AS run_id \gset
 SELECT gen_random_uuid() AS trace_id \gset
 SELECT clock_timestamp() AS created_at \gset
 
+SELECT set_config('ci.investigation_id', :'investigation_id', false);
 SET SESSION AUTHORIZATION oauth_api;
 
 INSERT INTO private.oauth_investigations(
@@ -69,7 +70,7 @@ BEGIN
   BEGIN
     UPDATE private.oauth_investigations
       SET application_id=gen_random_uuid()
-      WHERE id=:'investigation_id'::uuid;
+      WHERE id=current_setting('ci.investigation_id')::uuid;
     RAISE EXCEPTION 'API unexpectedly updated investigation application_id';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
