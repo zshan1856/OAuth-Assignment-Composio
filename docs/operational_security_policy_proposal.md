@@ -1,6 +1,6 @@
 # Phase A.4.2 — Operational and Security Policy Proposal
 
-Status: **Partially approved on 2026-12-07.** Section 2.1 rate-limit thresholds and the addition of HTTP 429 `rate_limited` are user-approved. All other recommendations remain drafts; their numeric values are not facts recovered from the repository or settings already configured in Railway/WeWeb/Supabase.
+Status: **Partially approved on 2026-12-07.** Sections 2.1 rate-limit thresholds/HTTP 429 and 2.2 CORS/browser-origin policy are user-approved. All other recommendations remain drafts; their numeric values are not facts recovered from the repository or settings already configured in Railway/WeWeb/Supabase.
 
 This proposal preserves the approved nine-table, five-callable-function, eleven-API-operation, nine-stage, 38-event and 14-field persisted event-envelope architecture. It does not authorize a new table, database function, endpoint, deployment or shared Supabase change.
 
@@ -42,16 +42,20 @@ This proposal preserves the approved nine-table, five-callable-function, eleven-
 
 ### 2.2 CORS and browser origin policy
 
-**Recommendation**
-- Allow only the exact production WeWeb custom origin(s) and explicitly named development/preview origins.
-- Do not use wildcard origins.
+**Approved policy (2026-12-07)**
+- Exact allowed browser origins for the production FastAPI API:
+  - `https://oauth-agent-production.weweb.io` — published production WeWeb application.
+  - `https://oauth-agent-editor.weweb.io` — WeWeb editor origin, explicitly permitted so the user can test the application in WeWeb preview against the production API.
+- These are origins, not full page URLs; do not include trailing slashes, paths, query strings or fragments.
+- No wildcard origins.
 - Disable credentialed CORS; the prototype does not use browser cookies as API authentication.
-- Allow only methods actually needed: `GET`, `POST`, `OPTIONS`.
-- Allow only required headers: `Content-Type`, `Idempotency-Key`; add another header only when an endpoint contract requires it.
+- Allow only methods: `GET`, `POST`, `OPTIONS`.
+- Allow only request headers: `Content-Type`, `Idempotency-Key`.
 - Do not reflect arbitrary Origin values. Unknown origins receive no CORS permission.
 - Keep CORS enforcement in FastAPI even if ingress also filters origins.
+- CORS is not authentication or authorization. The editor-origin exception permits browser requests from that origin but does not make callers trusted or prevent non-browser clients from calling the API.
 
-**Open input needed before freezing:** exact production WeWeb origin(s) and whether preview origins are permitted in the deployed environment. Preview should preferably use a separate non-production API environment.
+**Implementation status:** policy only. FastAPI/ingress CORS configuration and browser preflight/origin tests remain outstanding.
 
 ### 2.3 Request and query resource limits
 
@@ -150,7 +154,7 @@ This is a release-safety constraint, not a replacement for a future authenticati
 The following decisions materially affect API behavior or production exposure and should not be silently frozen:
 
 1. **Rate limiting:** approved on 2026-12-07. Route thresholds and HTTP 429 `rate_limited` are frozen in `docs/error_registry_http_status_matrix.md`; enforcement remains unconfigured/unimplemented.
-2. **CORS:** provide exact production WeWeb origin(s); decide whether any preview origin is allowed.
+2. **CORS:** approved on 2026-12-07. Production allowlist is `https://oauth-agent-production.weweb.io` and the explicitly permitted WeWeb editor/preview origin `https://oauth-agent-editor.weweb.io`; wildcard and credentialed CORS are prohibited. FastAPI/ingress configuration and tests remain outstanding.
 3. **Resource limits:** approve 16 KiB write-body cap for APIs 9/10 and the proposed API 2/7 query limits.
 4. **Timeouts:** approve the database/API/provider/browser starting budgets or specify alternatives.
 5. **Concurrency:** confirm initial worker replica count and global queue saturation cap after checking Railway plan/capacity.
