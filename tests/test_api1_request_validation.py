@@ -100,18 +100,45 @@ class Api1BodyLimitTests(unittest.TestCase):
         self.assertFalse(payload["retryable"])
         self.assertTrue(payload["request_id"])
 
-    def test_body_limit_is_checked_even_without_content_length(self):
-        # The ASGI middleware also counts streamed bytes; it does not rely solely
-        # on the caller-supplied Content-Length header.
-        app = create_app()
-        with TestClient(app) as client:
-            response = client.post(
-                "/api/v1/investigations",
-                content=json.dumps({"application_input": "x"}).encode()
-                + b" " * (API1_BODY_LIMIT_BYTES + 1),
-                headers={"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+    def test_streamed_body_without_content_length_is_counted_incrementally(self):
+        import asyncio
+
+        from oauth_investigation_api.api1_body_limit import Api1BodyLimitMiddleware
+
+        async def exercise():
+            sent = []
+            chunks = iter(
+                [
+                    {"type": "http.request", "body": b"a" * API1_BODY_LIMIT_BYTES, "more_body": True},
+                    {"type": "http.request", "body": b"b", "more_body": True},
+                    {"type": "http.request", "body": b"unread", "more_body": False},
+                ]
             )
-        self.assertEqual(response.status_code, 422)
+            receive_count = 0
+
+            async def receive():
+                nonlocal receive_count
+                receive_count += 1
+                return next(chunks)
+
+            async def downstream(scope, receive, send):
+                raise AssertionError("Oversized streamed body reached route dispatch")
+
+            async def send(message):
+                sent.append(message)
+
+            middleware = Api1BodyLimitMiddleware(downstream)
+            await middleware(
+                {"type": "http", "method": "POST", "path": "/api/v1/investigations", "headers": []},
+                receive,
+                send,
+            )
+            self.assertEqual(receive_count, 2)
+            self.assertEqual(sent[0]["status"], 422)
+            payload = json.loads(sent[1]["body"])
+            self.assertEqual(payload["error"]["code"], "validation_error")
+
+        asyncio.run(exercise())
 
 
 if __name__ == "__main__":
