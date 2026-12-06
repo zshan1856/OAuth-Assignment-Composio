@@ -13,6 +13,7 @@ dependencies = [
   "uvicorn==0.55.0",
   "psycopg[binary]==3.3.9",
   "pydantic==2.12.5",
+  "idna==3.21",
 ]
 
 [project.optional-dependencies]
