@@ -31,7 +31,7 @@ BEGIN
   END IF;
   IF EXISTS (
     SELECT 1 FROM private.oauth_investigation_runs
-    WHERE status='queued' AND execution_mode='resume'
+    WHERE status IN ('queued','running','needs_review') AND execution_mode='resume'
   ) THEN
     RAISE EXCEPTION 'A resume is queued; stop workers and reconcile before rollback';
   END IF;
