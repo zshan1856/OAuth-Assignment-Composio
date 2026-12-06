@@ -249,5 +249,74 @@ SELECT 1/(CASE WHEN :'resumed_run_id'::uuid=:'run_id'::uuid
   AND :'resumed_lease_generation'::bigint>:'claim_lease_generation'::bigint
   AND :'resumed_lease_capability'<>:'claim_lease_capability' THEN 1 ELSE 0 END);
 
+-- Create a second review and exercise the frozen dismiss contract (response must be JSON null).
+SELECT gen_random_uuid() AS dismiss_review_id \gset
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','review.required',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload',jsonb_build_object(
+    'review_id',:'dismiss_review_id'::uuid,'review_type','scenario_clarification','reason_code','ci_runtime_dismiss_test',
+    'title','CI dismissal review','description','Dismissal contract smoke test.',
+    'requested_action','Select one option or dismiss','required_inputs',jsonb_build_array(jsonb_build_object(
+      'input_key','scope','input_type','single_select','label','Access scope','required',true,
+      'options',jsonb_build_array(jsonb_build_object('value','read','label','Read only'))
+    )),
+    'blocking_scope','investigation','can_continue_without_resolution',false,
+    'created_at','2026-12-06T15:10:00Z'
+  ),
+  'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-review-required-dismiss-2')
+) AS dismiss_review_event \gset
+
+SELECT * FROM private.oauth_append_event(
+  :'dismiss_review_event'::jsonb,'ci-worker-2',:'resumed_lease_generation'::bigint,:'resumed_lease_capability'
+);
+
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','investigation.needs_review',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload','{}'::jsonb,'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-needs-review-dismiss-2')
+) AS dismiss_needs_review_event \gset
+
+SELECT * FROM private.oauth_append_event(
+  :'dismiss_needs_review_event'::jsonb,'ci-worker-2',:'resumed_lease_generation'::bigint,:'resumed_lease_capability'
+);
+
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION oauth_api;
+SELECT api_response AS dismiss_api_response
+FROM private.oauth_respond_to_review(
+  :'investigation_id'::uuid,:'dismiss_review_id'::uuid,'dismiss',NULL,
+  'ci-review-dismiss-2',repeat('e',64)
+)
+\gset dismiss_
+
+SELECT 1/(CASE WHEN (SELECT count(*) FROM jsonb_object_keys(:'dismiss_dismiss_api_response'::jsonb))=8
+  AND :'dismiss_dismiss_api_response'::jsonb->>'review_state'='dismissed'
+  AND (SELECT count(*) FROM jsonb_object_keys(:'dismiss_dismiss_api_response'::jsonb->'latest_run'))=6
+  AND :'dismiss_dismiss_api_response'::jsonb->>'investigation_status'='needs_review'
+  THEN 1 ELSE 0 END);
+
+SELECT 1/(CASE WHEN replayed AND api_response=:'dismiss_dismiss_api_response'::jsonb
+  THEN 1 ELSE 0 END)
+FROM private.oauth_respond_to_review(
+  :'investigation_id'::uuid,:'dismiss_review_id'::uuid,'dismiss',NULL,
+  'ci-review-dismiss-2',repeat('e',64)
+);
+
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION oauth_worker;
+SELECT run_id,lease_generation,lease_capability
+FROM private.oauth_claim_next_run('ci-worker-3',60) \gset final_claim_
+
+SELECT 1/(CASE WHEN :'final_claim_run_id'::uuid=:'run_id'::uuid
+  AND :'final_claim_lease_generation'::bigint>:'resumed_lease_generation'::bigint
+  THEN 1 ELSE 0 END);
+
 RESET SESSION AUTHORIZATION;
 SELECT 'runtime smoke tests passed' AS result;
