@@ -511,8 +511,8 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 
 1. API 1 URL validation/SSRF and input/resource limits are approved and documented in the detailed API 1 contract; implementation and adversarial runtime tests remain outstanding.
 2. The stable error-code registry and endpoint-by-endpoint HTTP status matrices are approved and documented in `docs/error_registry_http_status_matrix.md`; implementation-level mapping and tests remain outstanding.
-3. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
-4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
+3. The source-grounded 38-event inventory is documented in `docs/event_payload_contract_matrix.md`. It identifies the exact 18 event types with non-empty required-key arrays and the 20 event types with empty required-key arrays, plus the additional SQL checks. This is an accurate baseline, not a claim that all 38 persisted payload schemas are complete. The 20 event types' semantic schemas and several nested field schemas remain unrecovered; the repository has no FastAPI/worker producer call sites. Resolve this through producer-source recovery or an explicit safe deferral decision before claiming full payload-schema freeze.
+4. Review and approve the operational/security recommendations in `docs/operational_security_policy_proposal.md`, including the proposed rate-limit behavior and its required error-registry/status-matrix change.
 5. API 5 public projection/redaction policy is approved and documented in `docs/api5_run_event_history_redaction_contract.md`; FastAPI serializer/repository implementation and the 32 mandatory redaction/leakage tests remain outstanding.
 6. API 11's installed-package-metadata version source and public minimal health endpoint exposure policy are approved and documented in `docs/api11_health_version_exposure_contract.md`; route implementation, package metadata and Railway deployment healthcheck configuration remain outstanding.
 7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; the deterministic input/artifact compatibility fingerprint and reuse algorithm is user-approved and documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime tests remain outstanding.
@@ -523,7 +523,7 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 Before Phase A.4.2 can be marked frozen:
 - The approved API 1 URL/input/SSRF policy and API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts; API 5 serializer and all 32 redaction/leakage test groups in its detailed contract must be implemented and pass before API 5 is exposed; API 1 runtime security tests remain a pre-fetch implementation gate; API 11 version-source, response, exposure and readiness tests in its detailed contract must pass before deployment.
 - Remaining security/operational defaults are either explicitly approved or intentionally deferred with documented safe implementation constraints.
-- The event payload scope is accurately represented: either complete the 38-event payload matrix or explicitly defer non-required event payload strictness without claiming it is frozen.
+- The 38-event persisted payload baseline is documented in `docs/event_payload_contract_matrix.md`; unresolved payload schemas are either recovered from producer sources or explicitly deferred with approved fail-closed constraints. Do not label the persisted event payload schemas fully frozen while source schemas remain missing.
 - The stale API 1/API 10 documentation is reconciled.
 - The master contract and linked detailed contracts agree.
 - The final API-to-database matrix is checked against exact SQL grants, RLS policies, view, function signatures and transaction boundaries.
@@ -541,6 +541,8 @@ Only after the above may Phase A.4.2 be marked **FROZEN** and Phase A.5 testing 
 - `docs/api10_compatibility_implementation_test_plan.md`
 - `docs/error_registry_http_status_matrix.md`
 - `docs/api11_health_version_exposure_contract.md`
+- `docs/event_payload_contract_matrix.md`
+- `docs/operational_security_policy_proposal.md`
 - `db/migrations/003_oauth_assignment_phase1i6_1_3.sql`
 - `db/migrations/004_oauth_assignment_api10_resume.sql`
 - `db/migrations/005_oauth_assignment_api1_generated_ids.sql`
