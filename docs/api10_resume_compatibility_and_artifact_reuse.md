@@ -64,7 +64,7 @@ New stage attempts use the existing `input_json` column with this application-le
 
 - `effective_input` contains the complete normalized input actually consumed by the stage.
 - `effective_config` contains all resolved settings that can affect its result: model/provider and exact model ID, prompt/template version, output schema version, retrieval limits, source-selection rules, browser/runtime versions, policies, feature flags and other relevant parameters.
-- `worker_build_id` is an immutable build/artifact identifier, not a mutable label. It is internal and never returned by API 11.
+- `worker_build_id` is an immutable build/artifact identifier, not a mutable label. It is internal and never returned by API 11. This is deliberately conservative: any worker build change invalidates all stage fingerprints, even if a particular stage's logic did not change. A later optimization could use stage-specific build identities, but must not weaken the version checks.
 - `stage_implementation_version` changes whenever the stage's semantic behavior changes.
 - If credentials affect execution, include an opaque secret reference/version, never the secret itself.
 - The worker inserts this snapshot when it creates the stage attempt. The existing worker grant does not allow updating `input_json`, which is desirable: the snapshot remains immutable.
@@ -247,7 +247,7 @@ Therefore:
 
 1. Before publication, query guide versions for the current `source_run_id`.
 2. If none exists, publish once, in the same transaction as the publication-stage completion and corresponding lifecycle event.
-3. If exactly one exists, verify that its source run and investigation match, its stored JSON has the required 18 properties, its application/run metadata are correct, and its stored `content_hash` matches a database recomputation over PostgreSQL JSONB text. Reconcile it as already published; do not call `oauth_publish_guide` again.
+3. If exactly one exists, verify that its source run and investigation match, its stored JSON has the required 18 properties, its application/run metadata are correct, and its stored `content_hash` matches a database recomputation over PostgreSQL JSONB text. Reconcile it as already published; do not call `oauth_publish_guide` again. If the latest publication-stage attempt is incomplete, create a new publication-stage attempt whose result references that existing guide version, then complete the stage without invoking the publication function.
 4. If more than one exists, or the existing row fails any integrity/validation check, fail closed with `run_not_resumable` and do not publish another version.
 
 This permits a resume to finish run lifecycle bookkeeping after a publication transaction already committed, without creating a duplicate guide version. It preserves the existing immutable guide contract and adds no database uniqueness constraint.
@@ -258,7 +258,7 @@ API 10 remains a short database transaction and returns HTTP 202 when the run is
 
 - **FastAPI preflight:** lock the latest run; apply the already-approved state/idempotency/review checks; verify that the stage history and compatibility markers are structurally readable; reject known unsafe/non-repeatable side-effect cases; append the resume request and queue the same run atomically.
 - **Worker authoritative validation:** after claiming the run under the current lease, recompute fingerprints, freshness, domain projections and artifact content integrity before consuming any prior output. Recompute incompatible stages and dependents; reuse only proven-compatible stages.
-- If a required artifact is missing/corrupt or a stage is not safely repeatable, the worker must not consume it. It must either recompute safely or terminate the resume through the existing safe failure/run-not-resumable handling; it must not silently continue with stale data.
+- If a required artifact is missing/corrupt or a stage is not safely repeatable, the worker must not consume it. It must either recompute safely, route the run through the existing human-review lifecycle where intervention is appropriate, or fail the run using the existing sanitized failure lifecycle. `run_not_resumable` is an HTTP 409 available to FastAPI only when the incompatibility is known during preflight; a worker discovering a problem after HTTP 202 cannot retroactively return HTTP 409.
 
 The worker is authoritative for actual artifact bytes because API 10 must remain a bounded request path. This two-step validation does not weaken the fail-closed reuse rule.
 
