@@ -55,7 +55,7 @@ SQL
 wait "$pid_a"
 wait "$pid_b"
 
-claim_line="$(grep -E '^[0-9a-f-]{36}\\|[0-9]+\\|[0-9a-f]{64}$' "$tmp_dir/worker-a.out" | tail -n 1 || true)"
+claim_line="$(grep -E '^[0-9a-f-]{36}\|[0-9]+\|[0-9a-f]{64}$' "$tmp_dir/worker-a.out" | tail -n 1 || true)"
 if [[ -z "$claim_line" ]]; then echo "FAIL: worker A did not claim the queued run"; exit 1; fi
 IFS='|' read -r claimed_run_id generation capability <<<"$claim_line"
 if [[ "$claimed_run_id" != "$run_id" ]]; then echo "FAIL: worker A claimed an unexpected run"; exit 1; fi
