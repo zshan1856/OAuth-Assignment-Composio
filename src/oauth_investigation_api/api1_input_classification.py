@@ -39,7 +39,7 @@ def _normalize_https_url(value: str) -> str:
     # URL parsers and browser/network stacks. Outer whitespace was trimmed by caller.
     if any(character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F for character in value):
         raise ValueError("URL contains whitespace or control characters")
-    if "\\\\" in value:
+    if "\\" in value:
         raise ValueError("URL contains a backslash")
     if _BAD_PERCENT_ESCAPE.search(value):
         raise ValueError("URL contains an invalid percent escape")
@@ -115,6 +115,12 @@ def classify_application_input(value: str) -> ApplicationInputClassification:
         return ApplicationInputClassification(kind="name")
 
     scheme = scheme_match.group(1).lower()
+    remainder = candidate[scheme_match.end():]
+    # A bare host:port string is still scheme-less input, not a fetchable URL.
+    # This also avoids interpreting common dotted application/domain text as a
+    # URI scheme merely because it contains a colon.
+    if remainder[:1].isdigit() and ("." in scheme or scheme == "localhost"):
+        return ApplicationInputClassification(kind="name")
     if scheme != "https":
         raise ValueError("Only explicitly supplied HTTPS URLs are supported")
 
