@@ -6,7 +6,9 @@ tmp_dir="$(mktemp -d)"
 run_id=""
 cleanup() {
   if [[ -n "$run_id" ]]; then
-    psql -X -v ON_ERROR_STOP=1 -c "DELETE FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid; DELETE FROM private.oauth_investigations WHERE id IN (SELECT investigation_id FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid);" >/dev/null 2>&1 || true
+    investigation_id="$(psql -X -qAt -v ON_ERROR_STOP=1 -c "SELECT investigation_id FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid" 2>/dev/null || true)"
+    psql -X -v ON_ERROR_STOP=1 -c "DELETE FROM private.oauth_investigation_runs WHERE id='$run_id'::uuid" >/dev/null 2>&1 || true
+    if [[ -n "$investigation_id" ]]; then psql -X -v ON_ERROR_STOP=1 -c "DELETE FROM private.oauth_investigations WHERE id='$investigation_id'::uuid" >/dev/null 2>&1 || true; fi
   fi
   rm -rf "$tmp_dir"
 }
