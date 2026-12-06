@@ -1,6 +1,6 @@
 # API 10 — Explicit same-run resume contract
 
-Status: Phase A.4.1 Blocker 1 database/API contract candidate. Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45. The user approved the resume eligibility mapping in Phase A.4.2 on 2026-12-07; that mapping is frozen below. A detailed application-level fingerprint/artifact-reuse proposal is now documented in `docs/api10_resume_compatibility_and_artifact_reuse.md` and awaits explicit approval and runtime tests. No shared Supabase database was changed.
+Status: **Approved API 10 database/API and eligibility contract.** Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45; the consolidated documentation revision also passed PostgreSQL 17 CI Run #78. The user approved HTTP 202, the resume eligibility mapping, and the deterministic fingerprint/artifact-reuse algorithm on 2026-12-07. The approved algorithm is documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime validation remain outstanding. No shared Supabase database was changed.
 
 ## Frozen public contract
 
@@ -109,7 +109,7 @@ RLS and column grants restrict the API role. The trigger is an additional integr
 
 ## Retry remains distinct
 
-\`execution_mode='retry'\` continues to create a new run with a new \`run_id\`. The prior run remains unchanged. The existing run INSERT grant, per-investigation idempotency uniqueness, run-number uniqueness, and one-active-run index support this path. FastAPI must serialize run-number allocation by locking the current latest run before inserting.
+`execution_mode='retry'` creates a new run with a new `run_id` and incremented run number. The prior run remains unchanged. In v1, retry performs no cross-run reuse of stage outputs, stage-run records, source/evidence/test rows or artifact references; it starts the nine-stage pipeline fresh. The existing run INSERT grant, per-investigation idempotency uniqueness, run-number uniqueness, and one-active-run index support this path. FastAPI must serialize run-number allocation by locking the current latest run before inserting.
 
 ## Approved eligibility mapping (user approval recorded 2026-12-07)
 
@@ -130,11 +130,11 @@ This status mapping is approved and frozen. A failed run is eligible for same-ru
 
 ## Remaining application-level requirement
 
-The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The proposed fingerprint fields, stage dependency graph, artifact integrity/reuse algorithm, freshness rules, browser side-effect safeguards and guide-publication reconciliation are documented in `docs/api10_resume_compatibility_and_artifact_reuse.md` (draft pending explicit user approval). The API10 eligibility mapping is approved; this compatibility algorithm is not yet approved or implemented.
+The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The user-approved fingerprint fields, stage dependency graph, artifact integrity/reuse algorithm, freshness rules, browser side-effect safeguards and guide-publication reconciliation are documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`. Both the eligibility mapping and compatibility algorithm are approved; implementation and runtime tests remain outstanding.
 
-## Compatibility algorithm proposal
+## Approved compatibility algorithm contract
 
-See `docs/api10_resume_compatibility_and_artifact_reuse.md`. It is a proposal only until the user explicitly approves its fingerprint, stage dependencies, artifact resolver, freshness/side-effect and publication-reconciliation rules. Do not implement from the proposal before approval.
+See `docs/api10_resume_compatibility_and_artifact_reuse.md`. Its fingerprint, stage dependencies, artifact resolver/integrity, freshness/side-effect and publication-reconciliation rules are user-approved. Do not treat approval as evidence of implementation; all required runtime and adversarial tests remain outstanding.
 
 ## Validation and deployment boundary
 
