@@ -1,6 +1,6 @@
 # Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5, API 11 and API 10 resume eligibility**. The user approved API 1 URL validation, SSRF protections and input/resource limits on 2026-12-07, in addition to the previously approved API 4/5/11 contracts and API 10 eligibility mapping. These decisions are treated as frozen in this document. Phase A.4.2 remains open because the stable error registry, complete event payload schemas, remaining operational/security defaults and cross-contract verification are unresolved. Do not treat those outstanding items as approved.
+Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5, API 11, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, and preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping. These decisions are frozen in this document and `docs/error_registry_http_status_matrix.md`. Phase A.4.2 remains open because event payload schemas, remaining operational/security defaults, API 5 redaction details, API 11 exposure/version decisions, API 10 compatibility algorithm and cross-contract verification remain unresolved.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -416,25 +416,13 @@ The API 10 and API 1 exact canonical hash input object schemas must remain endpo
 
 ## 12. Error contract
 
-The shared public error envelope is:
+The shared public error envelope and approved stable code catalogue are defined in `docs/error_registry_http_status_matrix.md`. That document also defines the HTTP status matrix for all 11 existing endpoints. The five-field envelope remains unchanged: `code`, `message`, `details`, `retryable`, and `request_id`.
 
-```json
-{
-  "error": {
-    "code": "stable_error_code",
-    "message": "Safe explanatory message",
-    "details": null,
-    "retryable": false,
-    "request_id": "UUID"
-  }
-}
-```
-
-- Do not expose SQL error text, stack traces, provider secrets, raw browser traces, database internals or lease capabilities.
-- Use HTTP 4xx for invalid input, missing resources, conflicts and forbidden operations; 5xx for unexpected service/dependency failures.
-- `retryable` must reflect whether retrying the same operation without changing input/state can reasonably succeed.
-- Literal `error.code` registry is not fully present in the reviewed contract docs. Do not invent a parallel code catalogue. Consolidate exact codes and status mappings before implementation.
-- API 9 status mapping is explicit in its contract; APIs 1, 2–8, 10 and 11 still need endpoint-specific complete error matrices.
+- Do not expose SQL error text, stack traces, provider secrets, raw browser traces, database internals, lease capabilities, private network addresses, DNS answers, internal URLs, or raw transport exceptions.
+- The registry defines stable codes for validation, resource-not-found, idempotency conflict, review resolution conflict, run eligibility conflict, forbidden access, unexpected internal failure, and known temporary service unavailability.
+- `retryable` reflects whether retrying the same operation without changing input/state can reasonably succeed. 4xx responses are non-retryable; `service_unavailable` is retryable; `internal_error` is non-retryable by default.
+- API 10 accepted resume/retry requests return HTTP 202 Accepted.
+- API 9 retains its approved exact status mapping, including HTTP 500 for unexpected failures. No API 9 HTTP 503 mapping is added by this decision.
 
 ## 13. API-to-database mapping
 
@@ -523,12 +511,12 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 ## 16. Explicit unresolved items for Phase A.4.2 closure
 
 1. API 1 URL validation/SSRF and input/resource limits are approved and documented in the detailed API 1 contract; implementation and adversarial runtime tests remain outstanding.
-2. Consolidate the stable error-code registry and endpoint-by-endpoint status matrices.
+2. The stable error-code registry and endpoint-by-endpoint HTTP status matrices are approved and documented in `docs/error_registry_http_status_matrix.md`; implementation-level mapping and tests remain outstanding.
 3. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
 4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
 5. Specify API 5's exact metadata allowlist/denylist, safe error projection and payload redaction rules.
 6. Specify API 11's version source and deployment exposure policy.
-7. Specify API 10's exact success status/error codes and deterministic input/artifact compatibility fingerprint and reuse algorithm.
+7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; deterministic input/artifact compatibility fingerprint and reuse algorithm remain to be specified.
 8. Reconcile API-to-database mappings and endpoint status/error handling against the exact SQL grants, RLS policies, views, function signatures and transaction boundaries.
 
 ## 17. Validation and implementation gate
@@ -550,6 +538,7 @@ Only after the above may Phase A.4.2 be marked **FROZEN** and Phase A.5 testing 
 - `docs/api6_8_guide_read_contract.md`
 - `docs/api9_review_input_validation_contract.md`
 - `docs/api10_explicit_resume_contract.md`
+- `docs/error_registry_http_status_matrix.md`
 - `db/migrations/003_oauth_assignment_phase1i6_1_3.sql`
 - `db/migrations/004_oauth_assignment_api10_resume.sql`
 - `db/migrations/005_oauth_assignment_api1_generated_ids.sql`
