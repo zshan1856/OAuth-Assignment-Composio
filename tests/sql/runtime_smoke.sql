@@ -155,14 +155,59 @@ SELECT * FROM private.oauth_append_event(
 -- Resolve the review as the API role. The decision must equal the selected single_select option.
 RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION oauth_api;
-SELECT * FROM private.oauth_respond_to_review(
+-- Missing server-derived resolution must fail closed and leave the review pending.
+DO $review_missing_resolution$
+BEGIN
+  BEGIN
+    PERFORM * FROM private.oauth_respond_to_review(
+      :'investigation_id'::uuid,:'review_id'::uuid,'complete',
+      '{"decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
+      'ci-review-missing-resolution',repeat('c',64)
+    );
+    RAISE EXCEPTION 'expected missing resolution to be rejected';
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    NULL;
+  END;
+END
+$review_missing_resolution$;
+
+-- An option value not present in required_input must fail without resolving the review.
+DO $review_invalid_option$
+BEGIN
+  BEGIN
+    PERFORM * FROM private.oauth_respond_to_review(
+      :'investigation_id'::uuid,:'review_id'::uuid,'complete',
+      '{"resolution":"selected_option","decision":"write","submitted_inputs":{"scope":"write"},"resolution_summary":"CI selected write access."}'::jsonb,
+      'ci-review-invalid-option',repeat('d',64)
+    );
+    RAISE EXCEPTION 'expected invalid option to be rejected';
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    NULL;
+  END;
+END
+$review_invalid_option$;
+
+-- The valid request is accepted and the complete eight-field response is persisted.
+SELECT api_response AS first_review_api_response
+FROM private.oauth_respond_to_review(
   :'investigation_id'::uuid,:'review_id'::uuid,'complete',
   '{"resolution":"selected_option","decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
   'ci-review-response-1',repeat('a',64)
-);
+)
+\gset review_
 
--- Exact review-response retry must replay the saved API response.
-SELECT 1/(CASE WHEN replayed AND api_response->>'review_state'='completed' THEN 1 ELSE 0 END)
+SELECT 1/(CASE WHEN jsonb_object_length(:'review_first_review_api_response'::jsonb)=8
+  AND :'review_first_review_api_response'::jsonb->>'review_state'='completed'
+  AND :'review_first_review_api_response'::jsonb->>'investigation_status'='needs_review'
+  AND jsonb_object_length(:'review_first_review_api_response'::jsonb->'latest_run')=6
+  AND :'review_first_review_api_response'::jsonb#>>'{latest_run,run_id}'=:'run_id'
+  AND (:'review_first_review_api_response'::jsonb->>'sequence_number')::bigint=
+      (:'review_first_review_api_response'::jsonb#>>'{latest_run,last_sequence_number}')::bigint
+  THEN 1 ELSE 0 END);
+
+-- Exact review-response retry must replay the byte-equivalent JSON value, not a reconstructed snapshot.
+SELECT 1/(CASE WHEN replayed AND api_response=:'review_first_review_api_response'::jsonb
+  THEN 1 ELSE 0 END)
 FROM private.oauth_respond_to_review(
   :'investigation_id'::uuid,:'review_id'::uuid,'complete',
   '{"resolution":"selected_option","decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
