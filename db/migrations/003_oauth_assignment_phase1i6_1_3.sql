@@ -680,13 +680,13 @@ BEGIN
        OR length(btrim(p_event#>>'{error,message}'))=0
        OR jsonb_typeof(p_event#>'{error,retryable}') IS DISTINCT FROM 'boolean'
        OR (jsonb_typeof(p_event#>'{error,retry_after_seconds}') NOT IN ('number','null'))
-       OR CASE WHEN jsonb_typeof(p_event#>'{error,retry_after_seconds}')='number'
-            THEN (p_event#>>'{error,retry_after_seconds}')::numeric<0 ELSE false END
+       OR (CASE WHEN jsonb_typeof(p_event#>'{error,retry_after_seconds}')='number'
+            THEN (p_event#>>'{error,retry_after_seconds}')::numeric<0 ELSE false END)
        OR (jsonb_typeof(p_event#>'{error,http_status}') NOT IN ('number','null'))
-       OR CASE WHEN jsonb_typeof(p_event#>'{error,http_status}')='number' THEN
+       OR (CASE WHEN jsonb_typeof(p_event#>'{error,http_status}')='number' THEN
             ((p_event#>>'{error,http_status}')::numeric<>trunc((p_event#>>'{error,http_status}')::numeric)
              OR (p_event#>>'{error,http_status}')::numeric NOT BETWEEN 100 AND 599)
-          ELSE false END
+          ELSE false END)
        OR (jsonb_typeof(p_event#>'{error,failed_component}') NOT IN ('string','null'))
        OR jsonb_typeof(p_event#>'{error,details}') IS DISTINCT FROM 'object'
   ) THEN
@@ -701,9 +701,9 @@ BEGIN
      OR jsonb_typeof(p_event->'event_version')<>'string' OR length(btrim(p_event->>'event_version'))=0
      OR jsonb_typeof(p_event->'trace_id')<>'string' OR jsonb_typeof(p_event->'event_id')<>'string'
      OR jsonb_typeof(p_event->'run_id')<>'string' OR jsonb_typeof(p_event->'sequence_number')<>'number'
-     OR CASE WHEN jsonb_typeof(p_event->'sequence_number')='number'
+     OR (CASE WHEN jsonb_typeof(p_event->'sequence_number')='number'
           THEN ((p_event->>'sequence_number')::numeric<>1)
-          ELSE true END THEN
+          ELSE true END) THEN
     RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid event envelope scalar types';
   END IF;
 
