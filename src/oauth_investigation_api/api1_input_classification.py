@@ -7,6 +7,8 @@ fetches remote content, or authorizes a later worker connection.
 from dataclasses import dataclass
 import ipaddress
 import re
+
+import idna
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -91,7 +93,11 @@ def _normalize_https_url(value: str) -> str:
         raise ValueError("Numeric IP-literal host spellings are not permitted")
 
     try:
-        ascii_hostname = hostname.encode("idna").decode("ascii").lower()
+        ascii_hostname = idna.encode(
+            hostname,
+            uts46=True,
+            std3_rules=True,
+        ).decode("ascii").lower()
     except UnicodeError as exc:
         raise ValueError("Hostname is not valid IDNA") from exc
 
