@@ -1,0 +1,152 @@
+\set ON_ERROR_STOP on
+
+-- Seed a synthetic application, investigation and queued run as the disposable DB owner.
+INSERT INTO private.oauth_applications(canonical_name,normalized_name,identity_key)
+VALUES ('CI Synthetic OAuth App','ci synthetic oauth app','ci:synthetic-oauth-app')
+RETURNING id AS app_id \gset
+
+INSERT INTO private.oauth_investigations(application_id,submitted_input)
+VALUES (:'app_id'::uuid,'CI synthetic OAuth runtime validation')
+RETURNING id AS investigation_id \gset
+
+INSERT INTO private.oauth_investigation_runs(investigation_id,run_number,execution_mode,status)
+VALUES (:'investigation_id'::uuid,1,'initial','queued')
+RETURNING id AS run_id \gset
+
+-- Claim and renew a real fenced worker lease using the SECURITY DEFINER functions.
+SET SESSION AUTHORIZATION oauth_worker;
+SELECT run_id,lease_generation,lease_capability
+FROM private.oauth_claim_next_run('ci-worker',60) \gset claim_
+
+SELECT CASE WHEN :'claim_run_id'::uuid=:'run_id'::uuid THEN 1 ELSE 1/0 END;
+SELECT * FROM private.oauth_renew_run_lease(
+  :'run_id'::uuid,'ci-worker',:'claim_lease_generation'::bigint,
+  :'claim_lease_capability',60
+);
+
+-- Append an event, then replay the exact same envelope and assert the original sequence is returned.
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','investigation.started',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload','{}'::jsonb,'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-started-event-1')
+) AS started_event \gset
+
+SELECT sequence_number AS first_sequence
+FROM private.oauth_append_event(:'started_event'::jsonb,'ci-worker',:'claim_lease_generation'::bigint,:'claim_lease_capability')
+\gset event_
+
+SELECT 1/(CASE WHEN replayed AND sequence_number=:'event_first_sequence'::bigint THEN 1 ELSE 0 END)
+FROM private.oauth_append_event(:'started_event'::jsonb,'ci-worker',:'claim_lease_generation'::bigint,:'claim_lease_capability');
+
+-- Publish a complete 18-section guide JSONB document and verify it is stored.
+WITH guide AS (
+  SELECT jsonb_build_object(
+    'schema_version','1.0',
+    'application',jsonb_build_object('id',:'app_id'),
+    'scenario','{}'::jsonb,
+    'managed_auth','{}'::jsonb,
+    'overview','{}'::jsonb,
+    'readiness',jsonb_build_object('score',80),
+    'estimates','{}'::jsonb,
+    'prerequisites','[]'::jsonb,
+    'oauth_configuration','{}'::jsonb,
+    'setup_steps','[]'::jsonb,
+    'approval','{}'::jsonb,
+    'blockers','[]'::jsonb,
+    'agent_vs_human','{}'::jsonb,
+    'testing','{}'::jsonb,
+    'sources','[]'::jsonb,
+    'evidence_summary','{}'::jsonb,
+    'limitations','[]'::jsonb,
+    'metadata','{}'::jsonb
+  ) AS doc
+), hashed AS (
+  SELECT doc,encode(extensions.digest(convert_to(doc::text,'UTF8'),'sha256'),'hex') AS content_hash
+  FROM guide
+)
+SELECT g.guide_version_id,g.version_number
+FROM hashed h
+CROSS JOIN LATERAL private.oauth_publish_guide(
+  :'investigation_id'::uuid,:'run_id'::uuid,h.doc,h.content_hash,
+  'ci-worker',:'claim_lease_generation'::bigint,:'claim_lease_capability'
+) g
+\gset guide_
+
+SELECT 1/(CASE WHEN jsonb_object_length(guide_json)=18 THEN 1 ELSE 0 END)
+FROM private.oauth_guide_versions WHERE id=:'guide_guide_version_id'::uuid;
+
+-- A direct worker UPDATE against the immutable guide table must be denied.
+DO $immutable_guide$
+BEGIN
+  BEGIN
+    UPDATE private.oauth_guide_versions SET readiness_score=1
+    WHERE id=current_setting('oauth.ci_guide_id',true)::uuid;
+    RAISE EXCEPTION 'expected guide immutability privilege failure';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END
+$immutable_guide$;
+
+-- Create an investigation-level single_select review, then transition the run to needs_review.
+SELECT gen_random_uuid() AS review_id \gset
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','review.required',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload',jsonb_build_object(
+    'review_id',:'review_id'::uuid,'review_type','scenario_clarification','reason_code','ci_runtime_test',
+    'title','CI runtime review','description','Choose a synthetic access scope for validation.',
+    'requested_action','Select one option','required_inputs',jsonb_build_array(jsonb_build_object(
+      'input_key','scope','input_type','single_select','label','Access scope','required',true,
+      'options',jsonb_build_array(jsonb_build_object('value','read','label','Read only'))
+    )),
+    'blocking_scope','investigation','can_continue_without_resolution',false,
+    'created_at','2026-12-06T15:00:00Z'
+  ),
+  'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-review-required-1')
+) AS review_event \gset
+
+SELECT * FROM private.oauth_append_event(
+  :'review_event'::jsonb,'ci-worker',:'claim_lease_generation'::bigint,:'claim_lease_capability'
+);
+
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','investigation.needs_review',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload','{}'::jsonb,'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-needs-review-1')
+) AS needs_review_event \gset
+
+SELECT * FROM private.oauth_append_event(
+  :'needs_review_event'::jsonb,'ci-worker',:'claim_lease_generation'::bigint,:'claim_lease_capability'
+);
+
+-- Resolve the review as the API role. The decision must equal the selected single_select option.
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION oauth_api;
+SELECT * FROM private.oauth_respond_to_review(
+  :'investigation_id'::uuid,:'review_id'::uuid,'complete',
+  '{"resolution":"selected_option","decision":"read","submitted_inputs":{"scope":"read"},"resolution_summary":"CI selected read-only access."}'::jsonb,
+  'ci-review-response-1',repeat('a',64)
+);
+
+-- Reclaim the needs_review run using its explicit resume marker; the generation must rotate.
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION oauth_worker;
+SELECT run_id,lease_generation,lease_capability
+FROM private.oauth_claim_next_run('ci-worker-2',60) \gset resumed_
+
+SELECT 1/(CASE WHEN :'resumed_run_id'::uuid=:'run_id'::uuid
+  AND :'resumed_lease_generation'::bigint>:'claim_lease_generation'::bigint
+  AND :'resumed_lease_capability'<>:'claim_lease_capability' THEN 1 ELSE 0 END);
+
+RESET SESSION AUTHORIZATION;
+SELECT 'runtime smoke tests passed' AS result;

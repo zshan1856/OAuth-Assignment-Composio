@@ -54,6 +54,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f db/migrations/003_oauth_assignment_phase1i6_1_3.sql 2>&1 | tee artifacts/migration-apply.log
       - name: Assert migrated schema and security baseline
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/assert_migration.sql 2>&1 | tee artifacts/migration-assertions.log
+      - name: Run PostgreSQL function runtime smoke tests
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/runtime_smoke.sql 2>&1 | tee artifacts/runtime-smoke.log
       - name: Run Python contract and idempotency tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee artifacts/python-tests.log
       - name: Execute explicit rollback candidate
