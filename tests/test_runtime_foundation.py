@@ -6,6 +6,8 @@ import unittest
 from importlib.metadata import version
 from unittest.mock import patch
 
+import psycopg
+
 from fastapi.testclient import TestClient
 
 from oauth_investigation_api.app import create_app
@@ -64,7 +66,7 @@ class RuntimeFoundationTests(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://redacted"}, clear=True):
             with patch(
                 "oauth_investigation_api.health.check_database_connection",
-                side_effect=RuntimeError("secret connection details must not escape"),
+                side_effect=psycopg.OperationalError("secret connection details must not escape"),
             ):
                 with TestClient(create_app()) as client:
                     response = client.get("/api/v1/health")
