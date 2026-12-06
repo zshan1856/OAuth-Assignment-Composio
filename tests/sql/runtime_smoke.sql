@@ -373,5 +373,16 @@ SELECT 1/(CASE WHEN :'optional_optional_review_api_response'::jsonb->>'review_st
       :'optional_optional_review_api_response'::jsonb->>'sequence_number'
   THEN 1 ELSE 0 END);
 
+-- Leave the fixture run actively leased (not queued/reclaimable) so later concurrency
+-- tests operate only on the run they create.
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION oauth_worker;
+SELECT run_id,lease_generation,lease_capability
+FROM private.oauth_claim_next_run('ci-worker-4',60) \gset optional_claim_
+
+SELECT 1/(CASE WHEN :'optional_claim_run_id'::uuid=:'run_id'::uuid
+  AND :'optional_claim_lease_generation'::bigint>:'final_claim_lease_generation'::bigint
+  THEN 1 ELSE 0 END);
+
 RESET SESSION AUTHORIZATION;
 SELECT 'runtime smoke tests passed' AS result;
