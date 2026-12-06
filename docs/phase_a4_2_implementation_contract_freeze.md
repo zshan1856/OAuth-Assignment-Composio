@@ -509,9 +509,8 @@ Frozen:
 
 Not yet frozen and must be decided before implementation:
 - API rate limits and abuse protection for public creation/review routes.
-
 - CORS allowlist and deployment origin policy.
-- Request body size and field length limits.
+- Request body and field length limits for APIs other than API 1 (API 1 limits are approved in its detailed contract).
 - API/worker database connection pool sizes and statement/transaction timeouts.
 - Provider/browser timeouts, retry/backoff budgets and maximum concurrent investigations.
 - Secrets provisioning/rotation and Railway environment-variable ownership.
