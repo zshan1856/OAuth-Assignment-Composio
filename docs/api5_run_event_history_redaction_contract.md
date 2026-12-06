@@ -15,7 +15,7 @@ Query parameters:
  
 Reject unknown query parameters. Reject malformed UUIDs, negative/non-integer sequence values, and limits outside 1–500 with HTTP 422 `validation_error`. Return HTTP 404 `run_not_found` when the valid run UUID does not exist. Use the shared five-field error envelope and stable registry.
 
-Events are ordered by persisted `sequence_number ASC`. Pagination is sequence-based; the next request passes the last returned sequence as `after_sequence`. Response shape:
+The persisted event payload acceptance baseline is separately inventoried in `docs/event_payload_contract_matrix.md`. That document records Migration 003's required keys and SQL checks; this API 5 document defines only the public response projection. Never treat the public allowlist as the internal producer schema.\n\nEvents are ordered by persisted `sequence_number ASC`. Pagination is sequence-based; the next request passes the last returned sequence as `after_sequence`. Response shape:
 
 ```json
 {
