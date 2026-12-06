@@ -1,6 +1,6 @@
 # API 10 — Explicit same-run resume contract
 
-Status: **Approved API 10 database/API and eligibility contract.** Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45; the consolidated documentation revision also passed PostgreSQL 17 CI Run #78. The user approved HTTP 202, the resume eligibility mapping, and the deterministic fingerprint/artifact-reuse algorithm on 2026-12-07. The approved algorithm is documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime validation remain outstanding. No shared Supabase database was changed.
+Status: **Approved API 10 database/API and eligibility contract.** Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45; the earlier consolidated documentation revision passed PostgreSQL 17 CI Run #78; subsequent documentation-only cross-contract corrections are being revalidated in CI Run #81. The user approved HTTP 202, the resume eligibility mapping, and the deterministic fingerprint/artifact-reuse algorithm on 2026-12-07. The approved algorithm is documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime validation remain outstanding. No shared Supabase database was changed.
 
 ## Frozen public contract
 
