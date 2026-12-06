@@ -1,6 +1,6 @@
 # Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5, API 11, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, and preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping. These decisions are frozen in this document and `docs/error_registry_http_status_matrix.md`. Phase A.4.2 remains open because event payload schemas, remaining operational/security defaults, API 5 redaction details, API 11 exposure/version decisions, API 10 compatibility algorithm and cross-contract verification remain unresolved.
+Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping, and the conservative API 5 public event projection. These decisions are frozen in this document and the linked detailed contracts. Phase A.4.2 remains open because event payload schemas, remaining operational/security defaults, API 11 exposure/version decisions, API 10 compatibility algorithm and cross-contract verification remain unresolved.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -158,7 +158,7 @@ The 11 approved route slots are unchanged:
 | 2 | `GET /api/v1/investigations` | List investigations | Approved in Blocker 5 |
 | 3 | `GET /api/v1/investigations/{investigation_id}` | Investigation detail | Approved in Blocker 5 |
 | 4 | `GET /api/v1/investigations/{investigation_id}/runs/latest` | Latest run and stage progress | Approved in this Phase A.4.2 decision |
-| 5 | `GET /api/v1/runs/{run_id}/events` | Ordered run event history | Approved in this Phase A.4.2 decision; field-level redaction policy remains to be specified |
+| 5 | `GET /api/v1/runs/{run_id}/events` | Ordered run event history | Approved response, pagination and public projection/redaction policy; implementation and runtime redaction tests remain outstanding |
 | 6 | `GET /api/v1/investigations/{investigation_id}/guide` | Latest published guide metadata | Approved in Blocker 4 |
 | 7 | `GET /api/v1/investigations/{investigation_id}/guide-versions` | Published guide version history | Approved in Blocker 4 |
 | 8 | `GET /api/v1/guide-versions/{guide_version_id}` | Exact published guide JSON | Approved in Blocker 4 |
@@ -166,7 +166,7 @@ The 11 approved route slots are unchanged:
 | 10 | `POST /api/v1/investigations/{investigation_id}/runs` | Explicit resume or retry | Database contract and eligibility rules approved; exact compatibility fingerprint remains to be specified |
 | 11 | `GET /api/v1/health` | API liveness/readiness | Approved in this Phase A.4.2 decision; deployment exposure policy remains to be specified |
 
-No API is implemented yet. API 4, API 5 and API 11 have approved response/behaviour contracts; this does not mean the API services have been implemented.
+No API is implemented yet. API 4, API 5 (including its 14-field public projection and redaction policy) and API 11 have approved response/behaviour contracts; this does not mean the API services have been implemented.
 
 ## 5. Approved write API contracts
 
@@ -362,10 +362,10 @@ No table writes or callable database function. A read-only connection check is s
 
 Frozen decisions: service identifier is `oauth-investigation-api`; readiness failure returns HTTP 503 using the shared safe error envelope; health checks required configuration and lightweight PostgreSQL connectivity only, and do not imply worker health. Remaining implementation details: define the version source and whether deployment access is public or restricted to platform probes.
 
-## 9. APIs 2, 3 and 6–8 — approved read contracts
+API 5's exact public event envelope, event-family payload allowlists, producer mapping, safe error projection, metadata/artifact suppression and mandatory redaction tests are specified in `docs/api5_run_event_history_redaction_contract.md`. The public projection always returns `metadata: {}` and `artifact_refs: []`; payloads are allowlisted by event type; stored error details and arbitrary producer strings are never passed through. The persisted 14-field event envelope and 38 event types remain unchanged.\n\n## 9. APIs 2, 3 and 6–8 — approved read contracts
 
 The exact field-level schemas and derivation rules are maintained in:
-- `docs/api2_3_investigation_read_contract.md`
+- `docs/api2_3_investigation_read_contract.md`\n- `docs/api5_run_event_history_redaction_contract.md`
 - `docs/api6_8_guide_read_contract.md`
 
 Summary:
@@ -514,7 +514,7 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 2. The stable error-code registry and endpoint-by-endpoint HTTP status matrices are approved and documented in `docs/error_registry_http_status_matrix.md`; implementation-level mapping and tests remain outstanding.
 3. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
 4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
-5. Specify API 5's exact metadata allowlist/denylist, safe error projection and payload redaction rules.
+5. API 5 public projection/redaction policy is approved and documented in `docs/api5_run_event_history_redaction_contract.md`; FastAPI serializer/repository implementation and the 32 mandatory redaction/leakage tests remain outstanding.
 6. Specify API 11's version source and deployment exposure policy.
 7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; deterministic input/artifact compatibility fingerprint and reuse algorithm remain to be specified.
 8. Reconcile API-to-database mappings and endpoint status/error handling against the exact SQL grants, RLS policies, views, function signatures and transaction boundaries.
@@ -522,7 +522,7 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 ## 17. Validation and implementation gate
 
 Before Phase A.4.2 can be marked frozen:
-- The approved API 1 URL/input/SSRF policy and API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts; runtime security tests remain a pre-fetch implementation gate.
+- The approved API 1 URL/input/SSRF policy and API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts; API 5 serializer and all 32 redaction/leakage test groups in its detailed contract must be implemented and pass before API 5 is exposed; API 1 runtime security tests remain a pre-fetch implementation gate.
 - Remaining security/operational defaults are either explicitly approved or intentionally deferred with documented safe implementation constraints.
 - The event payload scope is accurately represented: either complete the 38-event payload matrix or explicitly defer non-required event payload strictness without claiming it is frozen.
 - The stale API 1/API 10 documentation is reconciled.
