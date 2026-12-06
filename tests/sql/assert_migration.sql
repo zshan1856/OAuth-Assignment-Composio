@@ -52,6 +52,14 @@ BEGIN
      OR NOT has_column_privilege('oauth_api','private.oauth_investigation_runs','execution_mode','UPDATE') THEN
     RAISE EXCEPTION 'API 10 resume column grants are missing';
   END IF;
+  IF NOT has_column_privilege('oauth_api','private.oauth_investigations','id','INSERT')
+     OR NOT has_column_privilege('oauth_api','private.oauth_investigation_runs','id','INSERT') THEN
+    RAISE EXCEPTION 'API 1 generated-ID INSERT grants are missing';
+  END IF;
+  IF has_column_privilege('oauth_api','private.oauth_applications','id','INSERT')
+     OR has_column_privilege('oauth_api','private.oauth_investigations','application_id','UPDATE') THEN
+    RAISE EXCEPTION 'oauth_api has canonical application creation/link privileges';
+  END IF;
   IF has_table_privilege('oauth_api','private.oauth_investigation_runs','UPDATE')
      OR has_column_privilege('oauth_api','private.oauth_investigation_runs','worker_id','UPDATE')
      OR has_column_privilege('oauth_api','private.oauth_investigation_runs','lease_generation','UPDATE')
