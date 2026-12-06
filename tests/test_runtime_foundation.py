@@ -3,11 +3,13 @@
 import asyncio
 import os
 import unittest
+from datetime import datetime, timezone
 from importlib.metadata import version
 from unittest.mock import patch
 
 import psycopg
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from oauth_investigation_api.app import create_app
@@ -29,9 +31,10 @@ class RuntimeFoundationTests(unittest.TestCase):
             with patch(
                 "oauth_investigation_api.health.check_database_connection",
                 return_value=True,
-            ):
+            ) as probe:
                 with TestClient(create_app()) as client:
                     response = client.get("/api/v1/health")
+                    second_response = client.get("/api/v1/health")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -42,7 +45,13 @@ class RuntimeFoundationTests(unittest.TestCase):
         self.assertEqual(response.json()["service"], "oauth-investigation-api")
         self.assertEqual(response.json()["version"], version("oauth-investigation-api"))
         self.assertNotEqual(response.json()["version"], "9.9.9")
-        self.assertTrue(response.json()["timestamp"].endswith("Z"))
+        timestamp = datetime.fromisoformat(response.json()["timestamp"].replace("Z", "+00:00"))
+        self.assertEqual(timestamp.tzinfo, timezone.utc)
+        second_timestamp = datetime.fromisoformat(
+            second_response.json()["timestamp"].replace("Z", "+00:00")
+        )
+        self.assertGreaterEqual(second_timestamp, timestamp)
+        self.assertEqual(probe.call_count, 2)
 
     def test_missing_api_database_configuration_returns_safe_503(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -62,18 +71,26 @@ class RuntimeFoundationTests(unittest.TestCase):
         self.assertTrue(payload["retryable"])
         self.assertTrue(payload["request_id"])
 
-    def test_database_failure_returns_safe_503_without_driver_details(self):
-        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://redacted"}, clear=True):
+    def test_database_failure_returns_safe_503_without_driver_details_in_body_or_logs(self):
+        secret_dsn = "postgresql://user:top-secret@private-host/private-db"
+        secret_error = "secret connection details must not escape"
+        with patch.dict(os.environ, {"DATABASE_URL": secret_dsn}, clear=True):
             with patch(
                 "oauth_investigation_api.health.check_database_connection",
-                side_effect=psycopg.OperationalError("secret connection details must not escape"),
+                side_effect=psycopg.OperationalError(secret_error),
             ):
-                with TestClient(create_app()) as client:
-                    response = client.get("/api/v1/health")
+                with self.assertLogs("oauth_investigation_api", level="INFO") as captured:
+                    with TestClient(create_app()) as client:
+                        response = client.get("/api/v1/health")
 
         self.assertEqual(response.status_code, 503)
-        self.assertNotIn("secret connection details", response.text)
+        self.assertEqual(response.json()["error"]["code"], "service_unavailable")
+        self.assertNotIn(secret_error, response.text)
         self.assertNotIn("postgresql://", response.text)
+        log_output = "\\n".join(captured.output)
+        self.assertNotIn(secret_error, log_output)
+        self.assertNotIn(secret_dsn, log_output)
+        self.assertNotIn("private-host", log_output)
 
     def test_package_metadata_failure_prevents_startup(self):
         with patch("oauth_investigation_api.app.installed_package_version", side_effect=RuntimeError):
@@ -81,27 +98,93 @@ class RuntimeFoundationTests(unittest.TestCase):
                 with TestClient(create_app()):
                     pass
 
-    def test_cors_allows_only_approved_origins(self):
+    def test_invalid_package_version_metadata_prevents_startup(self):
+        with patch("oauth_investigation_api.app.version", return_value="not-a-valid-version"):
+            with self.assertRaisesRegex(RuntimeError, "metadata is invalid"):
+                with TestClient(create_app()):
+                    pass
+
+    def test_cors_allows_only_exact_origins_and_approved_preflight(self):
+        approved_origins = (
+            "https://oauth-agent-production.weweb.io",
+            "https://oauth-agent-editor.weweb.io",
+        )
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://api"}, clear=True):
             with patch("oauth_investigation_api.health.check_database_connection", return_value=True):
                 with TestClient(create_app()) as client:
-                    allowed = client.options(
-                        "/api/v1/health",
-                        headers={
-                            "Origin": "https://oauth-agent-production.weweb.io",
-                            "Access-Control-Request-Method": "GET",
-                        },
-                    )
-                    denied = client.options(
+                    allowed = [
+                        client.options(
+                            "/api/v1/health",
+                            headers={
+                                "Origin": origin,
+                                "Access-Control-Request-Method": "POST",
+                                "Access-Control-Request-Headers": "content-type,idempotency-key",
+                            },
+                        )
+                        for origin in approved_origins
+                    ]
+                    denied_origin = client.options(
                         "/api/v1/health",
                         headers={
                             "Origin": "https://unapproved.example",
                             "Access-Control-Request-Method": "GET",
                         },
                     )
+                    denied_method = client.options(
+                        "/api/v1/health",
+                        headers={
+                            "Origin": approved_origins[0],
+                            "Access-Control-Request-Method": "PUT",
+                        },
+                    )
+                    denied_header = client.options(
+                        "/api/v1/health",
+                        headers={
+                            "Origin": approved_origins[0],
+                            "Access-Control-Request-Method": "POST",
+                            "Access-Control-Request-Headers": "authorization",
+                        },
+                    )
 
-        self.assertEqual(allowed.headers.get("access-control-allow-origin"), "https://oauth-agent-production.weweb.io")
-        self.assertNotIn("access-control-allow-origin", denied.headers)
+        for origin, response in zip(approved_origins, allowed):
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers.get("access-control-allow-origin"), origin)
+            self.assertIn("GET", response.headers.get("access-control-allow-methods", ""))
+            self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
+            self.assertIn("OPTIONS", response.headers.get("access-control-allow-methods", ""))
+            allowed_headers = response.headers.get("access-control-allow-headers", "").lower()
+            self.assertIn("content-type", allowed_headers)
+            self.assertIn("idempotency-key", allowed_headers)
+            self.assertNotIn("authorization", allowed_headers)
+            self.assertNotIn("access-control-allow-credentials", response.headers)
+
+        self.assertNotIn("access-control-allow-origin", denied_origin.headers)
+        self.assertEqual(denied_method.status_code, 400)
+        self.assertEqual(denied_header.status_code, 400)
+
+    def test_unexpected_error_is_sanitized_and_non_retryable(self):
+        app = create_app()
+
+        @app.get("/test-unexpected-error")
+        async def unexpected_error():
+            raise RuntimeError("sensitive internal exception text")
+
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertLogs("oauth_investigation_api", level="INFO") as captured:
+                with TestClient(app, raise_server_exceptions=False) as client:
+                    response = client.get("/test-unexpected-error")
+
+        self.assertEqual(response.status_code, 500)
+        payload = response.json()["error"]
+        self.assertEqual(
+            set(payload),
+            {"code", "message", "details", "retryable", "request_id"},
+        )
+        self.assertEqual(payload["code"], "internal_error")
+        self.assertIsNone(payload["details"])
+        self.assertFalse(payload["retryable"])
+        self.assertNotIn("sensitive internal exception text", response.text)
+        self.assertNotIn("sensitive internal exception text", "\\n".join(captured.output))
 
     def test_worker_database_credential_does_not_fall_back_to_api_credential(self):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://api-only"}, clear=True):
@@ -164,7 +247,7 @@ class RuntimeFoundationTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
-    def test_database_probe_is_bounded_and_read_only(self):
+    def test_database_probe_is_bounded_and_executes_only_select_one(self):
         class FakeCursor:
             def fetchone(self):
                 return (1,)
@@ -177,7 +260,7 @@ class RuntimeFoundationTests(unittest.TestCase):
                 return False
 
             def execute(self, sql):
-                self.sql = sql
+                calls["sql"] = sql
                 return FakeCursor()
 
         calls = {}
@@ -195,6 +278,7 @@ class RuntimeFoundationTests(unittest.TestCase):
                 connect=fake_connect,
             )
         )
+        self.assertEqual(calls["sql"], "SELECT 1")
         self.assertEqual(calls["kwargs"]["connect_timeout"], 3)
         self.assertEqual(calls["kwargs"]["options"], "-c statement_timeout=2000")
         self.assertTrue(calls["kwargs"]["autocommit"])
