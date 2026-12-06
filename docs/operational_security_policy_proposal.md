@@ -1,6 +1,6 @@
 # Phase A.4.2 — Operational and Security Policy Proposal
 
-Status: **Partially approved on 2026-12-07.** Sections 2.1 rate-limit thresholds/HTTP 429 and 2.2 CORS/browser-origin policy are user-approved. All other recommendations remain drafts; their numeric values are not facts recovered from the repository or settings already configured in Railway/WeWeb/Supabase.
+Status: **Operational/security policy baseline approved on 2026-12-07, with capacity and platform-retention verification explicitly deferred.** Decisions 1–4 and 6–8 are approved as documented below. Decision 5's one-run-per-worker-process starting rule is approved; final replica count and queue saturation cap are deferred until Railway capacity/load testing. Decision 7's 30-day ordinary-log retention target is approved; the actual Railway retention capability and telemetry destination must be verified before configuration. Approval freezes policy only; it does not mean any code, service setting, ingress rule, secret or deployment has been changed.
 
 This proposal preserves the approved nine-table, five-callable-function, eleven-API-operation, nine-stage, 38-event and 14-field persisted event-envelope architecture. It does not authorize a new table, database function, endpoint, deployment or shared Supabase change.
 
@@ -76,95 +76,104 @@ These limits apply at the API boundary and do not change database columns or API
 
 ### 2.4 API database and transaction budgets
 
-**Recommended starting defaults**
+**Approved starting budgets (2026-12-07)**
+
 - Database connection timeout: 3 seconds.
-- Lock wait timeout: 2 seconds.
+- Database lock wait timeout: 2 seconds.
 - Statement timeout: 5 seconds for ordinary API queries.
 - Write transaction deadline: 10 seconds.
-- API request deadline: 15 seconds for ordinary requests.
-- API 10 must only validate, write its queue/idempotency state and return 202 inside the request budget; it must not wait for worker execution.
-- API 2's approved unbounded default result set is a known resource risk. Do not silently add a default limit; use query timeout, response-size monitoring and the already-approved optional pagination contract. Revisit the unbounded default only through an explicit API contract change.
+- Ordinary API request deadline: 15 seconds.
+- API 10 must perform only bounded preflight/database work, queue/idempotency writes and return HTTP 202 within the request budget; it must not wait for worker execution.
+- API 2's approved unbounded default result set remains unchanged. Do not silently add a default limit; use query timeout, response-size monitoring and the existing optional pagination contract. Any change to the unbounded default requires an explicit API contract decision.
 
-These values must be load-tested against PostgreSQL 17 and the actual Railway deployment before being treated as production settings.
+These are approved operational targets, not measured production settings. Validate them against PostgreSQL 17 and the actual Railway deployment before configuration. API 1's separately approved 15-second per-request timeout, 60-second cumulative source-fetch budget and 10 MiB response-body cap remain stricter and unchanged.
 
 ### 2.5 Worker/provider/browser execution budgets
 
-**Recommendation for initial controlled testing**
-- Worker claims one run at a time per worker process.
-- Initial lease duration: 120 seconds; renew every 30 seconds; stop all writes immediately after failed renewal or stale fencing validation.
+**Approved starting budgets (2026-12-07)**
+
+- Initial worker lease duration: 120 seconds; renew every 30 seconds. Stop all writes immediately after failed renewal or stale fencing validation.
 - Keep the database's existing permitted lease duration range of 30–3,600 seconds.
 - OpenAI/provider request timeout: 45 seconds per call; at most 2 retries for clearly transient failures, bounded by a stage-level deadline.
 - Browser navigation timeout: 15 seconds; individual browser action timeout: 10 seconds; maximum single test execution: 60 seconds; browser stage budget: 5 minutes.
 - Initial maximum wall-clock budget per investigation run: 20 minutes, excluding time awaiting human review.
-- Respect API 1's stricter source retrieval budgets: 15 seconds per request, 60 seconds cumulative source-fetch budget and 10 MiB response-body cap.
+- API 1 retains its separately approved source-fetch budgets: 15 seconds per request, 60 seconds cumulative and 10 MiB maximum response body.
 - Never retry non-idempotent browser side effects automatically. Apply the approved API 10 browser repeatability/cleanup rules.
 - Use bounded exponential backoff with jitter for transient provider/network errors; no unbounded retry loops.
 
-**Caveat:** These are starting operational limits. Validate provider latency and worker lease behavior with synthetic tests before enabling them. A timeout must not cause a stage to be marked complete or a stale worker to publish.
+A timeout must not cause a stage to be marked complete or a stale worker to publish. These are approved policy budgets; provider latency, lease renewal and timeout/fencing behavior still require implementation-level tests before production enablement.
 
 ### 2.6 Concurrency and queue capacity
 
-**Recommendation**
-- Preserve the existing one-active-run-per-investigation database invariant.
-- One worker process handles at most one claimed run at a time.
-- Start with two worker replicas only after synthetic load tests; set global concurrency equal to the actual configured worker capacity.
-- Keep queue claiming transactional using the existing `oauth_claim_next_run` function and `SKIP LOCKED`; no external queue.
-- Monitor queue age, queued count, run duration, lease expirations and provider/browser failure rates.
-- If capacity is reached, reject new submissions safely rather than allowing an unbounded queue. Do not add a queue table or new DB function.
+**Approved baseline (2026-12-07)**
 
-The exact worker replica count and global queue cap must be confirmed against the Railway plan and expected usage before deployment.
+- Preserve the existing one-active-run-per-investigation database invariant.
+- One worker process handles at most one claimed investigation run at a time.
+- Queue claiming remains transactional through the existing `oauth_claim_next_run` function and `SKIP LOCKED`; no external queue is introduced.
+- Monitor queue age, queued count, run duration, lease expirations and provider/browser failure rates.
+- Do not allow an unbounded queue; capacity protection must reject new submissions safely when a verified operational limit is reached, using the existing approved service-unavailable response contract.
+- Do not add a queue table or new database function.
+
+**Explicitly deferred:** exact worker replica count and global queue saturation threshold. Do not assume two replicas or configure the previously suggested >100 queued threshold until Railway plan/resource limits and synthetic load tests establish safe capacity. The starting per-process concurrency rule is approved; scaling and queue-cap numbers are not.
 
 ### 2.7 Secrets provisioning and rotation
 
-**Recommendation**
+**Approved policy (2026-12-07)**
+
 - Store production secrets only in Railway's encrypted service variables/secrets facility or an explicitly approved secrets manager.
-- Use separate Railway service scopes and separate DB credentials for API (`oauth_api`) and worker (`oauth_worker`).
+- Use separate service scopes and separate database credentials for API (`oauth_api`) and worker (`oauth_worker`).
 - Never use Supabase `service_role` as the API or worker credential.
-- FastAPI receives only API-required credentials; worker receives provider and worker-only credentials. Do not copy provider secrets into WeWeb or public JSON.
+- FastAPI receives only API-required credentials; the worker receives provider and worker-only credentials. Never copy provider secrets into WeWeb or public JSON.
 - Never log secret values, authorization headers, cookies, tokens, connection strings or raw secret-manager responses.
 - Persist only opaque secret reference/version identifiers in compatibility snapshots, never credential values.
-- Rotate DB/provider credentials on personnel change, suspected exposure, provider revocation or incident; establish a documented routine rotation interval before launch.
-- Verify rotation by proving old credentials stop working and the worker/API can reconnect without exposing secrets in logs.
+- Rotate DB/provider credentials immediately after personnel changes requiring access removal, suspected exposure, provider revocation or an incident.
+- Routine rotation interval: every **90 days**, unless a provider or approved secrets manager requires a shorter interval.
+- Verify rotation by proving old credentials stop working and API/worker services reconnect without exposing secrets in logs.
 
-No actual Railway secret values, service variables or credentials are read or changed by this proposal.
+This approves the provisioning and rotation policy, not any actual secret value, Railway variable, credential creation or rotation operation. No production credentials are read or changed by this decision.
 
 ### 2.8 Logging, telemetry and retention
 
-**Recommendation**
+**Approved policy baseline (2026-12-07)**
+
 - Use structured logs with request ID, trace ID, investigation/run/stage IDs where appropriate, service/version, duration, outcome and stable error code.
 - Do not log full submitted input, scenario text, source URL query strings, source excerpts, evidence claim text, review prompts/answers, guide JSON, raw event payloads, artifact contents/URLs, browser screenshots/traces, provider responses or any secret.
 - For URL diagnostics, log normalized hostname and policy outcome only; never userinfo or full query.
-- Redact database errors before logging; keep raw stack traces restricted to protected service telemetry and never return them to API clients.
-- Suggested retention: 30 days for ordinary application logs; shorter where provider/platform controls allow. Security audit events may have a separately approved retention period.
+- Redact database errors before logging. Raw stack traces, if retained for diagnosis, must remain restricted to protected service telemetry and must never be returned to API clients.
+- Ordinary application-log retention target: **30 days**.
+- Security audit events may have a separately approved retention period; do not assume they share ordinary application-log retention.
 - Do not add personal identifiers or raw IP addresses to the nine domain tables.
-- Ensure logs and telemetry access is restricted to project operators and is not publicly accessible.
+- Restrict log and telemetry access to project operators; it must not be publicly accessible.
 
-**Open input needed before freezing:** confirm Railway log retention/availability and whether an external telemetry service will be used. Do not assume current platform retention.
+**Explicitly deferred for verification:** actual Railway log-retention/availability capabilities and the final telemetry destination. Do not configure a retention promise or external telemetry integration until platform capabilities and destination are verified. The 30-day ordinary-log target itself is approved.
 
 ### 2.9 Public prototype data warning
 
-**Recommendation**
-- Keep the current public read model only for synthetic/demo investigations until a user-ownership/authentication model is designed.
+**Approved release-safety policy (2026-12-07)**
+
+- Only synthetic/demo investigations may be submitted until a user-ownership/authentication model is designed and implemented.
 - Do not submit confidential company data, personal/sensitive information, private source material, real OAuth credentials, cookies, tokens or production account details.
 - Display this limitation clearly in the WeWeb submission UI and before sharing guide links.
 - Treat guide JSON returned by API 8 as public, including its source references and generated setup content.
-- API 5 redaction does not protect API 2/3/6–8 from the fact that the prototype is public.
-- Do not claim that investigations or guides are private, tenant-isolated or confidential.
+- API 5 redaction does not make API 2/3/6–8 private.
+- Do not claim investigations or guides are private, tenant-isolated or confidential.
 
 This is a release-safety constraint, not a replacement for a future authentication/ownership design.
 
-## 3. Decisions requiring explicit user approval
+## 3. Approval and explicit deferrals (2026-12-07)
 
-The following decisions materially affect API behavior or production exposure and should not be silently frozen:
+The user approved the following operational/security baseline:
 
-1. **Rate limiting:** approved on 2026-12-07. Route thresholds and HTTP 429 `rate_limited` are frozen in `docs/error_registry_http_status_matrix.md`; enforcement remains unconfigured/unimplemented.
-2. **CORS:** approved on 2026-12-07. Production allowlist is `https://oauth-agent-production.weweb.io` and the explicitly permitted WeWeb editor/preview origin `https://oauth-agent-editor.weweb.io`; wildcard and credentialed CORS are prohibited. FastAPI/ingress configuration and tests remain outstanding.
-3. **Resource limits:** approved on 2026-12-07. API 1 body remains 8 KiB; APIs 9/10 use a 16 KiB JSON body cap; API 2 `q` is limited to 200 UTF-8 characters; API 2/7 cursor to 2 KiB and aggregate query string to 4 KiB. API 5 pagination and API 2's unbounded default result behavior remain unchanged. Enforcement and boundary tests remain outstanding.
-4. **Timeouts:** approve the database/API/provider/browser starting budgets or specify alternatives.
-5. **Concurrency:** confirm initial worker replica count and global queue saturation cap after checking Railway plan/capacity.
-6. **Secrets:** approve Railway service-scoped secrets and separate `oauth_api`/`oauth_worker` credentials; decide routine rotation interval.
-7. **Logging:** approve 30-day ordinary log retention and identify actual telemetry/logging destination.
-8. **Public prototype:** confirm that only synthetic/demo data may be submitted until authentication and per-user ownership exist.
+1. **Rate limiting and HTTP 429:** route thresholds and shared `rate_limited`/429 contract with bounded `Retry-After`; enforcement remains unconfigured.
+2. **CORS:** exact production and WeWeb editor origins; no wildcard or credentialed CORS; FastAPI/ingress enforcement and browser-origin tests remain outstanding.
+3. **Request/query resource limits:** API 1 8 KiB; APIs 9/10 16 KiB; API 2 `q` 200 UTF-8 characters; API 2/7 cursor 2 KiB and aggregate query string 4 KiB. API 2's unbounded default and API 5 pagination remain unchanged.
+4. **Timeouts:** approved database/API/provider/browser/worker budgets in §§2.4–2.5. API 1's separately approved stricter fetch budgets remain unchanged.
+5. **Concurrency:** one active run per worker process and existing PostgreSQL queue-claiming approach approved. Exact worker replica count and global queue saturation cap deferred pending Railway capacity inspection and synthetic load testing; the >100 queued suggestion is not approved.
+6. **Secrets:** Railway encrypted service variables or approved secrets manager; separate `oauth_api`/`oauth_worker` credentials; no `service_role`; routine rotation every 90 days, with immediate rotation after relevant security/access incidents.
+7. **Logging:** structured, redacted, operator-restricted logging and 30-day ordinary-log retention target approved. Actual Railway retention capability and telemetry destination deferred until verified. No sensitive payload logging.
+8. **Public prototype:** synthetic/demo data only until authentication and per-user ownership exist; UI warning and public-guide assumptions approved.
+
+Approval freezes policy, not implementation. Ingress/WAF rules, FastAPI CORS/body/query enforcement, timeout settings, worker concurrency, secrets provisioning, logging configuration and UI warnings remain to be implemented and tested. Deferred capacity and telemetry-platform details must be verified before selecting deployment values.
 
 ## 4. Safe implementation gate
 
