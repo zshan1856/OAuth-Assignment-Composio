@@ -237,7 +237,7 @@ Browser tests may mutate external state. Each test must declare its execution ef
 - Re-execute only tests explicitly classified as read-only or idempotent/retry-safe.
 - If cleanup is required, cleanup must be verified before re-execution.
 - Unknown or non-idempotent side effects must not be repeated automatically.
-- If an incompatible browser stage contains a test that cannot safely be re-executed, reject API 10 resume with the existing `run_not_resumable` conflict rather than risk duplicate external side effects.
+- If an incompatible browser stage contains a test that cannot safely be re-executed, FastAPI preflight must reject with the existing `run_not_resumable` conflict before returning HTTP 202 when that condition is detectable from the persisted plan. If the unsafe condition is discovered only after acceptance, the worker must stop before repeating the side effect and follow the existing sanitized failure or human-review lifecycle; it cannot retroactively return HTTP 409.
 
 ## 8. Guide publication is a special idempotency boundary
 
