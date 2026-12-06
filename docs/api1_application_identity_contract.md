@@ -1,6 +1,6 @@
 # API 1 — Application identity resolution contract
 
-Status: Phase A.4.1 Blocker 2 approved contract. Migration 005 adds the narrow generated-ID INSERT grants required by this contract. The migration and API 1 smoke test passed in disposable PostgreSQL 17 CI (Run #45); no shared Supabase database was changed.
+Status: **Approved API 1 application-identity and URL/input/SSRF contract.** Migration 005 adds the narrow generated-ID INSERT grants required by this contract. The migration and API 1 smoke test passed in disposable PostgreSQL 17 CI (Run #45); the consolidated documentation revision also passed PostgreSQL 17 CI Run #78. The URL/input/SSRF policy was explicitly approved on 2026-12-07. Runtime fetch/browser egress controls and adversarial security tests remain outstanding; no shared Supabase database was changed.
 
 ## Decision
 
