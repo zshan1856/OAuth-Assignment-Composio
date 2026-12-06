@@ -130,7 +130,11 @@ This status mapping is approved and frozen. A failed run is eligible for same-ru
 
 ## Remaining application-level requirement
 
-The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The exact fingerprint fields and comparison algorithm remain to be specified and tested before implementation; approval of the eligibility rules does not mean this compatibility algorithm has already been designed or implemented.
+The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The proposed fingerprint fields, stage dependency graph, artifact integrity/reuse algorithm, freshness rules, browser side-effect safeguards and guide-publication reconciliation are documented in `docs/api10_resume_compatibility_and_artifact_reuse.md` (draft pending explicit user approval). The API10 eligibility mapping is approved; this compatibility algorithm is not yet approved or implemented.
+
+## Compatibility algorithm proposal
+
+See `docs/api10_resume_compatibility_and_artifact_reuse.md`. It is a proposal only until the user explicitly approves its fingerprint, stage dependencies, artifact resolver, freshness/side-effect and publication-reconciliation rules. Do not implement from the proposal before approval.
 
 ## Validation and deployment boundary
 
