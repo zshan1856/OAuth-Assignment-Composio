@@ -63,6 +63,9 @@ DROP FUNCTION IF EXISTS private.oauth_renew_run_lease(uuid,text,bigint,text,inte
 DROP FUNCTION IF EXISTS private.oauth_claim_next_run(text,integer);
 
 DROP VIEW IF EXISTS private.oauth_investigation_run_review_state;
+-- Remove cross-table RLS policies before dropping their referenced run table.
+DROP POLICY IF EXISTS oauth_investigations_worker_fenced ON private.oauth_investigations;
+DROP POLICY IF EXISTS oauth_apps_worker_fenced ON private.oauth_applications;
 DROP TABLE IF EXISTS private.oauth_guide_versions;
 DROP TABLE IF EXISTS private.oauth_evidence_claims;
 DROP TABLE IF EXISTS private.oauth_test_runs;
