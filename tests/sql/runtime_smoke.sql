@@ -75,7 +75,7 @@ CROSS JOIN LATERAL private.oauth_publish_guide(
 ) g
 \gset guide_
 
-SELECT 1/(CASE WHEN jsonb_object_length(guide_json)=18 THEN 1 ELSE 0 END)
+SELECT 1/(CASE WHEN (SELECT count(*) FROM jsonb_object_keys(guide_json))=18 THEN 1 ELSE 0 END)
 FROM private.oauth_guide_versions WHERE id=:'guide_guide_version_id'::uuid;
 
 -- A direct worker UPDATE against the immutable guide table must be denied.
