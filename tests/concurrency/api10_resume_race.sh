@@ -97,16 +97,18 @@ status_b=0
 wait "$pid_a" || status_a=$?
 wait "$pid_b" || status_b=$?
 
-for session in a b; do
-  eval "session_status=\$status_$session"
-  if [[ "$session_status" -ne 0 ]]; then
-    if ! grep -q "resume rejected: invalid run state transition" "$tmp_dir/$session.err"; then
-      echo "FAIL: concurrent session $session failed for an unexpected reason"
-      cat "$tmp_dir/$session.err"
-      exit 1
-    fi
-  fi
-done
+if [[ "$status_a" -ne 0 ]] &&
+   ! grep -q "resume rejected: invalid run state transition" "$tmp_dir/a.err"; then
+  echo "FAIL: concurrent session A failed for an unexpected reason"
+  cat "$tmp_dir/a.err"
+  exit 1
+fi
+if [[ "$status_b" -ne 0 ]] &&
+   ! grep -q "resume rejected: invalid run state transition" "$tmp_dir/b.err"; then
+  echo "FAIL: concurrent session B failed for an unexpected reason"
+  cat "$tmp_dir/b.err"
+  exit 1
+fi
 if [[ "$status_a" -ne 0 && "$status_b" -ne 0 ]]; then
   echo "FAIL: both concurrent resume requests failed"
   cat "$tmp_dir/a.err" "$tmp_dir/b.err"
