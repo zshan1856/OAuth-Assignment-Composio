@@ -13,7 +13,7 @@ Status: **Implemented as a bounded syntax-only increment; CI validation pending.
   - an empty path is normalized to `/`;
   - URL fragments are removed;
   - path and query are preserved.
-- Explicit schemes other than HTTPS are rejected with request validation failure, including HTTP and non-web schemes.
+- Known non-HTTPS URI schemes (including HTTP, FTP, file, JavaScript, data, gopher and mailto) and other explicit `scheme://` forms are rejected. Ordinary colon-bearing application names such as `Salesforce: CRM` remain names.
 - Rejects malformed/ambiguous URL syntax, user information, IPv4/IPv6 literals (including numeric shorthand forms), non-default or malformed ports, percent-encoded hostnames, invalid DNS labels, whitespace/control characters, backslashes and malformed percent escapes.
 - The Pydantic request model invokes classification during validation and exposes the classification result separately.
 - The exact submitted `application_input` remains unchanged for `submitted_input` traceability. The normalized URL is separate and can be persisted as `submitted_url` by the later API route.
