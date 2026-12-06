@@ -1,6 +1,6 @@
 # API 10 — Deterministic Compatibility Fingerprint and Artifact Reuse
 
-Status: **Draft proposal — pending explicit user approval (2026-12-07).** The API 10 run-state eligibility mapping and HTTP 202 response are already approved. This document proposes the application-level fingerprint, stage dependency, artifact-integrity and reuse rules. It does not claim that these rules are implemented or tested.
+Status: **User-approved contract (2026-12-07).** The user explicitly approved this fingerprint, stage dependency, artifact-integrity, freshness, side-effect and publication-reconciliation algorithm. Implementation and runtime validation remain outstanding. The API 10 run-state eligibility mapping and HTTP 202 response are already approved. This document proposes the application-level fingerprint, stage dependency, artifact-integrity and reuse rules. It does not claim that these rules are implemented or tested.
 
 This proposal preserves the frozen architecture: nine existing tables, five callable `private.oauth_*` functions, eleven API operations, nine stages, 38 event types and the existing 14-field event envelope. It adds no table, column, callable function, endpoint, event type, stage or persisted event-envelope field. Compatibility metadata is stored inside existing stage-run JSONB fields.
 
@@ -320,16 +320,9 @@ At minimum:
 
 These are future application/runtime tests. Existing PostgreSQL 17 API 10 smoke/concurrency tests do not cover this compatibility algorithm.
 
-## 13. Approval boundary
+## 13. Approval record
 
-This is a proposal for the API 10 application-level compatibility algorithm. Before marking it approved, confirm:
+The user explicitly approved this API 10 application-level compatibility algorithm on 2026-12-07, including:
 
-- the fingerprint envelope and canonicalization;
-- the stage dependency graph and stage-specific input/configuration requirements;
-- the strict artifact descriptor/resolver and fail-closed rules;
-- the freshness and browser side-effect policies;
-- guide-publication reconciliation;
-- no cross-run reuse for retry in this version; and
-- API preflight versus worker authoritative validation.
 
-No application implementation, schema migration, shared Supabase change, merge or deployment is authorized by this draft.
+The approval freezes the documented contract, not its implementation. Required implementation tests are specified in `docs/api10_compatibility_implementation_test_plan.md`. No application implementation, schema migration, shared Supabase change, merge or deployment is authorized by this approval.
