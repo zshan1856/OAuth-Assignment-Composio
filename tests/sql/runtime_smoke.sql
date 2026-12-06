@@ -196,10 +196,10 @@ FROM private.oauth_respond_to_review(
 )
 \gset review_
 
-SELECT 1/(CASE WHEN jsonb_object_length(:'review_first_review_api_response'::jsonb)=8
+SELECT 1/(CASE WHEN (SELECT count(*) FROM jsonb_object_keys(:'review_first_review_api_response'::jsonb))=8
   AND :'review_first_review_api_response'::jsonb->>'review_state'='completed'
   AND :'review_first_review_api_response'::jsonb->>'investigation_status'='needs_review'
-  AND jsonb_object_length(:'review_first_review_api_response'::jsonb->'latest_run')=6
+  AND (SELECT count(*) FROM jsonb_object_keys(:'review_first_review_api_response'::jsonb->'latest_run'))=6
   AND :'review_first_review_api_response'::jsonb#>>'{latest_run,run_id}'=:'run_id'
   AND (:'review_first_review_api_response'::jsonb->>'sequence_number')::bigint=
       (:'review_first_review_api_response'::jsonb#>>'{latest_run,last_sequence_number}')::bigint
