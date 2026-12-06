@@ -8,7 +8,7 @@ Status: **Implemented as a bounded syntax-only increment; CI validation pending.
 - Scheme-less values such as `example.com`, `www.example.com/path`, and bare `host:port` text remain application names; they are not fetched as URLs.
 - Explicit HTTPS URLs are parsed and normalized for fetch use:
   - scheme and hostname are lowercase;
-  - Unicode hostnames are converted using Python's IDNA codec;
+  - Unicode hostnames are converted using the pinned `idna` package with IDNA 2008 and UTS #46 processing;
   - explicit default port 443 is removed;
   - an empty path is normalized to `/`;
   - URL fragments are removed;
@@ -33,5 +33,5 @@ Status: **Implemented as a bounded syntax-only increment; CI validation pending.
 - The URL's query string is retained because it may be part of the requested source URL, but it must never be written to logs.
 - Fragments are removed because they are not sent in HTTP requests.
 - A single terminal DNS root dot is retained; multiple terminal dots are rejected.
-- The built-in Python IDNA codec is used; this increment does not introduce a new package dependency.
+- The `idna==3.21` dependency is pinned directly; Python's built-in codec is not used because it implements the older IDNA 2003 specification.
 - This module's output is a parsing result only, not an authorization token or permission for the worker to connect.
