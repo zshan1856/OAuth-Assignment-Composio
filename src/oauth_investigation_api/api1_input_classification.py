@@ -57,6 +57,8 @@ def _normalize_https_url(value: str) -> str:
         raise ValueError("URL must contain an HTTPS hostname")
     if username is not None or password is not None or "@" in parsed.netloc:
         raise ValueError("URL user information is not permitted")
+    if parsed.netloc.endswith(":"):
+        raise ValueError("An empty URL port is not permitted")
     if "%" in hostname:
         raise ValueError("Percent-encoded hostnames are not permitted")
     if port not in (None, 443):
@@ -80,6 +82,8 @@ def _normalize_https_url(value: str) -> str:
 
     if len(ascii_hostname) > 253:
         raise ValueError("Hostname exceeds the DNS name length limit")
+    if ascii_hostname.endswith(".."):
+        raise ValueError("Hostname has multiple terminal dots")
     labels = ascii_hostname.rstrip(".").split(".")
     if not labels or any(not _VALID_DNS_LABEL.fullmatch(label) for label in labels):
         raise ValueError("Hostname contains an invalid DNS label")
