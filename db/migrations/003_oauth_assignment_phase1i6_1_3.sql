@@ -1080,8 +1080,8 @@ BEGIN
        OR jsonb_typeof(v_payload->'required_inputs')<>'array'
        OR jsonb_typeof(v_payload->'can_continue_without_resolution')<>'boolean'
        OR jsonb_typeof(v_payload->'created_at')<>'string'
-       OR CASE WHEN jsonb_typeof(v_payload->'created_at')='string' THEN NOT ((v_payload->>'created_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T') ELSE true END
-       OR CASE WHEN jsonb_typeof(v_payload->'required_inputs')='array' THEN EXISTS (
+       OR (CASE WHEN jsonb_typeof(v_payload->'created_at')='string' THEN NOT ((v_payload->>'created_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T') ELSE true END)
+       OR (CASE WHEN jsonb_typeof(v_payload->'required_inputs')='array' THEN EXISTS (
          SELECT 1 FROM jsonb_array_elements(v_payload->'required_inputs') ri
          WHERE jsonb_typeof(ri) IS DISTINCT FROM 'object'
            OR jsonb_typeof(ri->'input_key') IS DISTINCT FROM 'string' OR length(btrim(ri->>'input_key'))=0
@@ -1100,7 +1100,7 @@ BEGIN
              WHERE jsonb_typeof(op) IS DISTINCT FROM 'object' OR jsonb_typeof(op->'value') IS DISTINCT FROM 'string'
                OR jsonb_typeof(op->'label') IS DISTINCT FROM 'string' OR length(btrim(op->>'label'))=0
            )
-       ) ELSE false END THEN
+       ) ELSE false END) THEN
       RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='review.required payload violates approved review contract';
     END IF;
     IF (v_payload->>'blocking_scope' IN ('component','stage') AND v_stage_id IS NULL)
