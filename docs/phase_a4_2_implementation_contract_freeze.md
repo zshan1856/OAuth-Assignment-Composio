@@ -1,6 +1,6 @@
-# Phase A.4.2 — Consolidated Implementation Contract (Review Draft)
+# Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **consolidation draft; not yet frozen**. This document consolidates approved decisions from Phase A.4.1 Blockers 1–5, the existing database candidate and earlier architecture decisions. It explicitly labels three API contracts and several cross-cutting implementation details that still need approval. Do not treat a proposal in this document as approved merely because it is written here.
+Status: **approval recorded for API 4, API 5, API 11 and API 10 resume eligibility**. The user approved the proposed API 4/5/11 contracts and API 10 eligibility mapping on 2026-12-07. These decisions are now treated as frozen in this document. Phase A.4.2 as a whole remains open because API 1 input/SSRF controls, the stable error registry, complete event payload schemas, operational/security defaults and cross-contract verification remain unresolved. Do not treat those outstanding items as approved.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -157,16 +157,16 @@ The 11 approved route slots are unchanged:
 | 1 | `POST /api/v1/investigations` | Create investigation and initial run | Approved in Blocker 2; request/idempotency details in §5 |
 | 2 | `GET /api/v1/investigations` | List investigations | Approved in Blocker 5 |
 | 3 | `GET /api/v1/investigations/{investigation_id}` | Investigation detail | Approved in Blocker 5 |
-| 4 | `GET /api/v1/investigations/{investigation_id}/runs/latest` | Latest run and stage progress | Endpoint inventory known; proposed response in §6, pending approval |
-| 5 | `GET /api/v1/runs/{run_id}/events` | Ordered run event history | Endpoint inventory known; proposed response in §7, pending approval |
+| 4 | `GET /api/v1/investigations/{investigation_id}/runs/latest` | Latest run and stage progress | Approved in this Phase A.4.2 decision |
+| 5 | `GET /api/v1/runs/{run_id}/events` | Ordered run event history | Approved in this Phase A.4.2 decision; field-level redaction policy remains to be specified |
 | 6 | `GET /api/v1/investigations/{investigation_id}/guide` | Latest published guide metadata | Approved in Blocker 4 |
 | 7 | `GET /api/v1/investigations/{investigation_id}/guide-versions` | Published guide version history | Approved in Blocker 4 |
 | 8 | `GET /api/v1/guide-versions/{guide_version_id}` | Exact published guide JSON | Approved in Blocker 4 |
 | 9 | `POST /api/v1/investigations/{investigation_id}/reviews/{review_id}/response` | Complete/dismiss human review | Approved in Blocker 3 |
-| 10 | `POST /api/v1/investigations/{investigation_id}/runs` | Explicit resume or retry | Database contract validated; eligibility rules in §5.3 require approval |
-| 11 | `GET /api/v1/health` | API liveness/readiness | Endpoint inventory known; proposal in §8, pending approval |
+| 10 | `POST /api/v1/investigations/{investigation_id}/runs` | Explicit resume or retry | Database contract and eligibility rules approved; exact compatibility fingerprint remains to be specified |
+| 11 | `GET /api/v1/health` | API liveness/readiness | Approved in this Phase A.4.2 decision; deployment exposure policy remains to be specified |
 
-No API is implemented yet. API 4, API 5 and API 11 are not silently promoted from endpoint inventory to frozen response contracts.
+No API is implemented yet. API 4, API 5 and API 11 have approved response/behaviour contracts; this does not mean the API services have been implemented.
 
 ## 5. Approved write API contracts
 
@@ -217,7 +217,7 @@ Response has exactly six fields: `investigation_id`, `run_id`, `run_number`, `ex
 
 Idempotency: same key + same canonical body hash replays exact stored response; same key + different hash returns 409. Resume records are append-only in `resume_requests`; retry uses the run idempotency columns. One active run per investigation is protected transactionally and by the database index. Human review cannot be bypassed.
 
-**Proposed eligibility mapping requiring explicit approval in A.4.2:**
+**Approved eligibility mapping (user approval recorded 2026-12-07):**
 
 | Latest run state | Proposed API 10 behavior |
 |---|---|
@@ -230,9 +230,9 @@ Idempotency: same key + same canonical body hash replays exact stored response; 
 | `partial` | Proposed: use retry, not same-run resume |
 | `completed` or `cancelled` | Reject |
 
-Still not frozen: exact HTTP success status (202 vs 200), error-code literals, retry eligibility rules, stage artifact/input fingerprint fields and algorithm, and exact compatible-artifact reuse algorithm. The above table must not be treated as frozen until approved.
+Frozen eligibility rules: only a latest `failed` run with `last_error.retryable=true`, no unresolved review, and valid compatible artifacts/input snapshot is eligible for same-run resume. A missing/false retryable classification is not eligible. Valid-lease `running` runs are rejected; expired leases are recovered by the worker claim path. Pending review is handled through API 9; post-review continuation uses the existing review-resumption marker/worker claim path. `partial` uses retry, not same-run resume. `completed` and `cancelled` runs are rejected. Remaining implementation details: exact HTTP success status, stable error-code literals, compatibility fingerprint fields/algorithm, and the deterministic compatible-artifact reuse algorithm.
 
-## 6. API 4 — Latest run read (proposal; approval required)
+## 6. API 4 — Latest run read (approved contract)
 
 Route: `GET /api/v1/investigations/{investigation_id}/runs/latest`.
 
@@ -274,9 +274,9 @@ Proposed rules:
 
 Database projection: `oauth_investigations` for existence, `oauth_investigation_runs` for latest run, `oauth_investigation_stage_runs` for stage progress. Explicit columns only; API role grants already support these fields. No callable function required.
 
-Unresolved before freeze: whether API 4 should return only the current latest run (proposed) or accept a run identifier/history option (not present in route); exact missing-run semantics; whether a sanitized run error summary should be added (proposal omits it). No pagination/filter is proposed.
+Frozen decisions: API 4 returns only the current latest run; it does not accept a run identifier/history option. When the investigation exists but has no run, return `latest_run: null` and `stage_progress: []`. Do not add a run error summary. No pagination/filter is provided.
 
-## 7. API 5 — Run event history (proposal; approval required)
+## 7. API 5 — Run event history (approved contract)
 
 Route: `GET /api/v1/runs/{run_id}/events`.
 
@@ -333,9 +333,9 @@ Proposed rules:
 
 Database mapping: `oauth_investigation_events`; optionally verify run existence through `oauth_investigation_runs` using permitted columns. No callable function required.
 
-Unresolved before freeze: default/max limit, whether to include all 14 fields or a smaller projection, exact metadata allowlist/denylist, safe error projection schema, and whether event payloads require field-level redaction for source excerpts/browser artifacts. The proposed defaults above are a recommendation, not an approved contract.
+Frozen decisions: `after_sequence` defaults to 0; `limit` defaults to 100 and is bounded from 1 to 500; retain the 14 top-level envelope field names; return events in ascending sequence order; sanitize metadata and error objects as described above. Remaining implementation detail: define and test the exact public metadata allowlist/denylist, safe error projection schema, and field-level payload redaction for source excerpts/browser artifacts before exposing the route publicly.
 
-## 8. API 11 — Health (proposal; approval required)
+## 8. API 11 — Health (approved contract)
 
 Route: `GET /api/v1/health`. No request body, query parameters or idempotency header.
 
@@ -360,7 +360,7 @@ Proposed check scope:
 
 No table writes or callable database function. A read-only connection check is sufficient.
 
-Unresolved before freeze: exact service identifier (older draft used both `oauth-api` and `oauth-investigation-api`), version source, whether HTTP 503 uses the shared error envelope or a health-specific body, and whether the endpoint is public or restricted to platform probes.
+Frozen decisions: service identifier is `oauth-investigation-api`; readiness failure returns HTTP 503 using the shared safe error envelope; health checks required configuration and lightweight PostgreSQL connectivity only, and do not imply worker health. Remaining implementation details: define the version source and whether deployment access is public or restricted to platform probes.
 
 ## 9. APIs 2, 3 and 6–8 — approved read contracts
 
@@ -523,22 +523,20 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 
 ## 16. Explicit unresolved items for Phase A.4.2 closure
 
-1. Approve or revise API 4 response and missing-run behavior (§6).
-2. Approve or revise API 5 pagination and public event sanitization (§7).
-3. Approve or revise API 11 service identifier, health checks and 503 response (§8).
-4. Approve API 10 resume eligibility mapping and artifact/input compatibility fingerprint (§5.3).
-5. Freeze API 1 URL validation/SSRF, input length and request-size constraints.
-6. Consolidate the stable error-code registry and endpoint-by-endpoint status matrices.
-7. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
-8. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
-9. Reconcile stale wording in `docs/api1_application_identity_contract.md` that still says the generated-ID INSERT grants are pending, although Migration 005 exists and the API 1 CI test passed.
-10. Reconcile `docs/api10_explicit_resume_contract.md` status wording ("pending validation") with the successful Run #45 evidence, while preserving its clearly marked eligibility items that await A.4.2 approval.
+1. Freeze API 1 URL validation/SSRF, input length and request-size constraints.
+2. Consolidate the stable error-code registry and endpoint-by-endpoint status matrices.
+3. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
+4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
+5. Specify API 5's exact metadata allowlist/denylist, safe error projection and payload redaction rules.
+6. Specify API 11's version source and deployment exposure policy.
+7. Specify API 10's exact success status/error codes and deterministic input/artifact compatibility fingerprint and reuse algorithm.
+8. Reconcile API-to-database mappings and endpoint status/error handling against the exact SQL grants, RLS policies, views, function signatures and transaction boundaries.
 
 ## 17. Validation and implementation gate
 
 Before Phase A.4.2 can be marked frozen:
-- The user approves/revises the proposals in items 1–4 above.
-- The remaining security/operational defaults are either explicitly approved or intentionally deferred with documented safe implementation constraints.
+- The approved API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts and tests.
+- Remaining security/operational defaults are either explicitly approved or intentionally deferred with documented safe implementation constraints.
 - The event payload scope is accurately represented: either complete the 38-event payload matrix or explicitly defer non-required event payload strictness without claiming it is frozen.
 - The stale API 1/API 10 documentation is reconciled.
 - The master contract and linked detailed contracts agree.
@@ -558,3 +556,4 @@ Only after the above may Phase A.4.2 be marked **FROZEN** and Phase A.5 testing 
 - `db/migrations/005_oauth_assignment_api1_generated_ids.sql`
 - `db/migrations/006_oauth_assignment_api9_review_validation.sql`
 - PostgreSQL 17 GitHub Actions Run #45 (commit `408d3898f5e102c82c6ecd2a05135bd6f823a87b`): all workflow steps passed in the disposable CI database.
+- PostgreSQL 17 GitHub Actions Run #46 (commit `9783e77d42f5f01ee60969f6ac2dd3e76c6d2e44`): workflow completed successfully after the Phase A.4.2 consolidation draft; this validates the documentation branch CI, not the newly approved behavioural contracts, which still require explicit implementation tests.
