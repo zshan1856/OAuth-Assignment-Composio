@@ -1,6 +1,6 @@
 # Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping, and the conservative API 5 public event projection. These decisions are frozen in this document and the linked detailed contracts. Phase A.4.2 remains open because event payload schemas, remaining operational/security defaults, API 11 exposure/version decisions, API 10 compatibility algorithm and cross-contract verification remain unresolved.
+Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11 health/version/exposure policy, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping, the conservative API 5 public event projection, and API 11's installed-package-metadata version source plus public minimal health endpoint. These decisions are frozen in this document and the linked detailed contracts. Phase A.4.2 remains open because event payload schemas, remaining operational/security defaults, API 10 compatibility algorithm and cross-contract verification remain unresolved.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -164,7 +164,7 @@ The 11 approved route slots are unchanged:
 | 8 | `GET /api/v1/guide-versions/{guide_version_id}` | Exact published guide JSON | Approved in Blocker 4 |
 | 9 | `POST /api/v1/investigations/{investigation_id}/reviews/{review_id}/response` | Complete/dismiss human review | Approved in Blocker 3 |
 | 10 | `POST /api/v1/investigations/{investigation_id}/runs` | Explicit resume or retry | Database contract and eligibility rules approved; exact compatibility fingerprint remains to be specified |
-| 11 | `GET /api/v1/health` | API liveness/readiness | Approved in this Phase A.4.2 decision; deployment exposure policy remains to be specified |
+| 11 | `GET /api/v1/health` | API liveness/readiness | Approved: installed package metadata version; public minimal endpoint; detailed contract in `docs/api11_health_version_exposure_contract.md` |
 
 No API is implemented yet. API 4, API 5 (including its 14-field public projection and redaction policy) and API 11 have approved response/behaviour contracts; this does not mean the API services have been implemented.
 
@@ -360,7 +360,7 @@ Proposed check scope:
 
 No table writes or callable database function. A read-only connection check is sufficient.
 
-Frozen decisions: service identifier is `oauth-investigation-api`; readiness failure returns HTTP 503 using the shared safe error envelope; health checks required configuration and lightweight PostgreSQL connectivity only, and do not imply worker health. Remaining implementation details: define the version source and whether deployment access is public or restricted to platform probes.
+Frozen decisions (user-approved 2026-12-07): service identifier is `oauth-investigation-api`; readiness failure returns HTTP 503 using the shared safe error envelope; health checks required configuration and lightweight PostgreSQL connectivity only, and do not imply worker health; version comes from installed API package metadata with no Railway environment-variable override; missing/invalid package metadata prevents startup; endpoint is publicly reachable without application authentication and returns only the fixed minimal response or generic safe error envelope. Railway's API deployment healthcheck should use `/api/v1/health`; this does not provide continuous monitoring or establish worker health. Exact requirements and mandatory tests are in `docs/api11_health_version_exposure_contract.md`. Implementation and Railway configuration remain outstanding.
 
 API 5's exact public event envelope, event-family payload allowlists, producer mapping, safe error projection, metadata/artifact suppression and mandatory redaction tests are specified in `docs/api5_run_event_history_redaction_contract.md`. The public projection always returns `metadata: {}` and `artifact_refs: []`; payloads are allowlisted by event type; stored error details and arbitrary producer strings are never passed through. The persisted 14-field event envelope and 38 event types remain unchanged.\n\n## 9. APIs 2, 3 and 6–8 — approved read contracts
 
@@ -503,7 +503,7 @@ Not yet frozen and must be decided before implementation:
 - Provider/browser timeouts, retry/backoff budgets and maximum concurrent investigations.
 - Secrets provisioning/rotation and Railway environment-variable ownership.
 - Log retention/redaction and trace correlation policy.
-- Health probe authentication/exposure.
+
 - Whether source excerpts and browser artifacts require additional public-read redaction.
 
 These are security/operational decisions, not reasons to add tables/endpoints. Do not silently invent defaults.
@@ -515,14 +515,14 @@ These are security/operational decisions, not reasons to add tables/endpoints. D
 3. Freeze event payload schemas for the 20 event types that currently have only partial source-grounded payload validation.
 4. Decide rate limits, CORS, timeouts, concurrency and secrets/logging operations policy.
 5. API 5 public projection/redaction policy is approved and documented in `docs/api5_run_event_history_redaction_contract.md`; FastAPI serializer/repository implementation and the 32 mandatory redaction/leakage tests remain outstanding.
-6. Specify API 11's version source and deployment exposure policy.
+6. API 11's installed-package-metadata version source and public minimal health endpoint exposure policy are approved and documented in `docs/api11_health_version_exposure_contract.md`; route implementation, package metadata and Railway deployment healthcheck configuration remain outstanding.
 7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; deterministic input/artifact compatibility fingerprint and reuse algorithm remain to be specified.
 8. Reconcile API-to-database mappings and endpoint status/error handling against the exact SQL grants, RLS policies, views, function signatures and transaction boundaries.
 
 ## 17. Validation and implementation gate
 
 Before Phase A.4.2 can be marked frozen:
-- The approved API 1 URL/input/SSRF policy and API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts; API 5 serializer and all 32 redaction/leakage test groups in its detailed contract must be implemented and pass before API 5 is exposed; API 1 runtime security tests remain a pre-fetch implementation gate.
+- The approved API 1 URL/input/SSRF policy and API 4/5/11 and API 10 eligibility decisions are reflected consistently in the detailed contracts; API 5 serializer and all 32 redaction/leakage test groups in its detailed contract must be implemented and pass before API 5 is exposed; API 1 runtime security tests remain a pre-fetch implementation gate; API 11 version-source, response, exposure and readiness tests in its detailed contract must pass before deployment.
 - Remaining security/operational defaults are either explicitly approved or intentionally deferred with documented safe implementation constraints.
 - The event payload scope is accurately represented: either complete the 38-event payload matrix or explicitly defer non-required event payload strictness without claiming it is frozen.
 - The stale API 1/API 10 documentation is reconciled.
@@ -539,6 +539,7 @@ Only after the above may Phase A.4.2 be marked **FROZEN** and Phase A.5 testing 
 - `docs/api9_review_input_validation_contract.md`
 - `docs/api10_explicit_resume_contract.md`
 - `docs/error_registry_http_status_matrix.md`
+- `docs/api11_health_version_exposure_contract.md`
 - `db/migrations/003_oauth_assignment_phase1i6_1_3.sql`
 - `db/migrations/004_oauth_assignment_api10_resume.sql`
 - `db/migrations/005_oauth_assignment_api1_generated_ids.sql`
