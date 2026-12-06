@@ -13,7 +13,7 @@ INSERT INTO private.oauth_investigation_runs(
   investigation_id,run_number,execution_mode,status,last_error,completed_at
 )
 VALUES (
-  current_setting('ci.api10_investigation_id')::uuid,1,'initial','failed',
+  :'investigation_id'::uuid,1,'initial','failed',
   '{"error_code":"PROVIDER_UNAVAILABLE","retryable":true}'::jsonb,clock_timestamp()
 )
 RETURNING id AS run_id \gset
@@ -30,7 +30,7 @@ INSERT INTO private.oauth_investigation_runs(
   investigation_id,run_number,execution_mode,status,last_error,completed_at
 )
 VALUES (
-  current_setting('ci.api10_review_investigation_id')::uuid,1,'initial','failed',
+  :'review_investigation_id'::uuid,1,'initial','failed',
   '{"error_code":"PROVIDER_UNAVAILABLE","retryable":true}'::jsonb,clock_timestamp()
 )
 RETURNING id AS review_run_id \gset
@@ -39,7 +39,7 @@ INSERT INTO private.oauth_investigation_stage_runs(
   run_id,stage_name,attempt_number,review_state
 )
 VALUES (
-  current_setting('ci.api10_review_run_id')::uuid,'documentation_discovery',1,
+  :'review_run_id'::uuid,'documentation_discovery',1,
   jsonb_build_object('reviews',jsonb_build_array(jsonb_build_object(
     'review_id',gen_random_uuid(),'status','pending'
   )))
@@ -62,8 +62,8 @@ VALUES (
 )
 RETURNING id AS permanent_run_id \gset
 
--- Save fixture IDs in session settings for the PL/pgSQL rejection assertions below.
-SELECT set_config('ci.api10_run_id', current_setting('ci.api10_run_id'), false);
+-- Save fixture IDs in session settings for PL/pgSQL rejection assertions.
+SELECT set_config('ci.api10_run_id', :'run_id', false);
 SELECT set_config('ci.api10_investigation_id', :'investigation_id', false);
 SELECT set_config('ci.api10_review_run_id', :'review_run_id', false);
 SELECT set_config('ci.api10_review_investigation_id', :'review_investigation_id', false);
@@ -173,14 +173,14 @@ BEGIN
           'idempotency_key','ci-api10-pending-review',
           'request_hash',repeat('d',64),
           'response_json',jsonb_build_object(
-            'investigation_id',:'review_investigation_id',
-            'run_id',:'review_run_id',
+            'investigation_id',current_setting('ci.api10_review_investigation_id'),
+            'run_id',current_setting('ci.api10_review_run_id'),
             'run_number',1,'execution_mode','resume','status','queued',
             'created_at',clock_timestamp()
           ),
           'accepted_at',clock_timestamp()
         ))
-    WHERE id=:'review_run_id'::uuid;
+    WHERE id=current_setting('ci.api10_review_run_id')::uuid;
     RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='expected pending review rejection';
   EXCEPTION WHEN SQLSTATE 'P0001' THEN
     IF SQLERRM <> 'resume rejected: unresolved human review' THEN RAISE; END IF;
@@ -201,7 +201,7 @@ BEGIN
     UPDATE private.oauth_investigation_runs
     SET execution_mode='resume',status='queued',available_at=clock_timestamp(),
         completed_at=NULL,updated_at=clock_timestamp()
-    WHERE id=:'run_id'::uuid;
+    WHERE id=current_setting('ci.api10_run_id')::uuid;
     RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='expected idempotency append requirement';
   EXCEPTION WHEN SQLSTATE '42501' THEN
     IF SQLERRM <> 'API run updates must append a resume request record' THEN RAISE; END IF;
@@ -224,14 +224,14 @@ BEGIN
           'idempotency_key','ci-api10-resume-3',
           'request_hash',repeat('e',64),
           'response_json',jsonb_build_object(
-            'investigation_id',:'investigation_id',
-            'run_id',:'run_id',
+            'investigation_id',current_setting('ci.api10_investigation_id'),
+            'run_id',current_setting('ci.api10_run_id'),
             'run_number',1,'execution_mode','resume','status','queued',
             'created_at',clock_timestamp()
           ),
           'accepted_at',clock_timestamp()
         ))
-    WHERE id=:'run_id'::uuid;
+    WHERE id=current_setting('ci.api10_run_id')::uuid;
     RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='expected immutable history rejection';
   EXCEPTION WHEN SQLSTATE 'P0001' THEN
     IF SQLERRM <> 'existing resume request records are immutable' THEN RAISE; END IF;
@@ -252,14 +252,14 @@ BEGIN
           'idempotency_key','ci-api10-resume-1',
           'request_hash',repeat('f',64),
           'response_json',jsonb_build_object(
-            'investigation_id',:'investigation_id',
-            'run_id',:'run_id',
+            'investigation_id',current_setting('ci.api10_investigation_id'),
+            'run_id',current_setting('ci.api10_run_id'),
             'run_number',1,'execution_mode','resume','status','queued',
             'created_at',clock_timestamp()
           ),
           'accepted_at',clock_timestamp()
         ))
-    WHERE id=:'run_id'::uuid;
+    WHERE id=current_setting('ci.api10_run_id')::uuid;
     RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='expected duplicate key rejection';
   EXCEPTION WHEN SQLSTATE 'P0001' THEN
     IF SQLERRM <> 'resume idempotency key already exists; replay the stored response' THEN RAISE; END IF;
