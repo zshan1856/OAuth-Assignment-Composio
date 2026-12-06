@@ -16,6 +16,8 @@ Request:
 
 Required header: \`Idempotency-Key\`.
 
+Successful resume and retry requests return **HTTP 202 Accepted**. The request accepts/queues execution for asynchronous worker processing; 202 does not mean the run has completed.
+
 The response retains the existing run identity:
 
 \`\`\`json
@@ -87,7 +89,7 @@ All steps below must run in one PostgreSQL transaction.
 8. Commit. Return the persisted response.
 9. The existing worker claim function claims the queued run, rotates its lease generation, and continues the same run. New stage attempts receive new stage-run records. The worker emits the existing \`investigation.started\` event with \`execution_mode='resume'\`; no new event type is introduced.
 
-The partial unique index on active runs is the final database protection against two competing executions. The row lock serializes requests against the same run. A losing incompatible transition returns HTTP 409.
+The partial unique index on active runs is the final database protection against two competing executions. The row lock serializes requests against the same run. A losing incompatible transition returns HTTP 409 using `active_run_exists` when another active run blocks the operation, or `run_not_resumable` when the selected run's state/eligibility is incompatible. Missing investigation returns 404 `investigation_not_found`; malformed request/path/header input returns 422 `validation_error`. Unexpected failures use 500 `internal_error`; known temporary service failures may use 503 `service_unavailable`.
 
 ## Database-enforced safeguards
 
@@ -133,6 +135,7 @@ The database can verify run state and pending-review state, but it cannot indepe
 ## Validation and deployment boundary
 
 - This deliverable freezes the database/API contract only; FastAPI and worker implementation has not started.
+- The approved shared error registry and all endpoint status mappings are in `docs/error_registry_http_status_matrix.md`.
 - Migration 003 remains unchanged.
 - Migration 004 must run only after Migration 003 in the disposable PostgreSQL 17 validation workflow.
 - The workflow applies Migration 004, runs schema/security assertions, API 10 smoke tests, concurrency tests, existing runtime tests, then rolls back Migration 004 before Migration 003.
