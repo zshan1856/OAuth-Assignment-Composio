@@ -34,7 +34,12 @@ async def run_worker_lifecycle(
         shutdown_event.set()
         if not task.done():
             task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        try:
+            await task
+        except asyncio.CancelledError:
+            # Cancellation is the expected shutdown path. Any other exception
+            # raised by the worker during cancellation cleanup must propagate.
+            pass
     finally:
         shutdown_waiter.cancel()
         await asyncio.gather(shutdown_waiter, return_exceptions=True)
