@@ -219,7 +219,7 @@ Idempotency: same key + same canonical body hash replays exact stored response; 
 
 **Approved eligibility mapping (user approval recorded 2026-12-07):**
 
-| Latest run state | Proposed API 10 behavior |
+| Latest run state | Approved API 10 behavior |
 |---|---|
 | `failed` with `last_error.retryable=true`, no unresolved review, and valid compatible artifacts/input snapshot | Resume eligible |
 | `failed` with retryable false or missing classification | Reject resume |
@@ -227,7 +227,7 @@ Idempotency: same key + same canonical body hash replays exact stored response; 
 | `running` with expired lease | Worker claim function recovers automatically; do not call explicit resume |
 | `needs_review` with pending review | Reject; resolve via API 9 |
 | `needs_review` after review response | Existing review-resumption marker and worker claim path; not API 10 resume |
-| `partial` | Proposed: use retry, not same-run resume |
+| `partial` | Use retry, not same-run resume |
 | `completed` or `cancelled` | Reject |
 
 Frozen eligibility rules: only a latest `failed` run with `last_error.retryable=true`, no unresolved review, and valid compatible artifacts/input snapshot is eligible for same-run resume. A missing/false retryable classification is not eligible. Valid-lease `running` runs are rejected; expired leases are recovered by the worker claim path. Pending review is handled through API 9; post-review continuation uses the existing review-resumption marker/worker claim path. `partial` uses retry, not same-run resume. `completed` and `cancelled` runs are rejected. Successful accepted resume/retry requests return HTTP 202; stable public error codes are frozen in `docs/error_registry_http_status_matrix.md`; deterministic fingerprints, stage dependencies, artifact integrity, freshness, browser repeatability and publication reconciliation are approved in `docs/api10_resume_compatibility_and_artifact_reuse.md`. Their implementation and runtime tests remain outstanding.
