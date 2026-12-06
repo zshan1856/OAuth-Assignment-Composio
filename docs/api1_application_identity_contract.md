@@ -67,7 +67,7 @@ DNS validation alone is insufficient. To prevent DNS rebinding, the HTTP transpo
 
 ### Public errors and observability
 
-- Invalid input, unsupported schemes, malformed URLs, and URL-policy rejections return HTTP 422 through the shared sanitized error envelope. Stable literal error-code names remain part of the separate error-registry consolidation; do not invent a parallel registry here.
+- Invalid input, unsupported schemes, malformed URLs, and URL-policy rejections return HTTP 422 with stable code `validation_error` through the shared sanitized error envelope. The complete approved code catalogue and endpoint matrix are in `docs/error_registry_http_status_matrix.md`.
 - Remote retrieval failures/timeouts after a valid request are represented by the existing investigation/source retrieval outcomes, not by exposing internal network details in the API response.
 - Logs may record the request/correlation ID, normalized hostname, and policy outcome. Never log URL user information, full query strings, authorization headers, cookies, secrets, resolved private addresses, or raw transport exception details.
 - Public errors must not disclose DNS answers, internal IP addresses, network topology, provider secrets, or connection internals.
