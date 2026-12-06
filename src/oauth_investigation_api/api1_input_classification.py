@@ -14,6 +14,21 @@ _SCHEME_PREFIX = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
 _VALID_DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _LEGACY_NUMERIC_LABEL = re.compile(r"^(?:[0-9]+|0x[0-9a-f]+)$", re.IGNORECASE)
+_NON_HTTPS_SCHEMES = {
+    "about",
+    "blob",
+    "data",
+    "file",
+    "ftp",
+    "gopher",
+    "http",
+    "javascript",
+    "mailto",
+    "ssh",
+    "tel",
+    "ws",
+    "wss",
+}
 
 
 @dataclass(frozen=True)
@@ -120,15 +135,21 @@ def classify_application_input(value: str) -> ApplicationInputClassification:
 
     scheme = scheme_match.group(1).lower()
     remainder = candidate[scheme_match.end():]
-    # A bare host:port string is still scheme-less input, not a fetchable URL.
-    # This also avoids interpreting common dotted application/domain text as a
-    # URI scheme merely because it contains a colon.
-    if remainder[:1].isdigit() and ("." in scheme or scheme == "localhost"):
-        return ApplicationInputClassification(kind="name")
-    if scheme != "https":
+
+    # A colon in an ordinary application name (for example, "Salesforce: CRM")
+    # is not enough to infer a URL. Treat scheme:// forms as explicit URLs, and
+    # reject known non-HTTPS URI schemes even when they do not use // (data:,
+    # javascript:, file:, etc.). A bare host:port remains a name.
+    if scheme == "https":
+        normalized_url = _normalize_https_url(candidate)
+        return ApplicationInputClassification(
+            kind="url",
+            normalized_url=normalized_url,
+        )
+    if scheme in _NON_HTTPS_SCHEMES or remainder.startswith("//"):
         raise ValueError("Only explicitly supplied HTTPS URLs are supported")
 
-    normalized_url = _normalize_https_url(candidate)
+    return ApplicationInputClassification(kind="name")
     return ApplicationInputClassification(
         kind="url",
         normalized_url=normalized_url,
