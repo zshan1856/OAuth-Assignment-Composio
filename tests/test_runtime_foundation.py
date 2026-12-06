@@ -1,0 +1,182 @@
+"""Runtime Foundation contract tests; all database interactions are mocked."""
+
+import asyncio
+import os
+import unittest
+from importlib.metadata import version
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from oauth_investigation_api.app import create_app
+from oauth_investigation_api.database import check_database_connection
+from oauth_investigation_api.worker.config import (
+    WorkerConfigurationError,
+    WorkerSettings,
+)
+from oauth_investigation_api.worker.lifecycle import run_worker_lifecycle
+
+
+class RuntimeFoundationTests(unittest.TestCase):
+    def test_health_is_public_and_returns_exact_contract(self):
+        with patch.dict(
+            os.environ,
+            {"DATABASE_URL": "postgresql://api-role:secret@example.invalid/db", "API_VERSION": "9.9.9"},
+            clear=True,
+        ):
+            with patch(
+                "oauth_investigation_api.health.check_database_connection",
+                return_value=True,
+            ):
+                with TestClient(create_app()) as client:
+                    response = client.get("/api/v1/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            set(response.json()),
+            {"status", "service", "version", "timestamp"},
+        )
+        self.assertEqual(response.json()["status"], "healthy")
+        self.assertEqual(response.json()["service"], "oauth-investigation-api")
+        self.assertEqual(response.json()["version"], version("oauth-investigation-api"))
+        self.assertNotEqual(response.json()["version"], "9.9.9")
+        self.assertTrue(response.json()["timestamp"].endswith("Z"))
+
+    def test_missing_api_database_configuration_returns_safe_503(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with patch("oauth_investigation_api.health.check_database_connection") as probe:
+                with TestClient(create_app()) as client:
+                    response = client.get("/api/v1/health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(probe.call_count, 0)
+        payload = response.json()["error"]
+        self.assertEqual(
+            set(payload),
+            {"code", "message", "details", "retryable", "request_id"},
+        )
+        self.assertEqual(payload["code"], "service_unavailable")
+        self.assertEqual(payload["details"], None)
+        self.assertTrue(payload["retryable"])
+        self.assertTrue(payload["request_id"])
+
+    def test_database_failure_returns_safe_503_without_driver_details(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://redacted"}, clear=True):
+            with patch(
+                "oauth_investigation_api.health.check_database_connection",
+                side_effect=RuntimeError("secret connection details must not escape"),
+            ):
+                with TestClient(create_app()) as client:
+                    response = client.get("/api/v1/health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("secret connection details", response.text)
+        self.assertNotIn("postgresql://", response.text)
+
+    def test_package_metadata_failure_prevents_startup(self):
+        with patch("oauth_investigation_api.app.installed_package_version", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                with TestClient(create_app()):
+                    pass
+
+    def test_cors_allows_only_approved_origins(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://api"}, clear=True):
+            with patch("oauth_investigation_api.health.check_database_connection", return_value=True):
+                with TestClient(create_app()) as client:
+                    allowed = client.options(
+                        "/api/v1/health",
+                        headers={
+                            "Origin": "https://oauth-agent-production.weweb.io",
+                            "Access-Control-Request-Method": "GET",
+                        },
+                    )
+                    denied = client.options(
+                        "/api/v1/health",
+                        headers={
+                            "Origin": "https://unapproved.example",
+                            "Access-Control-Request-Method": "GET",
+                        },
+                    )
+
+        self.assertEqual(allowed.headers.get("access-control-allow-origin"), "https://oauth-agent-production.weweb.io")
+        self.assertNotIn("access-control-allow-origin", denied.headers)
+
+    def test_worker_database_credential_does_not_fall_back_to_api_credential(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://api-only"}, clear=True):
+            with self.assertRaises(WorkerConfigurationError):
+                WorkerSettings.from_environment()
+
+        with patch.dict(os.environ, {"WORKER_DATABASE_URL": "postgresql://worker-only"}, clear=True):
+            self.assertEqual(
+                WorkerSettings.from_environment().database_url,
+                "postgresql://worker-only",
+            )
+
+    def test_worker_lifecycle_cancels_loop_on_shutdown(self):
+        async def exercise():
+            shutdown = asyncio.Event()
+            started = asyncio.Event()
+            cancelled = asyncio.Event()
+
+            async def fake_loop(stop_event):
+                started.set()
+                try:
+                    await stop_event.wait()
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+
+            task = asyncio.create_task(run_worker_lifecycle(fake_loop, shutdown))
+            await started.wait()
+            shutdown.set()
+            await task
+            self.assertTrue(cancelled.is_set())
+
+        asyncio.run(exercise())
+
+    def test_worker_lifecycle_fails_closed_without_loop(self):
+        async def exercise():
+            with self.assertRaises(RuntimeError):
+                await run_worker_lifecycle(None, asyncio.Event())
+
+        asyncio.run(exercise())
+
+    def test_database_probe_is_bounded_and_read_only(self):
+        class FakeCursor:
+            def fetchone(self):
+                return (1,)
+
+        class FakeConnection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def execute(self, sql):
+                self.sql = sql
+                return FakeCursor()
+
+        calls = {}
+
+        def fake_connect(dsn, **kwargs):
+            calls["dsn"] = dsn
+            calls["kwargs"] = kwargs
+            return FakeConnection()
+
+        self.assertTrue(
+            check_database_connection(
+                "postgresql://api",
+                connect_timeout_seconds=3,
+                statement_timeout_ms=2000,
+                connect=fake_connect,
+            )
+        )
+        self.assertEqual(calls["kwargs"]["connect_timeout"], 3)
+        self.assertEqual(calls["kwargs"]["options"], "-c statement_timeout=2000")
+        self.assertTrue(calls["kwargs"]["autocommit"])
+
+
+if __name__ == "__main__":
+    unittest.main()
