@@ -13,7 +13,7 @@ INSERT INTO private.oauth_investigation_runs(
   investigation_id,run_number,execution_mode,status,last_error,completed_at
 )
 VALUES (
-  :'investigation_id'::uuid,1,'initial','failed',
+  current_setting('ci.api10_investigation_id')::uuid,1,'initial','failed',
   '{"error_code":"PROVIDER_UNAVAILABLE","retryable":true}'::jsonb,clock_timestamp()
 )
 RETURNING id AS run_id \gset
@@ -30,7 +30,7 @@ INSERT INTO private.oauth_investigation_runs(
   investigation_id,run_number,execution_mode,status,last_error,completed_at
 )
 VALUES (
-  :'review_investigation_id'::uuid,1,'initial','failed',
+  current_setting('ci.api10_review_investigation_id')::uuid,1,'initial','failed',
   '{"error_code":"PROVIDER_UNAVAILABLE","retryable":true}'::jsonb,clock_timestamp()
 )
 RETURNING id AS review_run_id \gset
@@ -39,7 +39,7 @@ INSERT INTO private.oauth_investigation_stage_runs(
   run_id,stage_name,attempt_number,review_state
 )
 VALUES (
-  :'review_run_id'::uuid,'documentation_discovery',1,
+  current_setting('ci.api10_review_run_id')::uuid,'documentation_discovery',1,
   jsonb_build_object('reviews',jsonb_build_array(jsonb_build_object(
     'review_id',gen_random_uuid(),'status','pending'
   )))
@@ -61,6 +61,12 @@ VALUES (
   '{"error_code":"INVALID_INPUT","retryable":false}'::jsonb,clock_timestamp()
 )
 RETURNING id AS permanent_run_id \gset
+
+-- Save fixture IDs in session settings for the PL/pgSQL rejection assertions below.
+SELECT set_config('ci.api10_run_id', current_setting('ci.api10_run_id'), false);
+SELECT set_config('ci.api10_investigation_id', :'investigation_id', false);
+SELECT set_config('ci.api10_review_run_id', :'review_run_id', false);
+SELECT set_config('ci.api10_review_investigation_id', :'review_investigation_id', false);
 
 -- First explicit resume: same run ID, queued, and an immutable idempotency record.
 SET SESSION AUTHORIZATION oauth_api;
