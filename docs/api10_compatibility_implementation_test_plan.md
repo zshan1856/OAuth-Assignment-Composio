@@ -1,6 +1,6 @@
 # API 10 Compatibility and Artifact Reuse — Implementation Test Plan
 
-Status: **Approved test plan for implementing the user-approved API 10 compatibility contract (2026-12-07).** This document defines validation work; it is not evidence that implementation or tests exist or pass.
+Status: **Draft implementation test plan derived from the user-approved API 10 compatibility contract (2026-12-07).** This document defines validation work; it is not evidence that implementation or tests exist or pass.
 
 Primary contract: `docs/api10_resume_compatibility_and_artifact_reuse.md`.
 
