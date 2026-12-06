@@ -1658,7 +1658,7 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     JOIN pg_roles r ON r.oid=c.relowner
-    WHERE n.nspname='private' AND c.relname LIKE 'oauth_%'
+    WHERE n.nspname='private' AND c.relkind='r' AND c.relname LIKE 'oauth_%'
       AND r.rolname='oauth_function_owner'
   ) THEN RAISE EXCEPTION 'oauth_function_owner must not own OAuth tables'; END IF;
 END
