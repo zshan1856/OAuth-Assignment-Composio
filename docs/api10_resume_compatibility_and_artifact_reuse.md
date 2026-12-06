@@ -2,7 +2,7 @@
 
 Status: **User-approved contract (2026-12-07).** The user explicitly approved this fingerprint, stage dependency, artifact-integrity, freshness, side-effect and publication-reconciliation algorithm. Implementation and runtime validation remain outstanding. The API 10 run-state eligibility mapping and HTTP 202 response are already approved. This document records the approved application-level fingerprint, stage dependency, artifact-integrity and reuse rules. It does not claim that these rules are implemented or tested.
 
-This proposal preserves the frozen architecture: nine existing tables, five callable `private.oauth_*` functions, eleven API operations, nine stages, 38 event types and the existing 14-field event envelope. It adds no table, column, callable function, endpoint, event type, stage or persisted event-envelope field. Compatibility metadata is stored inside existing stage-run JSONB fields.
+This approved contract preserves the frozen architecture: nine existing tables, five callable `private.oauth_*` functions, eleven API operations, nine stages, 38 event types and the existing 14-field event envelope. It adds no table, column, callable function, endpoint, event type, stage or persisted event-envelope field. Compatibility metadata is stored inside existing stage-run JSONB fields.
 
 ## 1. Design principles
 
@@ -12,7 +12,7 @@ This proposal preserves the frozen architecture: nine existing tables, five call
 4. Never delete or overwrite prior stage attempts or their source/evidence/test records. They remain audit history.
 5. Do not reuse a result merely because its stage status is `completed`.
 6. Never expose or persist provider credentials, cookies, tokens or secret values in compatibility snapshots. If a credential affects output, record only a stable secret-reference/version identifier.
-7. Same-run resume and new-run retry have different reuse boundaries. This proposal enables reuse within the same run only. Retry starts fresh; cross-run artifact reuse is disabled in this version.
+7. Same-run resume and new-run retry have different reuse boundaries. This approved contract enables reuse within the same run only. Retry starts fresh; cross-run artifact reuse is disabled in this version.
 
 ## 2. Deterministic fingerprint format
 
@@ -173,7 +173,7 @@ The existing `stage_runs.artifacts` JSONB array is populated by the existing `ar
 
 A resolver registry maps each supported `artifact_type` to the existing durable backing mechanism and validation routine. The resolver must retrieve the artifact and recompute its SHA-256 before reuse. If the existing runtime has no durable resolver for an artifact type, that artifact is not reusable.
 
-Do not use expiring signed URLs, temporary local paths, browser-session paths or secret-bearing URLs as `storage_ref`. No new storage service or database table is introduced by this proposal.
+Do not use expiring signed URLs, temporary local paths, browser-session paths or secret-bearing URLs as `storage_ref`. No new storage service or database table is introduced by this approved contract.
 
 ### 5.2 Manifest validation
 
@@ -188,7 +188,7 @@ Before reuse:
 
 An empty manifest is valid only when the stage result and linked records reference no artifacts. An artifact that cannot be resolved is not silently ignored.
 
-The existing SQL event validator currently validates the artifact UUID but does not enforce these content-integrity fields. This proposal therefore requires strict worker/application validation and tests; it does not claim the database currently enforces artifact integrity.
+The existing SQL event validator currently validates the artifact UUID but does not enforce these content-integrity fields. This approved contract therefore requires strict worker/application validation and tests; it does not claim the database currently enforces artifact integrity.
 
 ## 6. Reuse decision and invalidation algorithm
 
@@ -277,7 +277,7 @@ The worker is authoritative for actual artifact bytes because API 10 must remain
 - Create a new run ID and run number, as already approved.
 - Do not reuse previous run stage outputs, stage-run records, source/evidence/test rows or artifact references in this version.
 - Start the nine-stage pipeline fresh and create new run-scoped records.
-- Cross-run content-addressed artifact reuse may be considered later only with a separate provenance/ownership contract. The existing statement that retry may reuse compatible artifacts is permissive, not a requirement; this v1 proposal deliberately chooses zero cross-run reuse.
+- Cross-run content-addressed artifact reuse may be considered later only with a separate provenance/ownership contract. This v1 contract explicitly chooses zero cross-run reuse.
 
 ## 11. Legacy records and migration behavior
 
