@@ -94,6 +94,18 @@ DECLARE
   v_i integer;
   v_key text;
 BEGIN
+  -- oauth_respond_to_review is SECURITY DEFINER and runs with current_user set to
+  -- oauth_function_owner while preserving session_user=oauth_api. Its legitimate
+  -- metadata/sequence updates must not be mistaken for direct API resume updates.
+  -- It is still forbidden from changing the append-only resume request history.
+  IF current_user = 'oauth_function_owner' AND session_user = 'oauth_api' THEN
+    IF NEW.resume_requests IS DISTINCT FROM OLD.resume_requests THEN
+      RAISE EXCEPTION USING ERRCODE='42501',
+        MESSAGE='security-definer API functions cannot modify resume request history';
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF session_user <> 'oauth_api' THEN
     IF NEW.resume_requests IS DISTINCT FROM OLD.resume_requests THEN
       RAISE EXCEPTION USING ERRCODE='42501',
