@@ -52,15 +52,21 @@ jobs:
         run: |
           mkdir -p artifacts
           psql -v ON_ERROR_STOP=1 -f db/migrations/003_oauth_assignment_phase1i6_1_3.sql 2>&1 | tee artifacts/migration-apply.log
+      - name: Apply API 10 explicit resume migration
+        run: psql -v ON_ERROR_STOP=1 -f db/migrations/004_oauth_assignment_api10_resume.sql 2>&1 | tee artifacts/api10-resume-migration.log
       - name: Assert migrated schema and security baseline
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/assert_migration.sql 2>&1 | tee artifacts/migration-assertions.log
+      - name: Run API 10 explicit resume database smoke tests
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/api10_resume_smoke.sql 2>&1 | tee artifacts/api10-resume-smoke.log
       - name: Run PostgreSQL function runtime smoke tests
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/runtime_smoke.sql 2>&1 | tee artifacts/runtime-smoke.log
       - name: Run concurrent worker claim validation
         run: bash tests/concurrency/worker_claim_race.sh 2>&1 | tee artifacts/worker-claim-race.log
       - name: Run Python contract and idempotency tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee artifacts/python-tests.log
-      - name: Execute explicit rollback candidate
+      - name: Execute API 10 resume rollback candidate
+        run: psql -v ON_ERROR_STOP=1 -f db/rollback/004_oauth_assignment_api10_resume_rollback.sql 2>&1 | tee artifacts/api10-resume-rollback.log
+      - name: Execute explicit Migration 003 rollback candidate
         run: psql -v ON_ERROR_STOP=1 -f db/rollback/003_oauth_assignment_phase1i6_1_3_rollback.sql 2>&1 | tee artifacts/rollback.log
       - name: Assert rollback preserved baseline prerequisites
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/assert_rollback.sql 2>&1 | tee artifacts/rollback-assertions.log
