@@ -1,10 +1,16 @@
 """Strict request model for API 1 application creation.
 
-This module validates only the approved request fields. It deliberately does not
-resolve application identity, fetch URLs, access PostgreSQL, or create runs.
+This module validates the approved request fields and performs syntax-only
+application-input classification. It does not resolve DNS, fetch URLs, access
+PostgreSQL, or create runs.
 """
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .api1_input_classification import (
+    ApplicationInputClassification,
+    classify_application_input,
+)
 
 
 class InvestigationCreateRequest(BaseModel):
@@ -17,9 +23,13 @@ class InvestigationCreateRequest(BaseModel):
 
     @field_validator("application_input")
     @classmethod
-    def application_input_must_not_be_blank(cls, value: str) -> str:
-        # Validate using trimmed content but preserve the exact submitted value
-        # for submitted_input traceability and subsequent URL/name classification.
-        if not value.strip():
-            raise ValueError("application_input must not be blank")
+    def application_input_must_be_valid_and_not_blank(cls, value: str) -> str:
+        # Classification trims only its parsing copy; the original value is
+        # returned unchanged for submitted_input traceability.
+        classify_application_input(value)
         return value
+
+    @property
+    def application_input_classification(self) -> ApplicationInputClassification:
+        """Return the syntax-only name/URL classification for downstream use."""
+        return classify_application_input(self.application_input)
