@@ -132,6 +132,7 @@ The database can verify run state and pending-review state, but it cannot indepe
 
 ## Validation and deployment boundary
 
+- This deliverable freezes the database/API contract only; FastAPI and worker implementation has not started.
 - Migration 003 remains unchanged.
 - Migration 004 must run only after Migration 003 in the disposable PostgreSQL 17 validation workflow.
 - The workflow applies Migration 004, runs schema/security assertions, API 10 smoke tests, concurrency tests, existing runtime tests, then rolls back Migration 004 before Migration 003.
