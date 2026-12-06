@@ -268,4 +268,57 @@ END
 $duplicate_key$;
 RESET SESSION AUTHORIZATION;
 
+-- An older failed run must not be resumed when a newer run exists.
+INSERT INTO private.oauth_applications(canonical_name,normalized_name,identity_key)
+VALUES ('CI API10 Stale Run','ci api10 stale run','ci:api10-stale:'||gen_random_uuid())
+RETURNING id AS stale_app_id \gset
+
+INSERT INTO private.oauth_investigations(application_id,submitted_input)
+VALUES (:'stale_app_id'::uuid,'CI API 10 stale failed run')
+RETURNING id AS stale_investigation_id \gset
+
+INSERT INTO private.oauth_investigation_runs(
+  investigation_id,run_number,execution_mode,status,last_error,completed_at
+)
+VALUES (
+  :'stale_investigation_id'::uuid,1,'initial','failed',
+  '{"error_code":"PROVIDER_UNAVAILABLE","retryable":true}'::jsonb,clock_timestamp()
+)
+RETURNING id AS stale_run_id \gset
+
+INSERT INTO private.oauth_investigation_runs(
+  investigation_id,run_number,execution_mode,status,completed_at
+)
+VALUES (:'stale_investigation_id'::uuid,2,'retry','completed',clock_timestamp());
+
+SELECT set_config('ci.api10_stale_run_id', :'stale_run_id', false);
+SELECT set_config('ci.api10_stale_investigation_id', :'stale_investigation_id', false);
+
+SET SESSION AUTHORIZATION oauth_api;
+DO $stale_run$
+BEGIN
+  BEGIN
+    UPDATE private.oauth_investigation_runs
+    SET execution_mode='resume',status='queued',available_at=clock_timestamp(),
+        completed_at=NULL,updated_at=clock_timestamp(),
+        resume_requests=resume_requests || jsonb_build_array(jsonb_build_object(
+          'idempotency_key','ci-api10-stale-run',
+          'request_hash',repeat('9',64),
+          'response_json',jsonb_build_object(
+            'investigation_id',current_setting('ci.api10_stale_investigation_id'),
+            'run_id',current_setting('ci.api10_stale_run_id'),
+            'run_number',1,'execution_mode','resume','status','queued',
+            'created_at',clock_timestamp()
+          ),
+          'accepted_at',clock_timestamp()
+        ))
+    WHERE id=current_setting('ci.api10_stale_run_id')::uuid;
+    RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='expected stale run rejection';
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    IF SQLERRM <> 'resume rejected: run is not the latest investigation run' THEN RAISE; END IF;
+  END;
+END
+$stale_run$;
+RESET SESSION AUTHORIZATION;
+
 SELECT 'API 10 resume smoke tests passed' AS result;
