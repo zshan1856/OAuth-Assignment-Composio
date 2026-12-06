@@ -50,7 +50,7 @@ BEGIN
        (SELECT count(*) FROM jsonb_object_keys(p_response)) <> 4
        OR NOT (p_response ?& ARRAY['resolution','decision','submitted_inputs','resolution_summary'])
        OR jsonb_typeof(p_response->'resolution') IS DISTINCT FROM 'string'
-       OR p_response->>'resolution' IS DISTINCT FROM 'selected_option'
+       OR p_response->>'resolution' NOT IN ('selected_option','provided_information')
        OR jsonb_typeof(p_response->'decision') IS NULL OR p_response->'decision'='null'::jsonb
        OR jsonb_typeof(p_response->'submitted_inputs') IS DISTINCT FROM 'object'
        OR jsonb_typeof(p_response->'resolution_summary') IS DISTINCT FROM 'string'
@@ -139,12 +139,25 @@ BEGIN
     IF jsonb_array_length(v_review#>'{required_input,inputs}')=0 THEN
       RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='review completion requires at least one input definition';
     ELSIF jsonb_array_length(v_review#>'{required_input,inputs}')=1 THEN
-      IF p_response->>'resolution'<>'selected_option'
-         OR p_response->'decision' IS DISTINCT FROM (p_response->'submitted_inputs')->(v_review#>>'{required_input,inputs,0,input_key}') THEN
-        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='single_select decision must equal selected input value';
+      IF (p_response->'submitted_inputs') ? (v_review#>>'{required_input,inputs,0,input_key}') THEN
+        IF p_response->>'resolution'<>'selected_option'
+           OR p_response->'decision' IS DISTINCT FROM
+             (p_response->'submitted_inputs')->(v_review#>>'{required_input,inputs,0,input_key}') THEN
+          RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='single_select decision must equal selected input value';
+        END IF;
+      ELSIF coalesce((v_review#>>'{required_input,inputs,0,required}')::boolean,false)
+         OR p_response->>'resolution'<>'provided_information'
+         OR p_response->'decision' IS DISTINCT FROM '{}'::jsonb THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='omitted optional single_select must use provided_information with an empty decision';
       END IF;
-    ELSIF p_response->>'resolution'<>'selected_option' OR p_response->'decision' IS DISTINCT FROM p_response->'submitted_inputs' THEN
-      RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='multi-input decision must equal submitted_inputs';
+    ELSIF EXISTS (SELECT 1 FROM jsonb_object_keys(p_response->'submitted_inputs')) THEN
+      IF p_response->>'resolution'<>'selected_option'
+         OR p_response->'decision' IS DISTINCT FROM p_response->'submitted_inputs' THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='multi-input decision must equal submitted_inputs';
+      END IF;
+    ELSIF p_response->>'resolution'<>'provided_information'
+       OR p_response->'decision' IS DISTINCT FROM '{}'::jsonb THEN
+      RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='empty optional inputs must use provided_information with an empty decision';
     END IF;
   END IF;
 
