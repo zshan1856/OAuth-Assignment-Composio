@@ -62,6 +62,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/runtime_smoke.sql 2>&1 | tee artifacts/runtime-smoke.log
       - name: Run concurrent worker claim validation
         run: bash tests/concurrency/worker_claim_race.sh 2>&1 | tee artifacts/worker-claim-race.log
+      - name: Run concurrent API 10 resume validation
+        run: bash tests/concurrency/api10_resume_race.sh 2>&1 | tee artifacts/api10-resume-race.log
       - name: Run Python contract and idempotency tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee artifacts/python-tests.log
       - name: Execute API 10 resume rollback candidate
