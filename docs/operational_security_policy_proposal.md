@@ -59,16 +59,20 @@ This proposal preserves the approved nine-table, five-callable-function, eleven-
 
 ### 2.3 Request and query resource limits
 
-**Recommendation**
-- Keep API 1's already-approved 8 KiB complete JSON body cap unchanged.
-- Apply a 16 KiB maximum JSON body to other write endpoints (API 9 and API 10); API 10's actual request should be much smaller.
-- Reject unsupported content types and bodies exceeding the limit before parsing.
-- Suggested API 2/7 query limits: `q` maximum 200 UTF-8 characters; cursor maximum 2 KiB; aggregate query string maximum 4 KiB.
+**Approved policy (2026-12-07)**
+- API 1: retain the already-approved maximum complete JSON request body of 8 KiB.
+- APIs 9 and 10: maximum JSON request body of 16 KiB.
+- Reject oversized request bodies before JSON parsing.
+- Reject unsupported content types for write requests.
+- API 2 `q` parameter: maximum 200 UTF-8 characters.
+- API 2 and API 7 `cursor` parameter: maximum 2 KiB.
+- API 2 and API 7 aggregate query string: maximum 4 KiB.
 - Keep API 5's existing `limit` range 1–500 and `after_sequence` minimum 0.
-- No file uploads or multipart bodies are accepted by these API operations.
+- Do not accept file uploads or multipart request bodies for these API operations.
 - Reject unknown body fields/query parameters wherever the detailed endpoint contract requires strict input.
+- Do not add a default result limit to API 2; its approved unbounded default when `limit` is omitted remains unchanged.
 
-These limits are proposed for the API layer and do not change database columns or API response schemas.
+These limits apply at the API boundary and do not change database columns or API response schemas. Implementation and boundary tests remain outstanding.
 
 ### 2.4 API database and transaction budgets
 
@@ -155,7 +159,7 @@ The following decisions materially affect API behavior or production exposure an
 
 1. **Rate limiting:** approved on 2026-12-07. Route thresholds and HTTP 429 `rate_limited` are frozen in `docs/error_registry_http_status_matrix.md`; enforcement remains unconfigured/unimplemented.
 2. **CORS:** approved on 2026-12-07. Production allowlist is `https://oauth-agent-production.weweb.io` and the explicitly permitted WeWeb editor/preview origin `https://oauth-agent-editor.weweb.io`; wildcard and credentialed CORS are prohibited. FastAPI/ingress configuration and tests remain outstanding.
-3. **Resource limits:** approve 16 KiB write-body cap for APIs 9/10 and the proposed API 2/7 query limits.
+3. **Resource limits:** approved on 2026-12-07. API 1 body remains 8 KiB; APIs 9/10 use a 16 KiB JSON body cap; API 2 `q` is limited to 200 UTF-8 characters; API 2/7 cursor to 2 KiB and aggregate query string to 4 KiB. API 5 pagination and API 2's unbounded default result behavior remain unchanged. Enforcement and boundary tests remain outstanding.
 4. **Timeouts:** approve the database/API/provider/browser starting budgets or specify alternatives.
 5. **Concurrency:** confirm initial worker replica count and global queue saturation cap after checking Railway plan/capacity.
 6. **Secrets:** approve Railway service-scoped secrets and separate `oauth_api`/`oauth_worker` credentials; decide routine rotation interval.
