@@ -188,13 +188,57 @@ BEGIN
   END IF;
 
   v_entry := NEW.resume_requests->v_old_count;
-  IF jsonb_typeof(v_entry) IS DISTINCT FROM 'object'
-     OR (SELECT count(*) FROM jsonb_object_keys(v_entry)) <> 4
+  IF jsonb_typeof(v_entry) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION USING ERRCODE='22023',
+      MESSAGE='resume request record must be a JSON object';
+  END IF;
+  IF (SELECT count(*) FROM jsonb_object_keys(v_entry)) <> 4
      OR NOT (v_entry ?& ARRAY['idempotency_key','request_hash','response_json','accepted_at'])
      OR jsonb_typeof(v_entry->'idempotency_key') IS DISTINCT FROM 'string'
      OR length(btrim(v_entry->>'idempotency_key')) NOT BETWEEN 1 AND 255
      OR jsonb_typeof(v_entry->'request_hash') IS DISTINCT FROM 'string'
-     OR (v_entry->>'request_hash') !~ '^[0-9a-f]{64}$'
+     OR (v_entry->>'request_hash') !~ '^[0-9a-f]{64}
+  v_key := v_entry->>'idempotency_key';
+  IF EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(OLD.resume_requests) prior
+    WHERE prior->>'idempotency_key'=v_key
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE='P0001',
+      MESSAGE='resume idempotency key already exists; replay the stored response';
+  END IF;
+
+  IF (v_entry->'response_json'->>'investigation_id') IS DISTINCT FROM OLD.investigation_id::text
+     OR (v_entry->'response_json'->>'run_id') IS DISTINCT FROM OLD.id::text
+     OR (v_entry->'response_json'->>'run_number') IS DISTINCT FROM OLD.run_number::text
+     OR (v_entry->'response_json'->>'execution_mode') IS DISTINCT FROM 'resume'
+     OR (v_entry->'response_json'->>'status') IS DISTINCT FROM 'queued'
+     OR jsonb_typeof(v_entry->'response_json'->'created_at') IS DISTINCT FROM 'string' THEN
+    RAISE EXCEPTION USING ERRCODE='22023',
+      MESSAGE='stored resume response does not match the resumed run';
+  END IF;
+
+  BEGIN
+    PERFORM (v_entry->>'accepted_at')::timestamptz;
+  EXCEPTION WHEN others THEN
+    RAISE EXCEPTION USING ERRCODE='22023',
+      MESSAGE='resume accepted_at must be a valid timestamp';
+  END;
+
+  RETURN NEW;
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION private.guard_run_resume_requests_append()
+  FROM PUBLIC,anon,authenticated,service_role,oauth_api,oauth_worker;
+
+CREATE TRIGGER oauth_runs_resume_requests_append_guard
+  BEFORE UPDATE ON private.oauth_investigation_runs
+  FOR EACH ROW
+  EXECUTE FUNCTION private.guard_run_resume_requests_append();
+
+COMMIT;
+
      OR jsonb_typeof(v_entry->'response_json') IS DISTINCT FROM 'object'
      OR jsonb_typeof(v_entry->'accepted_at') IS DISTINCT FROM 'string' THEN
     RAISE EXCEPTION USING ERRCODE='22023',
