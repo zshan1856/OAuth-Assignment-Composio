@@ -1,0 +1,66 @@
+name: PostgreSQL 17 Migration Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-validation:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oauth_validation
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oauth_validation"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: oauth_validation
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Verify PostgreSQL 17
+        run: |
+          psql -v ON_ERROR_STOP=1 -Atc "SELECT version();"
+          psql -v ON_ERROR_STOP=1 -Atc "SHOW server_version_num;" | awk '$1 >= 170000 && $1 < 180000 { ok=1 } END { exit !ok }'
+      - name: Bootstrap disposable prerequisites
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/bootstrap.sql
+      - name: Apply approved Migration 003 candidate
+        run: |
+          mkdir -p artifacts
+          psql -v ON_ERROR_STOP=1 -f db/migrations/003_oauth_assignment_phase1i6_1_3.sql 2>&1 | tee artifacts/migration-apply.log
+      - name: Assert migrated schema and security baseline
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/assert_migration.sql 2>&1 | tee artifacts/migration-assertions.log
+      - name: Run Python contract and idempotency tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee artifacts/python-tests.log
+      - name: Execute explicit rollback candidate
+        run: psql -v ON_ERROR_STOP=1 -f db/rollback/003_oauth_assignment_phase1i6_1_3_rollback.sql 2>&1 | tee artifacts/rollback.log
+      - name: Assert rollback preserved baseline prerequisites
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/assert_rollback.sql 2>&1 | tee artifacts/rollback-assertions.log
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres17-migration-validation-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
