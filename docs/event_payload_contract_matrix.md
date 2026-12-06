@@ -1,6 +1,6 @@
 # Persisted Event Payload Contract Matrix — Migration 003 Baseline
 
-Status: **Source-grounded contract inventory; not a claim that all 38 payload schemas are semantically complete.** Prepared from the event type CHECK constraint and `oauth_append_event` in Migration 003, plus the separate public API 5 projection contract. No migration or runtime behavior is changed by this document.
+Status: **Source-grounded contract inventory; user-approved safe deferral (2026-12-07) for unrecovered semantic schemas.** The 20 event types with empty required-key arrays and other incomplete nested schemas retain their existing Migration 003 validation. Their missing semantic schemas are intentionally deferred until actual FastAPI/worker producer implementations and representative payloads are available. No invented payload fields or new SQL validation are authorized by this deferral. Prepared from the event type CHECK constraint and `oauth_append_event` in Migration 003, plus the separate public API 5 projection contract. No migration or runtime behavior is changed by this document.
 
 ## 1. Purpose and boundary
 
@@ -202,7 +202,7 @@ Not resolved from available source:
 - Complete nested schemas for review inputs/answers, retry target/reason, test result, source relevance and failure descriptions.
 - Canonical producer-side payload examples for each event type.
 
-Do not mark the 38 persisted event payload schemas as fully frozen based only on this inventory. To complete them safely, recover representative producer call sites/examples or approve a deliberate schema versioning/strictness decision. No SQL change is included or implied.
+**Approved deferral (2026-12-07):** do not block the Phase A.4.2 documentation freeze solely on the absence of producer call sites for the 20 event types with empty required-key arrays or the other identified incomplete nested schemas. Retain the exact existing Migration 003 checks; do not invent fields, tighten SQL validation, or treat the API 5 public allowlist as the persisted producer schema. When FastAPI/worker producers are implemented, define and test each event payload against actual producer call sites and representative fixtures before enabling that producer path. Any required persisted-contract change must be reviewed separately and must preserve the frozen 38 event types and 14-field envelope unless the user explicitly approves a change. This deferral does not mean all 38 semantic payload schemas are complete or fully frozen. No SQL change is included or implied.
 
 ## 9. Architecture and implementation boundary
 
