@@ -318,5 +318,60 @@ SELECT 1/(CASE WHEN :'final_claim_run_id'::uuid=:'run_id'::uuid
   AND :'final_claim_lease_generation'::bigint>:'resumed_lease_generation'::bigint
   THEN 1 ELSE 0 END);
 
+-- Optional single_select may be omitted; the server derives provided_information and an empty decision.
+SELECT gen_random_uuid() AS optional_review_id \gset
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','review.required',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload',jsonb_build_object(
+    'review_id',:'optional_review_id'::uuid,'review_type','scenario_clarification','reason_code','ci_optional_input_test',
+    'title','CI optional input review','description','Validate omitted optional single-select input.',
+    'requested_action','Optionally select an access scope',
+    'required_inputs',jsonb_build_array(jsonb_build_object(
+      'input_key','optional_scope','input_type','single_select','label','Optional access scope','required',false,
+      'options',jsonb_build_array(jsonb_build_object('value','read','label','Read only'))
+    )),
+    'blocking_scope','investigation','can_continue_without_resolution',false,
+    'created_at','2026-12-06T15:20:00Z'
+  ),
+  'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-review-required-optional-3')
+) AS optional_review_event \gset
+
+SELECT * FROM private.oauth_append_event(
+  :'optional_review_event'::jsonb,'ci-worker-3',:'final_claim_lease_generation'::bigint,:'final_claim_lease_capability'
+);
+
+SELECT jsonb_build_object(
+  'event_id',gen_random_uuid(),'event_version','1.0','event_type','investigation.needs_review',
+  'event_timestamp',clock_timestamp(),'run_id',:'run_id'::uuid,'trace_id',gen_random_uuid(),
+  'stage_run_id',NULL,'parent_event_id',NULL,'sequence_number',1,
+  'producer',jsonb_build_object('producer_type','orchestrator','producer_name','ci-runtime-smoke','producer_version','1.0'),
+  'payload','{}'::jsonb,'artifact_refs','[]'::jsonb,'error',NULL,
+  'metadata',jsonb_build_object('idempotency_key','ci-needs-review-optional-3')
+) AS optional_needs_review_event \gset
+
+SELECT * FROM private.oauth_append_event(
+  :'optional_needs_review_event'::jsonb,'ci-worker-3',:'final_claim_lease_generation'::bigint,:'final_claim_lease_capability'
+);
+
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION oauth_api;
+SELECT api_response AS optional_review_api_response
+FROM private.oauth_respond_to_review(
+  :'investigation_id'::uuid,:'optional_review_id'::uuid,'complete',
+  '{"resolution":"provided_information","decision":{},"submitted_inputs":{},"resolution_summary":"No optional selection was needed."}'::jsonb,
+  'ci-review-optional-3',repeat('f',64)
+)
+\gset optional_
+
+SELECT 1/(CASE WHEN :'optional_optional_review_api_response'::jsonb->>'review_state'='completed'
+  AND :'optional_optional_review_api_response'::jsonb->>'investigation_status'='needs_review'
+  AND :'optional_optional_review_api_response'::jsonb#>>'{latest_run,last_sequence_number}'=
+      :'optional_optional_review_api_response'::jsonb->>'sequence_number'
+  THEN 1 ELSE 0 END);
+
 RESET SESSION AUTHORIZATION;
 SELECT 'runtime smoke tests passed' AS result;
