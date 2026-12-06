@@ -1,6 +1,6 @@
 # Phase A.4.2 — Consolidated Implementation Contract
 
-Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11 health/version/exposure policy, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping, the conservative API 5 public event projection, and API 11's installed-package-metadata version source plus public minimal health endpoint. These decisions are frozen in this document and the linked detailed contracts. Phase A.4.2 remains open because operational/security defaults and final cross-contract verification remain unresolved. On 2026-12-07, the user explicitly approved safe deferral of unrecovered event payload schemas: preserve existing Migration 003 validation, do not invent missing semantic fields, and define/test producer schemas against actual FastAPI/worker call sites when those producers are implemented.
+Status: **approval recorded for API 1 URL/input/SSRF policy, API 4, API 5 including its public event projection/redaction policy, API 11 health/version/exposure policy, API 10 eligibility, the stable error-code registry and endpoint HTTP status matrix, and the rate-limit/HTTP 429 policy**. On 2026-12-07, the user approved API 10 HTTP 202 Accepted, the shared stable error-code registry, preservation of API 9's existing HTTP 500 unexpected-failure mapping without a new API 9 HTTP 503 mapping, the conservative API 5 public event projection, and API 11's installed-package-metadata version source plus public minimal health endpoint. These decisions are frozen in this document and the linked detailed contracts. Phase A.4.2 remains open because operational/security defaults and final cross-contract verification remain unresolved. On 2026-12-07, the user explicitly approved safe deferral of unrecovered event payload schemas: preserve existing Migration 003 validation, do not invent missing semantic fields, and define/test producer schemas against actual FastAPI/worker call sites when those producers are implemented. The user also approved the operational rate limits in §2.1 of `docs/operational_security_policy_proposal.md` and HTTP 429 `rate_limited` with a bounded `Retry-After` header; enforcement is not yet configured or implemented.
 
 This is an implementation contract for the WeWeb-facing FastAPI API and the separate Python worker. It is not application code and does not authorize a shared Supabase migration, merge, or deployment.
 
@@ -419,8 +419,9 @@ The API 10 and API 1 exact canonical hash input object schemas must remain endpo
 The shared public error envelope and approved stable code catalogue are defined in `docs/error_registry_http_status_matrix.md`. That document also defines the HTTP status matrix for all 11 existing endpoints. The five-field envelope remains unchanged: `code`, `message`, `details`, `retryable`, and `request_id`.
 
 - Do not expose SQL error text, stack traces, provider secrets, raw browser traces, database internals, lease capabilities, private network addresses, DNS answers, internal URLs, or raw transport exceptions.
-- The registry defines stable codes for validation, resource-not-found, idempotency conflict, review resolution conflict, run eligibility conflict, forbidden access, unexpected internal failure, and known temporary service unavailability.
-- `retryable` reflects whether retrying the same operation without changing input/state can reasonably succeed. 4xx responses are non-retryable; `service_unavailable` is retryable; `internal_error` is non-retryable by default.
+- The registry defines stable codes for validation, resource-not-found, idempotency conflict, review resolution conflict, run eligibility conflict, forbidden access, rate limiting, unexpected internal failure, and known temporary service unavailability.
+- `rate_limited` uses HTTP 429, `retryable: true`, and an integer `Retry-After` header bounded from 1 to 3,600 seconds; the five-field error envelope is unchanged.
+- `retryable` reflects whether retrying the same operation without changing input/state can reasonably succeed. 4xx responses are non-retryable except `rate_limited` (429), which is retryable after `Retry-After`; `service_unavailable` is retryable; `internal_error` is non-retryable by default.
 - API 10 accepted resume/retry requests return HTTP 202 Accepted.
 - API 9 retains its approved exact status mapping, including HTTP 500 for unexpected failures. No API 9 HTTP 503 mapping is added by this decision.
 
@@ -496,7 +497,7 @@ Frozen:
 - Use synthetic test data in CI.
 
 Not yet frozen and must be decided before implementation:
-- API rate limits and abuse protection for public creation/review routes.
+- Ingress/WAF rate-limit enforcement and monitoring configuration (policy thresholds and HTTP 429 contract are approved, but no enforcement is configured).
 - CORS allowlist and deployment origin policy.
 - Request body and field length limits for APIs other than API 1 (API 1 limits are approved in its detailed contract).
 - API/worker database connection pool sizes and statement/transaction timeouts.
@@ -505,14 +506,14 @@ Not yet frozen and must be decided before implementation:
 - Log retention/redaction and trace correlation policy.
 - Whether source excerpts and browser artifacts require additional public-read redaction.
 
-These are security/operational decisions, not reasons to add tables/endpoints. Do not silently invent defaults.
+These are security/operational decisions, not reasons to add tables/endpoints. Do not silently invent defaults. The rate-limit thresholds and 429 response are approved, but ingress/WAF enforcement remains a separate implementation/configuration task.
 
 ## 16. Explicit unresolved items for Phase A.4.2 closure
 
 1. API 1 URL validation/SSRF and input/resource limits are approved and documented in the detailed API 1 contract; implementation and adversarial runtime tests remain outstanding.
 2. The stable error-code registry and endpoint-by-endpoint HTTP status matrices are approved and documented in `docs/error_registry_http_status_matrix.md`; implementation-level mapping and tests remain outstanding.
 3. The source-grounded 38-event inventory is documented in `docs/event_payload_contract_matrix.md`. It identifies the exact 18 event types with non-empty required-key arrays and the 20 event types with empty required-key arrays, plus the additional SQL checks. This is an accurate baseline, not a claim that all 38 persisted payload schemas are complete. The 20 event types' semantic schemas and several nested field schemas remain unrecovered; the repository has no FastAPI/worker producer call sites. User-approved safe deferral recorded 2026-12-07 in `docs/event_payload_contract_matrix.md`: retain current SQL checks and recover/validate producer schemas against actual producer code when implemented. Do not claim the missing semantic schemas are complete.
-4. Review and approve the operational/security recommendations in `docs/operational_security_policy_proposal.md`, including the proposed rate-limit behavior and its required error-registry/status-matrix change.
+4. Review and approve the remaining operational/security recommendations in `docs/operational_security_policy_proposal.md`. Rate-limit thresholds and HTTP 429 `rate_limited` are approved and recorded; actual ingress/WAF enforcement remains outstanding.
 5. API 5 public projection/redaction policy is approved and documented in `docs/api5_run_event_history_redaction_contract.md`; FastAPI serializer/repository implementation and the 32 mandatory redaction/leakage tests remain outstanding.
 6. API 11's installed-package-metadata version source and public minimal health endpoint exposure policy are approved and documented in `docs/api11_health_version_exposure_contract.md`; route implementation, package metadata and Railway deployment healthcheck configuration remain outstanding.
 7. API 10 success status is approved as HTTP 202 and its stable error codes are defined in the registry; the deterministic input/artifact compatibility fingerprint and reuse algorithm is user-approved and documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime tests remain outstanding.
