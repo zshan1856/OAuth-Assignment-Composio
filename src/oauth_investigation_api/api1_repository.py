@@ -93,10 +93,10 @@ class Api1Repository:
                 INSERT INTO private.oauth_investigations (
                     id, submitted_input, submitted_url, scenario_input,
                     create_idempotency_key, create_request_hash,
-                    create_response_json, created_at, updated_at
+                    create_response_json
                 )
                 VALUES (
-                    %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, %s
+                    %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb
                 )
                 ON CONFLICT (create_idempotency_key)
                   WHERE create_idempotency_key IS NOT NULL
@@ -111,8 +111,6 @@ class Api1Repository:
                     idempotency_key,
                     request_hash,
                     json.dumps(response_snapshot, separators=(",", ":")),
-                    created_at,
-                    created_at,
                 ),
             ).fetchone()
 
@@ -138,11 +136,11 @@ class Api1Repository:
                 """
                 INSERT INTO private.oauth_investigation_runs (
                     id, investigation_id, run_number, execution_mode,
-                    status, available_at, created_at, updated_at
+                    status, available_at
                 )
-                VALUES (%s, %s, 1, 'initial', 'queued', %s, %s, %s)
+                VALUES (%s, %s, 1, 'initial', 'queued', %s)
                 """,
-                (run_id, investigation_id, created_at, created_at, created_at),
+                (run_id, investigation_id, created_at),
             )
 
             event = {
