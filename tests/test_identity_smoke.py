@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from oauth_investigation_api.worker.identity_smoke import run_identity_smoke
-from oauth_investigation_api.worker.official_identity import SearchSource
+from oauth_investigation_api.worker.official_identity import OpenAIWebSearchError, SearchSource
 from oauth_investigation_api.worker.safe_http import WorkerFetchResult
 
 
@@ -131,7 +131,7 @@ class IdentitySmokeTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_searcher_result_is_rejected(self):
         searcher = FakeSearcher([])
         searcher.search = lambda _name: []
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(OpenAIWebSearchError, "invalid source collection"):
             await run_identity_smoke("Smoke Test App", searcher=searcher)
 
 
