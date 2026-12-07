@@ -44,6 +44,22 @@ class WorkerFetchError(RuntimeError):
         super().__init__("The outbound source request could not be completed safely.")
 
 
+class SourceFetchBudget:
+    """Shared wall-clock budget for every URL fetched in one source-fetch stage."""
+
+    def __init__(self, total_seconds: float = SOURCE_FETCH_BUDGET_SECONDS) -> None:
+        if total_seconds <= 0:
+            raise ValueError("Source-fetch budget must be positive.")
+        self.total_seconds = total_seconds
+        self._deadline: float | None = None
+
+    def remaining(self) -> float:
+        loop = asyncio.get_running_loop()
+        if self._deadline is None:
+            self._deadline = loop.time() + self.total_seconds
+        return max(0.0, self._deadline - loop.time())
+
+
 @dataclass(frozen=True)
 class WorkerFetchResult:
     """Bounded response data. Header values are restricted to a safe allowlist."""
@@ -210,9 +226,9 @@ def _safe_headers(headers: Any) -> dict[str, str]:
 async def fetch_https_url(
     url: str,
     *,
+    budget: SourceFetchBudget,
     resolver_factory: Callable[..., Any] = dns.asyncresolver.Resolver,
     per_request_timeout_seconds: float = PER_REQUEST_TIMEOUT_SECONDS,
-    source_fetch_budget_seconds: float = SOURCE_FETCH_BUDGET_SECONDS,
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     max_redirects: int = MAX_REDIRECTS,
 ) -> WorkerFetchResult:
@@ -225,11 +241,15 @@ async def fetch_https_url(
     """
     if (
         per_request_timeout_seconds <= 0
-        or source_fetch_budget_seconds <= 0
         or max_response_bytes <= 0
         or max_redirects < 0
     ):
         raise ValueError("Fetch limits must be positive and redirect count non-negative.")
+
+    if not isinstance(budget, SourceFetchBudget):
+        raise ValueError("A shared SourceFetchBudget is required.")
+    if budget.remaining() <= 0:
+        raise WorkerFetchError("source_fetch_budget_exceeded")
 
     requested_url = _normalize_https_target(url)
     current_url = requested_url
@@ -246,7 +266,6 @@ async def fetch_https_url(
     timeout = aiohttp.ClientTimeout(total=None)
     redirects_followed = 0
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + source_fetch_budget_seconds
 
     try:
         async with aiohttp.ClientSession(
@@ -258,7 +277,7 @@ async def fetch_https_url(
             headers={"Accept-Encoding": "identity"},
         ) as session:
             while True:
-                remaining = deadline - loop.time()
+                remaining = budget.remaining()
                 if remaining <= 0:
                     raise WorkerFetchError("source_fetch_budget_exceeded")
                 hop_timeout = min(per_request_timeout_seconds, remaining)
@@ -319,7 +338,7 @@ async def fetch_https_url(
                                 redirects_followed=redirects_followed,
                             )
                 except TimeoutError:
-                    if loop.time() >= deadline:
+                    if budget.remaining() <= 0:
                         raise WorkerFetchError("source_fetch_budget_exceeded") from None
                     raise WorkerFetchError("request_timeout") from None
                 except WorkerFetchError:
