@@ -102,7 +102,7 @@ class Api1Repository:
             # readiness is not a substitute for checking the actual write session.
             database_role = connection.execute("SELECT session_user").fetchone()
             if database_role != ("oauth_api",):
-                raise RuntimeError("API database connection must authenticate as oauth_api.")
+                raise psycopg.OperationalError("API database connection must authenticate as oauth_api.")
 
             inserted = connection.execute(
                 """
