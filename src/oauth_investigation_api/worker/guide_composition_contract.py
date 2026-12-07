@@ -125,6 +125,23 @@ class GuideCompositionInput(ContractModel):
         missing = required - set(stages_by_name)
         if missing:
             raise ValueError("missing upstream stages: " + ", ".join(sorted(missing)))
+        unusable = [
+            stage.stage_name for stage in self.stages
+            if stage.status in {"failed", "skipped"}
+        ]
+        if unusable:
+            raise ValueError("upstream stages are not usable: " + ", ".join(sorted(unusable)))
+
+        for stage_name, contract_version, status_field, allowed_statuses in (
+            ("evidence_extraction", "evidence_extraction.output.v1", "extraction_status", {"completed", "partial", "blocked"}),
+            ("test_planning", "test_planning.output.v1", "planning_status", {"completed", "partial", "blocked"}),
+            ("browser_execution", "browser_execution.output.v1", "execution_status", {"completed", "partial", "blocked"}),
+        ):
+            output = stages_by_name[stage_name].output_json
+            if output.get("contract_version") != contract_version:
+                raise ValueError(f"{stage_name} contract version is invalid")
+            if output.get(status_field) not in allowed_statuses:
+                raise ValueError(f"{stage_name} status is invalid")
 
         source_by_id = {str(source.id): source for source in self.sources}
         if len(source_by_id) != len(self.sources):
