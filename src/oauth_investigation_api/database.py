@@ -12,12 +12,11 @@ def check_database_connection(
     statement_timeout_ms: int = 2_000,
     connect: Callable[..., psycopg.Connection] = psycopg.connect,
 ) -> bool:
-    """Return whether a bounded, read-only SELECT 1 succeeds.
+    """Return whether a bounded probe authenticates as the dedicated oauth_api login.
 
-    The caller is responsible for ensuring the DSN belongs to the oauth_api role.
-    Exceptions are intentionally allowed to propagate to the health boundary, where
-    they are converted into a generic service_unavailable response without logging
-    DSNs or driver exception text.
+    session_user is checked rather than trusting the DSN variable name or current_user:
+    a privileged login that merely SET ROLE oauth_api must not pass readiness.
+    Exceptions are converted at the health boundary into a generic 503 response.
     """
     options = f"-c statement_timeout={int(statement_timeout_ms)}"
     with connect(
@@ -26,5 +25,5 @@ def check_database_connection(
         options=options,
         autocommit=True,
     ) as connection:
-        row = connection.execute("SELECT 1").fetchone()
-    return row == (1,)
+        row = connection.execute("SELECT session_user").fetchone()
+    return row == ("oauth_api",)
