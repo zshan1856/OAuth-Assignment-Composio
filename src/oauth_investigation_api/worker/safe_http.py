@@ -333,5 +333,4 @@ async def fetch_https_url(
         # before entering the session context, explicitly close the resolver.
         if not connector.closed:
             await connector.close()
-        elif not resolver._closed:
-            await resolver.close()
+        await resolver.close()
