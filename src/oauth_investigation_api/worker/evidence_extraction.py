@@ -478,11 +478,11 @@ def _validate_model_output(
         # verbatim (apart from whitespace) inside a cited direct quotation.
         extractive_direct_support = any(
             ref["support_type"] == "direct"
-            and _normalise_quote(claim_text) in _normalise_quote(ref["quote"])
+            and _normalise_quote(claim_text) == _normalise_quote(ref["quote"])
             for ref in validated_refs
         )
         extractive_conflict_support = all(
-            _normalise_quote(claim_text) in _normalise_quote(ref["quote"])
+            _normalise_quote(claim_text) == _normalise_quote(ref["quote"])
             for ref in validated_refs
         )
         valid_mapping = {
