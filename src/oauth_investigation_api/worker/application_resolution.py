@@ -508,7 +508,6 @@ class ApplicationResolutionStage:
                 )
             else:
                 attempt_number = 1 if stage_row is None else int(stage_row[1]) + 1
-                stage_run_id = uuid4()
                 started_at = _utc_now()
                 stage_input = {
                     "contract_version": INPUT_CONTRACT,
@@ -530,17 +529,20 @@ class ApplicationResolutionStage:
                 connection.execute(
                     """
                     INSERT INTO private.oauth_investigation_stage_runs
-                        (id,run_id,stage_name,attempt_number,input_json,updated_at)
-                    VALUES (%s,%s,%s,%s,%s::jsonb,clock_timestamp())
+                        (run_id,stage_name,attempt_number,input_json,updated_at)
+                    VALUES (%s,%s,%s,%s::jsonb,clock_timestamp())
+                    RETURNING id
                     """,
                     (
-                        stage_run_id,
                         lease.run_id,
                         STAGE_NAME,
                         attempt_number,
                         json.dumps(stage_input, ensure_ascii=False, separators=(",", ":")),
                     ),
-                )
+                ).fetchone()
+                if stage_insert is None:
+                    raise ApplicationResolutionError("The application-resolution stage row was not created.")
+                stage_run_id = UUID(str(stage_insert[0]))
                 start_event = _event(
                     lease=lease,
                     trace_id=trace_id,
