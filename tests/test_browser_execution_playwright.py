@@ -146,7 +146,7 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
                 budget=SourceFetchBudget(),
             )
 
-        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.status, "completed", f"{result.execution_result}; calls={fetcher.calls}")
         self.assertEqual(
             result.execution_result["source_results"][0]["final_url"],
             fetcher.final_url,
