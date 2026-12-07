@@ -37,7 +37,7 @@ Stage 3 uses `managed_oauth_lookup.output.v1` and has an overloaded `unsupported
 | Ambiguous identity match | `partial` | `unknown` |
 | Failed/blocked stage or unknown contract | `error` | `unknown` |
 
-`custom_oauth_app_required` is derived only from Stage 3's explicit `provider_side_oauth_setup_required` boolean. If Stage 3 returns null or omits it, the guide value remains `unknown`. Scenario compatibility remains `unknown` because Stage 3 does not establish scenario-specific compatibility.
+A failed Stage 3 is allowed to degrade to `lookup_status=error` and unknown availability; other failed or skipped upstream stages block the input snapshot. `custom_oauth_app_required` is derived only from Stage 3's explicit `provider_side_oauth_setup_required` boolean. If Stage 3 returns null or omits it, the guide value remains `unknown`. Scenario compatibility remains `unknown` because Stage 3 does not establish scenario-specific compatibility.
 
 ## Important implementation boundary
 
