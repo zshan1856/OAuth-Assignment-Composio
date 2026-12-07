@@ -808,17 +808,17 @@ def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
     )).casefold()
     content = " ".join((*page.headings, page.body_text)).casefold()
     has_documentation_context = bool(re.search(
-        r"developer|documentation|\\bdocs?\\b|\\bapi\\b|oauth|authentication|reference|sdk",
+        r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
         structural,
     ))
     # Strong protocol/API signals are individually meaningful. Generic terms
     # such as "integration" or "request" are not enough on their own.
     strong_signals = re.findall(
-        r"oauth|authori[sz]ation|\\bapi\\b|endpoint|scope|access token|refresh token|sdk|webhook|redirect uri|api reference",
+        r"oauth|authori[sz]ation|\bapi\b|endpoint|scope|access token|refresh token|sdk|webhook|redirect uri|api reference",
         content,
     )
     supporting_signals = re.findall(
-        r"\\b(?:request|response|method|parameter|header|payload|callback|client|integration)\\b",
+        r"\b(?:request|response|method|parameter|header|payload|callback|client|integration)\b",
         content,
     )
     has_technical_content = bool(strong_signals) or len(set(supporting_signals)) >= 2
@@ -846,6 +846,7 @@ def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
         for candidate in candidates
         if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
     )
+
 
 def _evidence_records(
     *,
