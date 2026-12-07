@@ -95,6 +95,39 @@ class OpenAIStructuredComposerTests(unittest.IsolatedAsyncioTestCase):
 
         inspect(strict)
 
+    def test_provider_schema_omits_unsupported_uri_format_only_from_projection(self):
+        source_schema = guide_composer_json_schema()
+        strict_schema = build_openai_strict_schema(source_schema)
+
+        def formats(node):
+            found = []
+            if isinstance(node, list):
+                for item in node:
+                    found.extend(formats(item))
+            elif isinstance(node, dict):
+                if isinstance(node.get("format"), str):
+                    found.append(node["format"])
+                for value in node.values():
+                    found.extend(formats(value))
+            return found
+
+        # The frozen contract retains URI semantics; only the provider-facing
+        # Structured Outputs projection drops the unsupported format keyword.
+        self.assertIn("uri", formats(source_schema))
+        self.assertNotIn("uri", formats(strict_schema))
+
+    def test_from_environment_loads_explicit_guide_model(self):
+        from unittest.mock import patch
+
+        with patch.dict(
+            "os.environ",
+            {"OPENAI_API_KEY": "test-secret", "OPENAI_GUIDE_MODEL": "gpt-6.2-sol"},
+            clear=True,
+        ):
+            composer = OpenAIStructuredComposer.from_environment(request=lambda *args: None)
+
+        self.assertEqual(composer.model, "gpt-6.2-sol")
+
     def test_rejects_unconstrained_object_before_request(self):
         with self.assertRaises(OpenAIStructuredGenerationError) as caught:
             build_openai_strict_schema({
