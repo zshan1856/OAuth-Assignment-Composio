@@ -90,7 +90,6 @@ class LeaseSupervisorTests(unittest.IsolatedAsyncioTestCase):
                 cancelled.set()
                 raise
 
-        await started.wait() if False else asyncio.sleep(0)
         task = asyncio.create_task(supervisor.run(make_lease(), operation()))
         await asyncio.wait_for(started.wait(), timeout=1)
 
