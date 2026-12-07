@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+import unittest
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from oauth_investigation_api.worker.managed_oauth_lookup import (
+    COMPOSIO_API_BASE,
+    INPUT_CONTRACT,
+    MANAGED_OAUTH_DIRECTORY_URL,
+    OUTPUT_CONTRACT,
+    ComposioManagedOAuthClient,
+    ComposioManagedOAuthLookupStage,
+    ManagedOAuthLookupError,
+    _managed_config_summaries,
+    _select_candidate,
+)
+from oauth_investigation_api.worker.lease import WorkerLease
+
+
+def toolkit(slug="github", name="GitHub", app_url="https://github.com"):
+    return {
+        "slug": slug,
+        "name": name,
+        "meta": {"app_url": app_url},
+        "composio_managed_auth_schemes": ["oauth2"],
+    }
+
+
+def detail(slug="github", name="GitHub", app_url="https://github.com", schemes=None):
+    return {
+        "slug": slug,
+        "name": name,
+        "meta": {"app_url": app_url},
+        "composio_managed_auth_schemes": ["oauth2"] if schemes is None else schemes,
+        "composio_managed_auth": [
+            {
+                "managed_app_id": "ma_public_id",
+                "is_default": True,
+                "mode": "OAUTH2",
+                "scopes": {"available": ["repo", "read:user"]},
+                "user_scopes": {"available": ["user:email"]},
+                "client_secret": "MUST_NOT_BE_STORED",
+            }
+        ],
+    }
+
+
+class FakeFetcher:
+    def __init__(self, search_body=None, detail_body=None):
+        self.search_body = search_body or {"items": [toolkit()]}
+        self.detail_body = detail_body or detail()
+        self.urls = []
+        self.api_keys = []
+        self.failures = {}
+
+    async def __call__(self, url, *, api_key):
+        self.urls.append(url)
+        self.api_keys.append(api_key)
+        if url in self.failures:
+            raise self.failures[url]
+        body = self.search_body if "/toolkits?" in url else self.detail_body
+        return type("Response", (), {
+            "status_code": 200,
+            "body": json.dumps(body).encode(),
+            "content_type": "application/json",
+        })()
+
+
+class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exact_name_and_domain_match_confirms_managed_oauth(self):
+        fetcher = FakeFetcher()
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "supported")
+        self.assertEqual(result["match_method"], "exact_name_and_domain")
+        self.assertEqual(result["toolkit"]["slug"], "github")
+        self.assertEqual(result["toolkit"]["managed_auth_schemes"], ["oauth2"])
+        self.assertEqual(result["managed_auth"][0]["managed_app_id"], "ma_public_id")
+        self.assertEqual(result["managed_auth"][0]["scopes"]["available"], ["repo", "read:user"])
+        self.assertNotIn("client_secret", json.dumps(result))
+        self.assertEqual(len(fetcher.urls), 2)
+        self.assertEqual(fetcher.urls[0].split("?")[0], f"{COMPOSIO_API_BASE}/toolkits")
+        self.assertEqual(fetcher.urls[1], f"{COMPOSIO_API_BASE}/toolkits/github")
+        self.assertEqual(fetcher.api_keys, ["test-key", "test-key"])
+
+    async def test_no_matching_toolkit_is_confirmed_unsupported(self):
+        fetcher = FakeFetcher(search_body={"items": [toolkit("slack", "Slack", "https://slack.com")]})
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "unsupported")
+        self.assertEqual(result["match_method"], "no_identity_matched_toolkit")
+        self.assertIsNone(result["toolkit"])
+        self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_name_only_match_is_ambiguous_not_accepted(self):
+        fetcher = FakeFetcher(search_body={"items": [toolkit("github", "GitHub", "https://github-enterprise.example")]})
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "name_match_without_verified_domain_match")
+        self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_exact_domain_match_can_support_different_toolkit_display_name(self):
+        fetcher = FakeFetcher(search_body={"items": [toolkit("gdrive", "Google Drive", "https://drive.google.com")]},
+                              detail_body=detail("gdrive", "Google Drive", "https://drive.google.com"))
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "Google Drive", "drive.google.com"
+        )
+        self.assertEqual(result["lookup_status"], "supported")
+        self.assertEqual(result["match_method"], "exact_name_and_domain")
+
+    async def test_multiple_domain_matches_are_ambiguous(self):
+        items = [
+            toolkit("github", "GitHub", "https://github.com"),
+            toolkit("github_enterprise", "GitHub Enterprise", "https://github.com"),
+        ]
+        fetcher = FakeFetcher(search_body={"items": items})
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_truncated_search_is_not_treated_as_unique(self):
+        fetcher = FakeFetcher(search_body={"items": [toolkit()], "next_cursor": "next"})
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "multiple_or_truncated_domain_matches")
+
+    async def test_matched_toolkit_without_managed_oauth_requires_provider_setup(self):
+        fetcher = FakeFetcher(detail_body=detail(schemes=["api_key"]))
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "unsupported")
+        self.assertTrue(result["provider_side_oauth_setup_required"])
+        self.assertEqual(result["toolkit"]["managed_auth_schemes"], ["api_key"])
+
+    async def test_missing_api_key_is_unavailable_not_unsupported(self):
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await ComposioManagedOAuthClient(None).lookup("GitHub", "github.com")
+        self.assertEqual(raised.exception.reason_code, "api_key_missing")
+
+    async def test_malformed_search_response_is_unavailable(self):
+        fetcher = FakeFetcher(search_body={"unexpected": []})
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+                "GitHub", "github.com"
+            )
+        self.assertEqual(raised.exception.reason_code, "malformed_toolkit_search")
+
+    async def test_detail_identity_mismatch_is_unavailable(self):
+        fetcher = FakeFetcher(detail_body=detail("github", "GitHub", "https://attacker.example"))
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+                "GitHub", "github.com"
+            )
+        self.assertEqual(raised.exception.reason_code, "toolkit_detail_domain_mismatch")
+
+    async def test_detail_slug_mismatch_is_unavailable(self):
+        fetcher = FakeFetcher(detail_body=detail("other", "GitHub", "https://github.com"))
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+                "GitHub", "github.com"
+            )
+        self.assertEqual(raised.exception.reason_code, "toolkit_detail_identity_mismatch")
+
+    async def test_invalid_managed_scheme_shape_is_unavailable(self):
+        fetcher = FakeFetcher(detail_body={
+            "slug": "github", "name": "GitHub", "meta": {"app_url": "https://github.com"},
+            "composio_managed_auth_schemes": "oauth2",
+        })
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+                "GitHub", "github.com"
+            )
+        self.assertEqual(raised.exception.reason_code, "malformed_managed_auth_schemes")
+
+    def test_managed_config_sanitizer_only_keeps_allowlisted_fields(self):
+        sanitized = _managed_config_summaries([{
+            "managed_app_id": "ma_123",
+            "is_default": True,
+            "mode": "OAUTH2",
+            "scopes": {"available": ["read"]},
+            "client_id": "secret-client-id",
+            "client_secret": "secret-client-secret",
+            "authorization_url": "https://private.example",
+        }])
+        serialized = json.dumps(sanitized)
+        self.assertIn("ma_123", serialized)
+        self.assertNotIn("client_id", serialized)
+        self.assertNotIn("client_secret", serialized)
+        self.assertNotIn("authorization_url", serialized)
+
+
+class ManagedOAuthLookupStageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unavailable_is_persisted_as_lookup_result_not_stage_crash(self):
+        lease = WorkerLease(
+            run_id=uuid4(),
+            investigation_id=uuid4(),
+            run_number=1,
+            execution_mode="initial",
+            lease_generation=1,
+            lease_expires_at=datetime.now(timezone.utc),
+            lease_capability="a" * 64,
+        )
+        stage = ComposioManagedOAuthLookupStage(object(), api_key=None)
+        snapshot = {
+            "application_id": uuid4(),
+            "canonical_name": "GitHub",
+            "canonical_domain": "github.com",
+            "investigation_id": lease.investigation_id,
+            "execution_mode": "initial",
+            "trace_id": uuid4(),
+        }
+        stage._begin_stage = lambda _lease: (
+            snapshot, uuid4(), 1, datetime.now(timezone.utc), uuid4(), None
+        )
+        persisted = {}
+        stage._persist_result = lambda *args: persisted.update({
+            "sources": args[6], "output": args[7]
+        })
+        execution = await stage.execute(lease)
+        self.assertEqual(execution.status, "unavailable")
+        self.assertEqual(execution.reason, "api_key_missing")
+        self.assertEqual(persisted["output"]["contract_version"], OUTPUT_CONTRACT)
+        self.assertEqual(persisted["output"]["lookup_status"], "unavailable")
+        self.assertEqual(persisted["output"]["limitations"], ["api_key_missing"])
+        self.assertEqual(persisted["output"]["directory"]["documentation_url"], MANAGED_OAUTH_DIRECTORY_URL)
