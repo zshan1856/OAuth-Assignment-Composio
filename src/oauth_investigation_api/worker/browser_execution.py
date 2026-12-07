@@ -516,8 +516,12 @@ class BrowserExecutionStage:
             )
             return BrowserExecutionSummary("blocked", 0, 0, 0, 0, snapshot["input_error"])
 
-        selected = plans[:MAX_AGENT_TESTS_PER_STAGE]
-        unexecuted_due_to_cap = max(0, len(plans) - len(selected))
+        active_plans = [
+            item for item in plans
+            if item.get("_persisted_status") in {"planned", "running"}
+        ]
+        selected = active_plans[:MAX_AGENT_TESTS_PER_STAGE]
+        unexecuted_due_to_cap = max(0, len(active_plans) - len(selected))
         results: list[dict[str, Any]] = list(snapshot.get("prior_results", []))
         budget = SourceFetchBudget(total_seconds=STAGE_BROWSER_BUDGET_SECONDS)
         try:
@@ -721,7 +725,7 @@ class BrowserExecutionStage:
                     str(test_stage_id) != str(planning_stage_id)
                     or test_name != item.get("test_name")
                     or test_type != item.get("test_type")
-                    or status not in {"planned", "running"}
+                    or status not in {"planned", "running", "completed", "failed"}
                     or persisted_plan != item.get("plan")
                 ):
                     invalid_agent_plan_count += 1
