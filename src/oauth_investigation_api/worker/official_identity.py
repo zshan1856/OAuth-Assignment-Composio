@@ -798,7 +798,7 @@ def _is_developer_portal(page: _PageMetadata) -> bool:
 
 
 def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
-    """Require both documentation context and technical content on the fetched page."""
+    """Require documentation context and substantive technical material."""
     parsed = urlsplit(url)
     structural = " ".join((
         parsed.path,
@@ -808,38 +808,21 @@ def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
     )).casefold()
     content = " ".join((*page.headings, page.body_text)).casefold()
     has_documentation_context = bool(re.search(
-        r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
+        r"developer|documentation|\\bdocs?\\b|\\bapi\\b|oauth|authentication|reference|sdk",
         structural,
     ))
-    has_technical_content = bool(re.search(
-        r"oauth|authori[sz]ation|\bapi\b|endpoint|scope|token|sdk|method|request|response|webhook|integration|redirect uri",
+    # Strong protocol/API signals are individually meaningful. Generic terms
+    # such as "integration" or "request" are not enough on their own.
+    strong_signals = re.findall(
+        r"oauth|authori[sz]ation|\\bapi\\b|endpoint|scope|access token|refresh token|sdk|webhook|redirect uri|api reference",
         content,
-    ))
+    )
+    supporting_signals = re.findall(
+        r"\\b(?:request|response|method|parameter|header|payload|callback|client|integration)\\b",
+        content,
+    )
+    has_technical_content = bool(strong_signals) or len(set(supporting_signals)) >= 2
     return has_documentation_context and has_technical_content
-
-
-def _contains_name(candidate: str, expected: str) -> bool:
-    candidate_normalized = _normalize_name(candidate)
-    expected_normalized = _normalize_name(expected)
-    if candidate_normalized == expected_normalized:
-        return True
-    return bool(
-        re.search(
-            rf"(?<![a-z0-9]){re.escape(expected_normalized)}(?![a-z0-9])",
-            candidate_normalized,
-        )
-    )
-
-
-def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
-    candidates = [page.title, page.site_name, page.application_name, *page.jsonld_names]
-    return any(
-        isinstance(candidate, str)
-        and _contains_name(candidate, canonical_name)
-        for candidate in candidates
-        if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
-    )
-
 
 def _evidence_records(
     *,
