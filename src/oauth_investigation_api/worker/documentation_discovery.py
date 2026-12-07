@@ -1,0 +1,743 @@
+"""Bounded discovery of official OAuth and provider setup documentation.
+
+The stage starts only from an application resolved by Application Resolution.
+It follows a small set of relevant links on that verified developer-documentation
+host, uses the existing pinned HTTPS transport, and persists source records and
+events under the active worker lease. It is not a general-purpose crawler.
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+from html.parser import HTMLParser
+import json
+import re
+import time
+from typing import Any
+from urllib.parse import urldefrag, urljoin, urlsplit
+from uuid import UUID, uuid4
+
+from ..api1_input_classification import classify_application_input
+from .application_resolution import _append_event, _event, _timestamp, lease_worker_id
+from .lease import WorkerLease, WorkerLeaseRepository
+from .safe_http import SourceFetchBudget, WorkerFetchError, fetch_https_url
+
+STAGE_NAME = "documentation_discovery"
+INPUT_CONTRACT = "documentation_discovery.input.v1"
+OUTPUT_CONTRACT = "documentation_discovery.output.v1"
+MAX_DISCOVERED_LINKS = 24
+MAX_SOURCE_PAGES = 8
+MAX_EXCERPT_CHARS = 4000
+MAX_PARSED_BYTES = 2 * 1024 * 1024
+PRODUCER = {
+    "producer_type": "deterministic_service",
+    "producer_name": STAGE_NAME,
+    "producer_version": "1.0",
+}
+
+_CATEGORY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("oauth_setup", re.compile(r"oauth|authori[sz]ation|access[-_ ]?token|refresh[-_ ]?token|callback", re.I)),
+    ("application_registration", re.compile(r"register(?:ing)? (?:an? )?app|create (?:an? )?app|app registration|developer console|client registration", re.I)),
+    ("provider_configuration", re.compile(r"configuration|config(?:ure)?|redirect uri|redirect url|scopes?|permissions?|client id|client secret|credentials", re.I)),
+    ("approval_and_verification", re.compile(r"approval|verification|verify(?:ing)? (?:your )?app|app review|production access|restricted access", re.I)),
+    ("api_reference", re.compile(r"api reference|api documentation|endpoints?|webhooks?|sdk reference", re.I)),
+    ("developer_overview", re.compile(r"developer|getting started|quick ?start|platform docs|documentation", re.I)),
+)
+_CATEGORY_PRIORITY = {
+    "oauth_setup": 0,
+    "application_registration": 1,
+    "provider_configuration": 2,
+    "approval_and_verification": 3,
+    "api_reference": 4,
+    "developer_overview": 5,
+}
+_COVERAGE_CATEGORIES = tuple(_CATEGORY_PRIORITY)
+
+
+class DocumentationDiscoveryError(RuntimeError):
+    """A stable, non-sensitive Documentation Discovery failure."""
+
+
+@dataclass(frozen=True)
+class DocumentationDiscoveryExecution:
+    status: str
+    source_count: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class _Link:
+    url: str
+    label: str
+    category: str
+    relevance: str
+
+
+@dataclass(frozen=True)
+class _Page:
+    title: str
+    canonical_url: str | None
+    body_text: str
+    links: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class _RetrievedSource:
+    source_id: UUID
+    url: str
+    title: str
+    category: str
+    relevance: str
+    retrieval_status: str
+    http_status: int | None
+    content_type: str | None
+    canonical_url: str | None
+    retrieved_at: str | None
+    content_hash: str | None
+    excerpt: str | None
+    discovery_method: str
+
+
+class _DocumentationParser(HTMLParser):
+    """Extract only bounded visible text, canonical URL and anchor labels."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title_parts: list[str] = []
+        self.body_parts: list[str] = []
+        self.links: list[tuple[str, str]] = []
+        self.canonical_url: str | None = None
+        self._in_title = False
+        self._in_anchor = False
+        self._anchor_href = ""
+        self._anchor_text: list[str] = []
+        self._skip_content = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        values = {key.lower(): value or "" for key, value in attrs}
+        if tag == "title":
+            self._in_title = True
+        elif tag == "link":
+            rel = {part.lower() for part in values.get("rel", "").split()}
+            if "canonical" in rel and values.get("href"):
+                self.canonical_url = values["href"].strip()
+        elif tag in {"script", "style", "noscript", "svg"}:
+            self._skip_content += 1
+        elif tag == "a" and values.get("href"):
+            self._in_anchor = True
+            self._anchor_href = values["href"].strip()
+            self._anchor_text = []
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = False
+        elif tag in {"script", "style", "noscript", "svg"} and self._skip_content:
+            self._skip_content -= 1
+        elif tag == "a" and self._in_anchor:
+            label = " ".join(" ".join(self._anchor_text).split())[:300]
+            self.links.append((self._anchor_href, label))
+            self._in_anchor = False
+            self._anchor_href = ""
+            self._anchor_text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+        if not self._skip_content:
+            self.body_parts.append(data)
+        if self._in_anchor:
+            self._anchor_text.append(data)
+
+    def result(self) -> _Page:
+        return _Page(
+            title=" ".join(" ".join(self.title_parts).split())[:300],
+            canonical_url=self.canonical_url,
+            body_text=" ".join(" ".join(self.body_parts).split())[:MAX_EXCERPT_CHARS],
+            links=tuple(self.links[:MAX_DISCOVERED_LINKS]),
+        )
+
+
+def _parse_documentation(body: bytes) -> _Page | None:
+    if not isinstance(body, bytes) or not body:
+        return None
+    try:
+        parser = _DocumentationParser()
+        parser.feed(body[:MAX_PARSED_BYTES].decode("utf-8", errors="replace"))
+        parser.close()
+        return parser.result()
+    except (ValueError, AssertionError):
+        return None
+
+
+def _category_for(value: str) -> str | None:
+    for category, pattern in _CATEGORY_RULES:
+        if pattern.search(value):
+            return category
+    return None
+
+
+def _normalise_candidate_url(href: str, base_url: str, trusted_host: str) -> str | None:
+    if not isinstance(href, str) or not href.strip():
+        return None
+    try:
+        joined, _fragment = urldefrag(urljoin(base_url, href.strip()))
+        classified = classify_application_input(joined)
+        if classified.kind != "url" or not classified.normalized_url:
+            return None
+        parsed = urlsplit(classified.normalized_url)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.hostname.lower().rstrip(".") != trusted_host
+        ):
+            return None
+        return classified.normalized_url
+    except (TypeError, ValueError):
+        return None
+
+
+def _discover_links(page: _Page, base_url: str, trusted_host: str) -> list[_Link]:
+    candidates: dict[str, _Link] = {}
+    for href, label in page.links:
+        url = _normalise_candidate_url(href, base_url, trusted_host)
+        if url is None:
+            continue
+        category = _category_for(f"{href} {label}")
+        if category is None:
+            continue
+        relevance = "high" if category in {
+            "oauth_setup", "application_registration", "provider_configuration",
+            "approval_and_verification",
+        } else "medium"
+        candidate = _Link(url, label or url, category, relevance)
+        current = candidates.get(url)
+        if current is None or _CATEGORY_PRIORITY[category] < _CATEGORY_PRIORITY[current.category]:
+            candidates[url] = candidate
+    return sorted(
+        candidates.values(),
+        key=lambda item: (_CATEGORY_PRIORITY[item.category], item.url),
+    )[:MAX_DISCOVERED_LINKS]
+
+
+def _category_for_page(url: str, title: str, excerpt: str) -> str:
+    # Page title and URL are stronger deterministic signals than generic body text.
+    category = _category_for(f"{url} {title}")
+    if category:
+        return category
+    category = _category_for(excerpt[:1200])
+    return category or "developer_overview"
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, dict):
+        raise DocumentationDiscoveryError("A persisted JSON object is invalid.")
+    return value
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class DocumentationDiscoveryStage:
+    """Discover and persist relevant documentation for one resolved application."""
+
+    def __init__(
+        self,
+        repository: WorkerLeaseRepository,
+        *,
+        fetcher: Any = fetch_https_url,
+        fetch_budget_seconds: float = 60.0,
+    ) -> None:
+        self.repository = repository
+        self.fetcher = fetcher
+        self.fetch_budget_seconds = fetch_budget_seconds
+
+    async def __call__(self, lease: WorkerLease) -> DocumentationDiscoveryExecution:
+        return await self.execute(lease)
+
+    async def execute(self, lease: WorkerLease) -> DocumentationDiscoveryExecution:
+        if not isinstance(lease, WorkerLease):
+            raise TypeError("A valid in-memory worker lease is required.")
+
+        snapshot, stage_run_id, attempt_number, started_at, started_event_id, existing_output = (
+            await asyncio.to_thread(self._begin_stage, lease)
+        )
+        if existing_output is not None:
+            return DocumentationDiscoveryExecution(
+                status=existing_output.get("discovery_status", "completed"),
+                source_count=len(existing_output.get("sources", [])),
+                reason="already_completed",
+            )
+
+        developer_url = snapshot.get("developer_url")
+        if not isinstance(developer_url, str) or not developer_url.strip():
+            output = self._blocked_output(snapshot, "verified_developer_documentation_url_missing")
+            await asyncio.to_thread(
+                self._persist_result, lease, snapshot, stage_run_id, attempt_number,
+                started_at, started_event_id, [], output, blocked=True,
+            )
+            return DocumentationDiscoveryExecution("blocked", 0, "verified_developer_documentation_url_missing")
+
+        parsed_base = urlsplit(developer_url)
+        trusted_host = (parsed_base.hostname or "").lower().rstrip(".")
+        if parsed_base.scheme != "https" or not trusted_host:
+            output = self._blocked_output(snapshot, "verified_developer_documentation_url_invalid")
+            await asyncio.to_thread(
+                self._persist_result, lease, snapshot, stage_run_id, attempt_number,
+                started_at, started_event_id, [], output, blocked=True,
+            )
+            return DocumentationDiscoveryExecution("blocked", 0, "verified_developer_documentation_url_invalid")
+
+        budget = SourceFetchBudget(total_seconds=self.fetch_budget_seconds)
+        sources: list[_RetrievedSource] = []
+        try:
+            root = await self._retrieve(
+                developer_url, category_hint=None, relevance="high",
+                discovery_method="verified_application_developer_url", budget=budget,
+            )
+            sources.append(root)
+            root_page = self._parse_retrieved(root, budget=None)
+            if root_page is not None:
+                links = _discover_links(root_page, root.url, trusted_host)
+                for link in links:
+                    if len(sources) >= MAX_SOURCE_PAGES:
+                        break
+                    if budget.remaining() <= 0:
+                        break
+                    source = await self._retrieve(
+                        link.url, category_hint=link.category, relevance=link.relevance,
+                        discovery_method="verified_developer_documentation_link", budget=budget,
+                        fallback_title=link.label,
+                    )
+                    sources.append(source)
+        except WorkerFetchError:
+            # The root record is still retained when a transport failure occurs.
+            if not sources:
+                sources.append(self._failed_root(developer_url, "inaccessible"))
+        except (ValueError, OSError, asyncio.TimeoutError):
+            if not sources:
+                sources.append(self._failed_root(developer_url, "inaccessible"))
+
+        output = self._build_output(snapshot, sources)
+        await asyncio.to_thread(
+            self._persist_result, lease, snapshot, stage_run_id, attempt_number,
+            started_at, started_event_id, sources, output, blocked=False,
+        )
+        return DocumentationDiscoveryExecution(
+            status=output["discovery_status"],
+            source_count=len(sources),
+            reason=output["discovery_status"],
+        )
+
+    def _parse_retrieved(self, source: _RetrievedSource, budget: SourceFetchBudget | None) -> _Page | None:
+        # The body is parsed during _retrieve; this method is retained as a
+        # narrow seam for tests and returns the bounded parsed page cache.
+        return getattr(source, "_page", None)
+
+    async def _retrieve(
+        self,
+        url: str,
+        *,
+        category_hint: str | None,
+        relevance: str,
+        discovery_method: str,
+        budget: SourceFetchBudget,
+        fallback_title: str | None = None,
+    ) -> _RetrievedSource:
+        source_id = uuid4()
+        try:
+            response = await self.fetcher(url, budget=budget)
+        except (WorkerFetchError, ValueError, OSError, asyncio.TimeoutError):
+            return _RetrievedSource(
+                source_id, url, fallback_title or url, category_hint or "developer_overview",
+                relevance, "inaccessible", None, None, None, None, None, None, discovery_method,
+            )
+
+        content_type = response.headers.get("content-type")
+        is_success = 200 <= response.status_code < 300
+        is_html = bool(content_type and (
+            "text/html" in content_type.lower() or "application/xhtml+xml" in content_type.lower()
+        ))
+        page = _parse_documentation(response.body) if is_success and is_html else None
+        category = category_hint or (
+            _category_for_page(url, page.title, page.body_text) if page else "developer_overview"
+        )
+        title = (page.title if page and page.title else fallback_title) or url
+        canonical_url = None
+        if page and page.canonical_url:
+            canonical_url = _normalise_candidate_url(page.canonical_url, url, urlsplit(url).hostname.lower().rstrip("."))
+        retrieved_at = _timestamp(_utc_now())
+        status = "retrieved" if page is not None else (
+            "partially_retrieved" if is_success else "failed"
+        )
+        body_hash = sha256(response.body).hexdigest() if response.body else None
+        excerpt = page.body_text if page else None
+        source = _RetrievedSource(
+            source_id, url, title, category, relevance, status, response.status_code,
+            content_type, canonical_url, retrieved_at, body_hash, excerpt, discovery_method,
+        )
+        # Attach parsed content without changing the persisted/source data contract.
+        object.__setattr__(source, "_page", page)
+        return source
+
+    def _failed_root(self, url: str, status: str) -> _RetrievedSource:
+        return _RetrievedSource(
+            uuid4(), url, url, "developer_overview", "high", status, None, None,
+            None, None, None, None, "verified_application_developer_url",
+        )
+
+    def _blocked_output(self, snapshot: dict[str, Any], reason: str) -> dict[str, Any]:
+        return {
+            "contract_version": OUTPUT_CONTRACT,
+            "discovery_status": "blocked",
+            "application": {
+                "application_id": str(snapshot["application_id"]),
+                "canonical_name": snapshot["canonical_name"],
+                "canonical_domain": snapshot["canonical_domain"],
+            },
+            "sources": [],
+            "coverage": {category: "not_found" for category in _COVERAGE_CATEGORIES},
+            "limitations": [reason],
+        }
+
+    def _build_output(
+        self, snapshot: dict[str, Any], sources: list[_RetrievedSource]
+    ) -> dict[str, Any]:
+        coverage: dict[str, str] = {}
+        for category in _COVERAGE_CATEGORIES:
+            matching = [item for item in sources if item.category == category]
+            if any(item.retrieval_status == "retrieved" for item in matching):
+                coverage[category] = "found"
+            elif any(item.retrieval_status in {"inaccessible", "failed", "partially_retrieved"} for item in matching):
+                coverage[category] = "inaccessible"
+            else:
+                coverage[category] = "not_found"
+        successful = sum(item.retrieval_status == "retrieved" for item in sources)
+        failed = len(sources) - successful
+        discovery_status = "completed" if successful and not failed else (
+            "partial" if successful or sources else "partial"
+        )
+        limitations = []
+        if failed:
+            limitations.append(f"{failed} discovered source(s) could not be fully retrieved.")
+        if not any(value == "found" for value in coverage.values()):
+            limitations.append("No relevant documentation page was successfully parsed.")
+        return {
+            "contract_version": OUTPUT_CONTRACT,
+            "discovery_status": discovery_status,
+            "application": {
+                "application_id": str(snapshot["application_id"]),
+                "canonical_name": snapshot["canonical_name"],
+                "canonical_domain": snapshot["canonical_domain"],
+            },
+            "sources": [
+                {
+                    "source_id": str(item.source_id),
+                    "url": item.url,
+                    "canonical_url": item.canonical_url,
+                    "title": item.title,
+                    "category": item.category,
+                    "authority": "official",
+                    "relevance": item.relevance,
+                    "retrieval_status": item.retrieval_status,
+                    "http_status": item.http_status,
+                    "content_type": item.content_type,
+                    "retrieved_at": item.retrieved_at,
+                    "content_hash": item.content_hash,
+                    "discovery_method": item.discovery_method,
+                }
+                for item in sources
+            ],
+            "coverage": coverage,
+            "limitations": limitations,
+        }
+
+    def _begin_stage(
+        self, lease: WorkerLease
+    ) -> tuple[dict[str, Any], UUID, int, datetime, UUID, dict[str, Any] | None]:
+        with self.repository.fenced_transaction(lease) as connection:
+            row = connection.execute(
+                """
+                SELECT r.investigation_id,r.execution_mode,i.application_id,
+                       a.canonical_name,a.canonical_domain,a.developer_url,a.metadata
+                FROM private.oauth_investigation_runs r
+                JOIN private.oauth_investigations i ON i.id=r.investigation_id
+                LEFT JOIN private.oauth_applications a ON a.id=i.application_id
+                WHERE r.id=%s
+                FOR UPDATE OF r,i
+                """,
+                (lease.run_id,),
+            ).fetchone()
+            if row is None:
+                raise DocumentationDiscoveryError("The leased investigation run was not found.")
+            investigation_id, execution_mode, application_id, canonical_name, canonical_domain, developer_url, app_metadata = row
+            if application_id is None or canonical_name is None:
+                raise DocumentationDiscoveryError("Application Resolution must complete before Documentation Discovery.")
+            metadata = _json_object(app_metadata)
+            if metadata.get("identity_policy_version") != "domain.v1":
+                raise DocumentationDiscoveryError("The linked application does not have verified identity evidence.")
+            if not isinstance(metadata.get("identity_evidence"), list) or not metadata["identity_evidence"]:
+                raise DocumentationDiscoveryError("The linked application identity evidence is missing.")
+            trace = connection.execute(
+                """
+                SELECT trace_id FROM private.oauth_investigation_events
+                WHERE run_id=%s ORDER BY sequence_number LIMIT 1
+                """,
+                (lease.run_id,),
+            ).fetchone()
+            if trace is None:
+                raise DocumentationDiscoveryError("The investigation trace context is missing.")
+            trace_id = UUID(str(trace[0]))
+            existing = connection.execute(
+                """
+                SELECT id,attempt_number,status,started_at,output_json
+                FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name=%s
+                ORDER BY attempt_number DESC LIMIT 1 FOR UPDATE
+                """,
+                (lease.run_id, STAGE_NAME),
+            ).fetchone()
+            if existing and existing[2] == "completed":
+                return (
+                    {
+                        "application_id": UUID(str(application_id)),
+                        "canonical_name": canonical_name,
+                        "canonical_domain": canonical_domain,
+                        "developer_url": developer_url,
+                        "investigation_id": UUID(str(investigation_id)),
+                        "execution_mode": execution_mode,
+                        "trace_id": trace_id,
+                    },
+                    UUID(str(existing[0])), int(existing[1]), existing[3], UUID(int=0),
+                    _json_object(existing[4]) if existing[4] else {},
+                )
+            if existing and existing[2] is None and existing[3] is not None:
+                stage_run_id = UUID(str(existing[0]))
+                attempt_number = int(existing[1])
+                started_at = existing[3]
+                started_event = connection.execute(
+                    """
+                    SELECT event_id FROM private.oauth_investigation_events
+                    WHERE run_id=%s AND stage_run_id=%s AND event_type='stage.started'
+                    ORDER BY sequence_number LIMIT 1
+                    """,
+                    (lease.run_id, stage_run_id),
+                ).fetchone()
+                if started_event is None:
+                    raise DocumentationDiscoveryError("An active documentation stage is missing its start event.")
+                started_event_id = UUID(str(started_event[0]))
+            else:
+                attempt_number = 1 if existing is None else int(existing[1]) + 1
+                started_at = _utc_now()
+                stage_input = {
+                    "contract_version": INPUT_CONTRACT,
+                    "application_id": str(application_id),
+                    "canonical_name": canonical_name,
+                    "canonical_domain": canonical_domain,
+                    "developer_url": developer_url,
+                    "discovery_limits": {
+                        "max_source_pages": MAX_SOURCE_PAGES,
+                        "max_discovered_links": MAX_DISCOVERED_LINKS,
+                        "fetch_budget_seconds": self.fetch_budget_seconds,
+                    },
+                }
+                inserted = connection.execute(
+                    """
+                    INSERT INTO private.oauth_investigation_stage_runs
+                        (run_id,stage_name,attempt_number,input_json,updated_at)
+                    VALUES (%s,%s,%s,%s::jsonb,clock_timestamp()) RETURNING id
+                    """,
+                    (lease.run_id, STAGE_NAME, attempt_number,
+                     json.dumps(stage_input, ensure_ascii=False, separators=(",", ":"))),
+                ).fetchone()
+                if inserted is None:
+                    raise DocumentationDiscoveryError("The documentation stage row was not created.")
+                stage_run_id = UUID(str(inserted[0]))
+                start_event = _event(
+                    lease=lease,
+                    trace_id=trace_id,
+                    event_type="stage.started",
+                    stage_run_id=stage_run_id,
+                    payload={
+                        "stage_name": STAGE_NAME,
+                        "attempt_number": attempt_number,
+                        "execution_reason": (
+                            "initial" if execution_mode == "initial"
+                            else "resume" if execution_mode == "resume" else "retry"
+                        ),
+                        "started_at": _timestamp(started_at),
+                    },
+                    idempotency_key=f"stage-started:{stage_run_id}",
+                    timestamp=started_at,
+                )
+                started_event_id, _, replayed = _append_event(connection, lease, start_event)
+                if replayed:
+                    raise DocumentationDiscoveryError("A new documentation stage start event unexpectedly replayed.")
+            snapshot = {
+                "application_id": UUID(str(application_id)),
+                "canonical_name": canonical_name,
+                "canonical_domain": canonical_domain,
+                "developer_url": developer_url,
+                "investigation_id": UUID(str(investigation_id)),
+                "execution_mode": execution_mode,
+                "trace_id": trace_id,
+            }
+            return snapshot, stage_run_id, attempt_number, started_at, started_event_id, None
+
+    def _persist_result(
+        self,
+        lease: WorkerLease,
+        snapshot: dict[str, Any],
+        stage_run_id: UUID,
+        attempt_number: int,
+        started_at: datetime,
+        started_event_id: UUID,
+        sources: list[_RetrievedSource],
+        output: dict[str, Any],
+        *,
+        blocked: bool,
+    ) -> None:
+        with self.repository.fenced_transaction(lease) as connection:
+            stage = connection.execute(
+                """
+                SELECT id FROM private.oauth_investigation_stage_runs
+                WHERE id=%s AND run_id=%s AND stage_name=%s FOR UPDATE
+                """,
+                (stage_run_id, lease.run_id, STAGE_NAME),
+            ).fetchone()
+            if stage is None:
+                raise DocumentationDiscoveryError("The documentation stage row disappeared before persistence.")
+            for source in sources:
+                metadata = {
+                    "contract_version": OUTPUT_CONTRACT,
+                    "discovery_method": source.discovery_method,
+                    "document_category": source.category,
+                    "relevance": source.relevance,
+                    "content_type": source.content_type,
+                    "extraction_status": (
+                        "completed" if source.retrieval_status == "retrieved"
+                        else "partial" if source.retrieval_status == "partially_retrieved"
+                        else "not_available"
+                    ),
+                }
+                connection.execute(
+                    """
+                    INSERT INTO private.oauth_guide_sources
+                        (id,investigation_id,run_id,stage_run_id,source_url,canonical_url,
+                         title,source_authority,retrieval_status,http_status,retrieved_at,
+                         content_hash,content_excerpt,metadata)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,'official',%s,%s,%s,%s,%s,%s::jsonb)
+                    """,
+                    (
+                        source.source_id, snapshot["investigation_id"], lease.run_id,
+                        stage_run_id, source.url, source.canonical_url, source.title,
+                        source.retrieval_status, source.http_status, source.retrieved_at,
+                        source.content_hash, source.excerpt,
+                        json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
+                    ),
+                )
+                source_key = str(source.source_id)
+                _append_event(
+                    connection, lease,
+                    _event(
+                        lease=lease, trace_id=snapshot["trace_id"],
+                        event_type="source.discovered", stage_run_id=stage_run_id,
+                        parent_event_id=started_event_id,
+                        payload={
+                            "source_key": source_key,
+                            "url": source.url,
+                            "authority": "official",
+                            "relevance": source.relevance,
+                        },
+                        idempotency_key=f"documentation-source-discovered:{source.source_id}",
+                    ),
+                )
+                if source.retrieval_status in {"retrieved", "partially_retrieved"}:
+                    _append_event(
+                        connection, lease,
+                        _event(
+                            lease=lease, trace_id=snapshot["trace_id"],
+                            event_type="source.retrieved", stage_run_id=stage_run_id,
+                            parent_event_id=started_event_id,
+                            payload={
+                                "source_key": source_key,
+                                "url": source.url,
+                                "retrieval_status": source.retrieval_status,
+                                "http_status": source.http_status or 0,
+                                "content_type": source.content_type or "unknown",
+                            },
+                            idempotency_key=f"documentation-source-retrieved:{source.source_id}",
+                        ),
+                    )
+                else:
+                    event_type = "source.inaccessible" if source.retrieval_status == "inaccessible" else "source.failed"
+                    _append_event(
+                        connection, lease,
+                        _event(
+                            lease=lease, trace_id=snapshot["trace_id"],
+                            event_type=event_type, stage_run_id=stage_run_id,
+                            parent_event_id=started_event_id,
+                            payload={
+                                "source_key": source_key,
+                                "url": source.url,
+                                "retrieval_status": source.retrieval_status,
+                            },
+                            idempotency_key=f"documentation-source-{source.retrieval_status}:{source.source_id}",
+                        ),
+                    )
+
+            connection.execute(
+                """
+                UPDATE private.oauth_investigation_stage_runs
+                SET output_json=%s::jsonb,updated_at=clock_timestamp()
+                WHERE id=%s AND run_id=%s
+                """,
+                (json.dumps(output, ensure_ascii=False, separators=(",", ":")), stage_run_id, lease.run_id),
+            )
+            completed_at = _utc_now()
+            duration_ms = max(0, int((time.monotonic() - started_at.timestamp()) * 1000))
+            if blocked:
+                _append_event(
+                    connection, lease,
+                    _event(
+                        lease=lease, trace_id=snapshot["trace_id"],
+                        event_type="stage.blocked", stage_run_id=stage_run_id,
+                        parent_event_id=started_event_id,
+                        payload={
+                            "stage_name": STAGE_NAME,
+                            "attempt_number": attempt_number,
+                            "stage_status": "blocked",
+                            "blocking_reason": output["limitations"][0],
+                            "description": "Documentation Discovery cannot proceed without a verified developer documentation URL.",
+                        },
+                        idempotency_key=f"stage-blocked:{stage_run_id}",
+                        timestamp=completed_at,
+                    ),
+                )
+            else:
+                _append_event(
+                    connection, lease,
+                    _event(
+                        lease=lease, trace_id=snapshot["trace_id"],
+                        event_type="stage.completed", stage_run_id=stage_run_id,
+                        parent_event_id=started_event_id,
+                        payload={
+                            "stage_name": STAGE_NAME,
+                            "attempt_number": attempt_number,
+                            "stage_status": "completed",
+                            "started_at": _timestamp(started_at),
+                            "completed_at": _timestamp(completed_at),
+                            "duration_ms": duration_ms,
+                        },
+                        idempotency_key=f"stage-completed:{stage_run_id}",
+                        timestamp=completed_at,
+                    ),
+                )
