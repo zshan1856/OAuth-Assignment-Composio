@@ -20,6 +20,10 @@ import idna
 
 DNS_QUERY_LIFETIME_SECONDS = 2.0
 DNS_PREFLIGHT_TIMEOUT_SECONDS = 2.5
+_IPV6_TRANSLATION_NETWORKS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
 
 
 class Api1DnsPreflightError(ValueError):
@@ -95,6 +99,8 @@ def _is_public_unicast(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -
         if address.ipv4_mapped is not None:
             return False
         if address.sixtofour is not None or address.teredo is not None:
+            return False
+        if any(address in network for network in _IPV6_TRANSLATION_NETWORKS):
             return False
         if address.is_site_local:
             return False
