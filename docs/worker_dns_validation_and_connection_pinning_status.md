@@ -32,7 +32,7 @@ This increment adds a reusable worker-side HTTPS fetch transport. It does not st
 - Each followed redirect opens a new connection and triggers a new A+AAAA validation. A same-host redirect is also re-resolved, so DNS changes between hops are detected.
 - Environment proxies are disabled (`trust_env=False`); no proxy setting is accepted. Cookie persistence is disabled and no caller-supplied Authorization/Cookie headers are forwarded.
 - Response decompression is disabled and non-identity Content-Encoding is rejected. Content-Length is checked early where present, and streamed bytes are capped while reading.
-- Approved fetch limits are preserved: 15 seconds per request, 60 seconds cumulative per source-fetch call, and 10 MiB maximum response body.
+- Approved fetch limits are enforced as hard upper bounds: 15 seconds per request, 60 seconds cumulative across the source-fetch stage, and 10 MiB maximum response body. The caller creates one `SourceFetchBudget` at stage start and reuses that same object for every URL, including redirects.
 - Only a safe response-header allowlist is returned; Set-Cookie, Server and other headers are not copied into the result.
 - The transport returns bounded response bytes and selected metadata only. It does not execute content, interpret HTML, extract evidence, or decide the accepted content-type catalogue. The future stage must classify supported content types before parsing and use existing retrieval outcomes for unsupported/inaccessible content.
 
@@ -55,6 +55,7 @@ The synthetic test suite covers:
 - NODATA in one family, no answers, resolver failures, DNS timeout and invalid hostnames.
 - Mixed/public-private answers, prohibited IPv6 translation addresses and address-family filtering.
 - Redirect revalidation, same-host DNS rebinding, HTTPS downgrade, IP-literal/non-default-port targets and the five-redirect limit.
+- Shared cumulative `SourceFetchBudget` behavior across multiple URLs and hard upper bounds on configurable limits.
 - Declared and streamed response-size caps, content-encoding rejection, safe response-header projection, no proxy/cookie behavior and request timeout mapping.
 - No test makes a public DNS query or outbound HTTP request. The connector integration test exercises resolver handoff only; it does not perform a live TLS handshake or prove the production network path.
 
