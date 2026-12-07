@@ -8,6 +8,8 @@ from pydantic import ValidationError
 
 from oauth_investigation_api.worker.guide_composition_contract import (
     GuideCompositionInput,
+    GUIDE_ROOT_PROPERTIES,
+    apply_frozen_guide_schema_rules,
 )
 
 
@@ -207,6 +209,50 @@ class ManagedOAuthMappingTests(unittest.TestCase):
         result = map_managed_oauth(stage)
         self.assertEqual(result["lookup_status"], "error")
         self.assertEqual(result["availability"], "unknown")
+
+
+class FrozenGuideSchemaRulesTests(unittest.TestCase):
+    def test_root_is_closed_but_applicability_remains_open(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                key: {} for key in GUIDE_ROOT_PROPERTIES
+            },
+            "required": list(GUIDE_ROOT_PROPERTIES),
+        }
+        schema["properties"]["evidence_summary"] = {
+            "type": "array",
+            "items": {"type": "object", "properties": {"applicability": {"type": "object"}}},
+        }
+        result = apply_frozen_guide_schema_rules(schema)
+        self.assertIs(result["additionalProperties"], False)
+        self.assertEqual(
+            result["properties"]["evidence_summary"]["items"]["properties"]["applicability"],
+            {"type": "object"},
+        )
+        self.assertNotIn("additionalProperties", result["properties"]["evidence_summary"]["items"])
+
+    def test_missing_or_extra_root_property_rejected(self):
+        schema = {
+            "type": "object",
+            "properties": {key: {} for key in GUIDE_ROOT_PROPERTIES},
+            "required": list(GUIDE_ROOT_PROPERTIES),
+        }
+        schema["properties"]["extra"] = {}
+        with self.assertRaises(ValueError):
+            apply_frozen_guide_schema_rules(schema)
+
+    def test_closed_applicability_object_is_rejected(self):
+        schema = {
+            "type": "object",
+            "properties": {key: {} for key in GUIDE_ROOT_PROPERTIES},
+            "required": list(GUIDE_ROOT_PROPERTIES),
+        }
+        schema["properties"]["evidence_summary"] = {
+            "items": {"properties": {"applicability": {"type": "object", "additionalProperties": False}}}
+        }
+        with self.assertRaises(ValueError):
+            apply_frozen_guide_schema_rules(schema)
 
 
 if __name__ == "__main__":
