@@ -52,12 +52,12 @@ Every accepted claim must:
 - Belong to one of the eight supported claim types.
 - Include at least one source ID from the supplied Stage 2 records.
 - Include an exact quotation found in that source's stored excerpt (whitespace normalization only).
-- For a `verified` claim, the claim text itself must appear verbatim (apart from whitespace normalization) inside at least one cited `direct` quotation. A genuine quotation elsewhere on the page is not sufficient to verify a paraphrase or unrelated assertion.
-- For a `conflicting` claim, the claim text itself must appear verbatim (apart from whitespace normalization) inside each cited contradiction quotation. The conflict group must still satisfy the multi-claim and distinct-source rules below.
+- For a `verified` claim, its claim text must equal (apart from whitespace normalization) at least one cited `direct` quotation. The validator deliberately requires exact extractive equality rather than accepting paraphrases or a short substring that could omit a negation or qualification.
+- For a `conflicting` claim, its claim text must equal (apart from whitespace normalization) each cited contradiction quotation. The conflict group must still satisfy the multi-claim and distinct-source rules below.
 - Use a valid evidence status, evidence level, confidence and verification combination.
 - Avoid duplicate claim keys unless they represent claims in the same validated contradiction group.
 
-The application rejects claims with unknown source IDs, inaccessible sources, quotations not found in the source excerpt, verified/conflicting claim text that is not extractively supported by its quotation, invalid field combinations or malformed conflict groups. Rejected claims are not persisted; the output includes a limitation noting that deterministic validation excluded them. Inferred claims remain explicitly labelled as inference and are never promoted to verified by quotation presence alone.
+The application rejects claims with unknown source IDs, inaccessible sources, quotations not found in the source excerpt, verified/conflicting claim text that is not exactly equal to its supporting quotation, invalid field combinations or malformed conflict groups. Rejected claims are not persisted; the output includes a limitation noting that deterministic validation excluded them. Inferred claims remain explicitly labelled as inference and are never promoted to verified by quotation presence alone.
 
 ### Evidence status mapping
 
