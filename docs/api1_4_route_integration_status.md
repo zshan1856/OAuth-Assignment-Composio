@@ -51,7 +51,7 @@ Status: **Implementation added; PostgreSQL 17 CI validation passed (Run #114).**
 
 - Invalid body, missing/blank idempotency header, invalid URL syntax/scheme, or DNS/address-policy rejection: HTTP 422 `validation_error`.
 - Same key with a different canonical request hash: HTTP 409 `idempotency_conflict`.
-- Missing API database configuration or a known database connection failure: HTTP 503 `service_unavailable`.
+- Missing API database configuration, a known database connection failure, or an authenticated database login other than `oauth_api`: HTTP 503 `service_unavailable`.
 - Unexpected programming/data-integrity failure: HTTP 500 `internal_error`.
 - Public error responses retain the shared five-field error object with `details: null`. No DNS answer, resolver reason, SQL text, constraint name, or internal address is exposed.
 
