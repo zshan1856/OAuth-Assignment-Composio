@@ -111,6 +111,13 @@ class SearchSourceExtractionTests(unittest.TestCase):
         self.assertEqual(page.canonical_url, "https://verified-app.example/")
         self.assertEqual(page.developer_links, (("/developers/oauth", "Developer documentation"),))
 
+    def test_words_containing_api_are_not_mistaken_for_developer_links(self):
+        page = _parse_html(
+            b'<html><head><title>Capital One</title></head>'
+            b'<body><a href="/capital-one">Capital One</a></body></html>'
+        )
+        self.assertEqual(page.developer_links, ())
+
     def test_html_parser_extracts_product_name_from_json_ld(self):
         body = b"""<html><head><title>Verified App</title>
         <script type="application/ld+json">
@@ -223,6 +230,33 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         result = await verifier({"submitted_input": "Verified App"})
         self.assertIsNone(result)
         self.assertEqual(fetcher.urls, ["https://verified-app.example/"])
+
+    async def test_www_to_apex_canonical_relationship_is_explicitly_supported(self):
+        homepage = HOME.replace(
+            "https://verified-app.example/",
+            "https://www.verified-app.example/",
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://www.verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://www.verified-app.example/": html_response(
+                "https://www.verified-app.example/", homepage
+            ),
+            "https://www.verified-app.example/developers/oauth": html_response(
+                "https://www.verified-app.example/developers/oauth",
+                DOCS.replace(
+                    "https://verified-app.example/",
+                    "https://www.verified-app.example/",
+                ),
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNotNone(result)
+        self.assertEqual(result.website_url, "https://verified-app.example/")
+        self.assertEqual(result.evidence[0]["observed_value"], "verified-app.example")
 
     async def test_multiple_verified_domains_are_ambiguous(self):
         other_home = HOME.replace(
