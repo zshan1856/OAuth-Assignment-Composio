@@ -71,8 +71,9 @@ The prototype uses the following initial limits. The per-attempt cap allows rema
 | Requests per test | 24 |
 | Response bytes per resource | 1 MiB |
 | Total response bytes per test | 4 MiB |
-| Outbound fetch budget per test | 60 seconds |
+| Outbound fetch budget per test | 30 seconds |
 | Main page navigation timeout | 15 seconds |
+| Per-test browser wall-clock deadline | 45 seconds |
 | Captured visible page text | 60,000 characters |
 | Stored evidence excerpt | 500 characters |
 
