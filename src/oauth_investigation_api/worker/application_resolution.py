@@ -1,20 +1,20 @@
 """Lease-fenced Application Resolution stage persistence.
 
 The stage is deliberately deterministic. Existing records are reusable only
-when their stored evidence satisfies the approved domain.v1 policy. A trusted
-official-identity verifier may be injected by a later deterministic discovery
-component; an LLM or user-submitted URL is never such a verifier.
+when their stored evidence satisfies the approved domain.v1 policy. The optional
+official-identity verifier uses search results only to discover candidates, then
+checks fetched official pages. An LLM conclusion or user URL alone is never proof.
 """
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import inspect
 from datetime import datetime, timezone
 import json
 import re
 import time
 from typing import Any, Awaitable, Callable, Iterable
-import inspect
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
