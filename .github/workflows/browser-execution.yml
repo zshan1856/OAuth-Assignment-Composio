@@ -35,4 +35,6 @@ jobs:
         run: python -m playwright install --with-deps chromium
 
       - name: Run browser execution policy and Chromium tests
+        env:
+          RUN_PLAYWRIGHT_BROWSER_TESTS: "1"
         run: python -m unittest discover -s tests -p "test_browser_execution*.py" -v
