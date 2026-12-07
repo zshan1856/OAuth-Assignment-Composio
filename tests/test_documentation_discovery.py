@@ -13,7 +13,7 @@ from oauth_investigation_api.worker.documentation_discovery import (
     _parse_documentation,
 )
 from oauth_investigation_api.worker.lease import WorkerLease
-from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+from oauth_investigation_api.worker.safe_http import SourceFetchBudget, WorkerFetchResult
 
 ROOT = "https://developers.example.test/oauth"
 HTML = b"""<!doctype html><html><head>
@@ -93,6 +93,33 @@ class _FakeFetcher:
         self.urls.append(url)
         self.budgets.append(budget)
         return response(url)
+
+
+
+    async def test_cross_host_redirect_is_rejected_as_untrusted_source(self):
+        class RedirectFetcher:
+            async def __call__(self, url, *, budget):
+                return WorkerFetchResult(
+                    requested_url=url,
+                    final_url="https://attacker.example.test/oauth",
+                    status_code=200,
+                    headers={"content-type": "text/html"},
+                    body=HTML,
+                    redirects_followed=1,
+                )
+
+        stage = DocumentationDiscoveryStage(object(), fetcher=RedirectFetcher())
+        source = await stage._retrieve(
+            ROOT,
+            category_hint="oauth_setup",
+            relevance="high",
+            discovery_method="verified_developer_documentation_link",
+            budget=SourceFetchBudget(),
+            trusted_host="developers.example.test",
+        )
+        self.assertEqual(source.retrieval_status, "failed")
+        self.assertIsNone(source.content_hash)
+        self.assertIsNone(source.excerpt)
 
 
 class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
