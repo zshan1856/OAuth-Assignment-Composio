@@ -331,6 +331,7 @@ class DocumentationDiscoveryStage:
             root = await self._retrieve(
                 developer_url, category_hint=None, relevance="high",
                 discovery_method="verified_application_developer_url", budget=budget,
+                trusted_host=trusted_host,
             )
             sources.append(root)
             root_page = self._parse_retrieved(root, budget=None)
