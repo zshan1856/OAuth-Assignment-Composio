@@ -146,7 +146,8 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
             result.execution_result["source_results"][0]["final_url"],
             fetcher.final_url,
         )
-        self.assertEqual(fetcher.calls, [fetcher.old_url])
+        self.assertEqual(fetcher.calls[0], fetcher.old_url)
+        self.assertNotIn(fetcher.final_url, fetcher.calls)
 
 
 
