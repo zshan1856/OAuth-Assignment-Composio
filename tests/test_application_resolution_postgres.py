@@ -382,12 +382,12 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "id": selected_id,
             "canonical_name": "Example App",
             "normalized_name": "example app",
-            "identity_key": "domain:v1:example.com",
-            "canonical_domain": "example.com",
-            "website_url": "https://example.com/",
+            "identity_key": "domain:v1:example-candidate.test",
+            "canonical_domain": "example-candidate.test",
+            "website_url": "https://example-candidate.test/",
             "metadata": {
                 "identity_policy_version": "domain.v1",
-                "identity_evidence": official_evidence("example.com"),
+                "identity_evidence": official_evidence("example-candidate.test"),
                 "application_variants": [],
             },
         }
@@ -398,14 +398,14 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 INSERT INTO private.oauth_applications
                     (id,canonical_name,normalized_name,identity_key,canonical_domain,
                      website_url,aliases,metadata)
-                VALUES (%s,'Example App','example app','domain:v1:example.org',
-                        'example.org','https://example.org/','[]'::jsonb,%s::jsonb)
+                VALUES (%s,'Example App','example app','domain:v1:example-other.test',
+                        'example-other.test','https://example-other.test/','[]'::jsonb,%s::jsonb)
                 """,
                 (
                     other_id,
                     json.dumps({
                         "identity_policy_version": "domain.v1",
-                        "identity_evidence": official_evidence("example.org"),
+                        "identity_evidence": official_evidence("example-other.test"),
                         "application_variants": [],
                     }),
                 ),
@@ -472,7 +472,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             investigation_id,
             first_result.review_id,
             str(selected_id),
-            "I mean the verified Example App at example.com.",
+            "I mean the verified Example App at example-candidate.test.",
             idem="candidate-selection-a",
         )
         resumed_repository, resumed_lease = self.claim(run_id)
@@ -532,7 +532,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         resumed_repository, resumed_lease = self.claim(run_id)
         requested = "https://new-product.example/"
 
-        def mutate_review_then_fetch(url, *, budget):
+        async def mutate_review_then_fetch(url, *, budget):
             self.assertEqual(url, requested)
             with admin_connection() as connection:
                 connection.execute(
@@ -561,7 +561,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         # unverified evidence and cannot create or link a canonical application.
         fetched_urls = []
 
-        def reachable_fetch(url, *, budget):
+        async def reachable_fetch(url, *, budget):
             fetched_urls.append(url)
             return SimpleNamespace(
                 final_url=requested,
