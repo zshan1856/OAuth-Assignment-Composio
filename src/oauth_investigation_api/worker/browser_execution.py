@@ -353,19 +353,6 @@ class PlaywrightBrowserExecutor:
             viewport={"width": 1280, "height": 800},
             locale="en-US",
         )
-        # Prevent scripts from opening persistent channels or popup windows.
-        await context.add_init_script(script="""
-            (() => {
-              const blocked = class {
-                constructor() { throw new Error('Network capability disabled by investigation policy'); }
-              };
-              Object.defineProperty(window, 'WebSocket', { value: blocked, configurable: false });
-              Object.defineProperty(window, 'EventSource', { value: blocked, configurable: false });
-              Object.defineProperty(window, 'RTCPeerConnection', { value: blocked, configurable: false });
-              window.open = () => null;
-            })();
-        """)
-
         async def handle_route(route: Any) -> None:
             nonlocal request_count, blocked_request_count, response_bytes
             request = route.request
@@ -414,6 +401,18 @@ class PlaywrightBrowserExecutor:
                 await route.abort("blockedbyclient")
 
         try:
+            # Prevent scripts from opening persistent channels or popup windows.
+            await context.add_init_script(script="""
+                (() => {
+                  const blocked = class {
+                    constructor() { throw new Error('Network capability disabled by investigation policy'); }
+                  };
+                  Object.defineProperty(window, 'WebSocket', { value: blocked, configurable: false });
+                  Object.defineProperty(window, 'EventSource', { value: blocked, configurable: false });
+                  Object.defineProperty(window, 'RTCPeerConnection', { value: blocked, configurable: false });
+                  window.open = () => null;
+                })();
+            """)
             await context.route("**/*", handle_route)
             page = await context.new_page()
             page.on("popup", lambda popup: asyncio.create_task(popup.close()))
@@ -1061,7 +1060,7 @@ class BrowserExecutionStage:
             updated = connection.execute(
                 """
                 UPDATE private.oauth_test_runs
-                SET status='running'
+                SET status='running',started_at=clock_timestamp()
                 WHERE id=%s AND run_id=%s AND stage_run_id=%s AND status='planned'
                 """,
                 (UUID(item["test_run_id"]), lease.run_id, snapshot["planning_stage_run_id"]),
@@ -1106,7 +1105,8 @@ class BrowserExecutionStage:
                 """
                 UPDATE private.oauth_test_runs
                 SET status=%s,execution_result=%s::jsonb,assertions=%s::jsonb,
-                    artifacts=%s::jsonb,browser_metadata=%s::jsonb
+                    artifacts=%s::jsonb,browser_metadata=%s::jsonb,
+                    completed_at=clock_timestamp()
                 WHERE id=%s AND run_id=%s AND stage_run_id=%s AND status='running'
                 """,
                 (
