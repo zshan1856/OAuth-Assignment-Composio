@@ -145,13 +145,26 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         src = source()
         proposed = claim(
             src,
-            text="Register the callback URL",
+            text="Register the callback URL https://app.example.com/callback.",
             quote="Register the callback URL https://app.example.com/callback.",
         )
         claims, _, _ = _validate_model_output(
             {"claims": [proposed], "limitations": []}, [src]
         )
         self.assertEqual(len(claims), 1)
+
+    def test_verified_claim_cannot_omit_context_from_its_quote(self):
+        src = source()
+        proposed = claim(
+            src,
+            text="Use the OAuth 2.0 authorization code flow.",
+            quote="Do not use the OAuth 2.0 authorization code flow.",
+        )
+        claims, coverage, _ = _validate_model_output(
+            {"claims": [proposed], "limitations": []}, [src]
+        )
+        self.assertEqual(claims, [])
+        self.assertEqual(coverage["oauth_flow"]["status"], "missing")
 
     def test_quote_mismatch_is_rejected_and_category_remains_missing(self):
         src = source()
