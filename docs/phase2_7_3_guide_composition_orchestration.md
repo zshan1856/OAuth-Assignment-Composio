@@ -17,7 +17,7 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 ## Output and persistence
 
-The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction.
+The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction. It only finalizes a completed Stage 7 attempt. If upstream state requires review, the helper fails closed because a `stage.needs_review` event must be causally linked to an existing `review.required` event; this phase does not create review records.
 
 This is a Stage 7 draft only. It does not call the Stage 9 publication function or insert into `oauth_guide_versions`.
 
@@ -37,5 +37,5 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 5. Backend-owned sections derive only from the validated snapshot.
 6. Planned and executed test records are represented separately and accurately.
 7. The merged document validates against the frozen Guide JSON schema.
-8. Stage 7 persistence updates only the existing stage-run `output_json` under the current lease and appends the matching terminal lifecycle event.
+8. Stage 7 persistence updates only the existing stage-run `output_json` under the current lease and appends a matching `stage.completed` event. Review-required output is not finalized by this helper.
 9. No guide version is published.
