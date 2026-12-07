@@ -95,7 +95,7 @@ class BrowserTestRecord(ContractModel):
     id: UUID
     investigation_id: UUID
     run_id: UUID
-    stage_run_id: UUID | None = None
+    stage_run_id: UUID
     test_name: str = Field(min_length=1)
     test_type: str = Field(min_length=1)
     status: Literal["planned", "running", "completed", "failed", "skipped"]
@@ -202,11 +202,10 @@ class GuideCompositionInput(ContractModel):
                 if not source.content_excerpt or not _quote_is_present(reference.quote, source.content_excerpt):
                     raise ValueError(f"claim {claim.id} quotation is not present in persisted source excerpt")
 
+        planning_stage_id = stages_by_name["test_planning"].stage_run_id
         for test in self.tests:
-            if test.stage_run_id is not None:
-                planning = stages_by_name["test_planning"]
-                if test.stage_run_id != planning.stage_run_id:
-                    raise ValueError(f"test {test.id} is not owned by the selected test_planning stage")
+            if test.stage_run_id != planning_stage_id:
+                raise ValueError(f"test {test.id} is not owned by the selected test_planning stage")
 
         for stage_name in ("evidence_extraction", "test_planning", "browser_execution"):
             output = stages_by_name[stage_name].output_json
@@ -404,8 +403,18 @@ def _reconcile_stage_tests(
             raise ValueError("browser_execution contains duplicate test results")
         seen.add(key)
         test = tests_by_id.get(key)
-        if test is None or item.get("status") != test.status:
-            raise ValueError(f"browser_execution result {key} does not reconcile with normalized test row")
+        if test is None:
+            raise ValueError(f"browser_execution result {key} has no normalized test row")
+        if (
+            item.get("status") != test.status
+            or item.get("test_name") != test.test_name
+            or item.get("test_type") != test.test_type
+            or item.get("execution_result") != test.execution_result
+            or item.get("assertions") != test.assertions
+            or item.get("artifacts") != test.artifacts
+            or item.get("browser_metadata") != test.browser_metadata
+        ):
+            raise ValueError(f"browser_execution result {key} differs from normalized test row")
 
 
 GUIDE_ROOT_PROPERTIES = (
