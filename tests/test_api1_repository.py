@@ -5,6 +5,8 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
+import psycopg
+
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository, canonical_request_hash
 from oauth_investigation_api.errors import ApiError
@@ -167,7 +169,7 @@ class Api1RepositoryTests(unittest.TestCase):
             "postgresql://unexpected-privileged-login/test",
             connect=Mock(return_value=connection),
         )
-        with self.assertRaisesRegex(RuntimeError, "authenticate as oauth_api"):
+        with self.assertRaisesRegex(psycopg.OperationalError, "authenticate as oauth_api"):
             repository.create_investigation(
                 self.body, "key-wrong-role", package_version="0.1.0"
             )
