@@ -426,7 +426,7 @@ class OpenAIResponsesWebSearch:
             return _extract_search_sources(decoded)
         except OpenAIWebSearchError:
             raise
-        except (aiohttp.ClientError, OSError, TimeoutError) as exc:
+        except (aiohttp.ClientError, OSError, TimeoutError, WorkerFetchError) as exc:
             raise OpenAIWebSearchError(
                 "OpenAI Responses API request failed due to a network or timeout error."
             ) from exc
