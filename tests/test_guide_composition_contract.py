@@ -189,6 +189,8 @@ class ManagedOAuthMappingTests(unittest.TestCase):
         result = map_managed_oauth(self.stage("supported", status="failed"))
         self.assertEqual(result["lookup_status"], "error")
         self.assertEqual(result["availability"], "unknown")
+        self.assertEqual(result["custom_oauth_app_required"], "unknown")
+        self.assertIsNone(result["auth_scheme"])
 
     def test_wrong_stage_rejected(self):
         from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth, UpstreamStage
