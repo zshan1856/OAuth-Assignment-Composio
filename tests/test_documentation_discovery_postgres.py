@@ -65,7 +65,7 @@ class FakeFetcher:
         self.urls: list[str] = []
         self.budgets = []
 
-    async def __call__(self, url, *, budget):
+    async def __call__(self, url, *, budget, allowed_redirect_hosts=None):
         self.urls.append(url)
         self.budgets.append(budget)
         body = ROOT_HTML if url == ROOT else PAGES[url]
