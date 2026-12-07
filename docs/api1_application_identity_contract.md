@@ -110,7 +110,7 @@ The existing publication function rejects a guide publication when `application_
 
 The existing `oauth_applications.identity_key` unique constraint is the database-level duplicate-insert guard. The worker must generate a deterministic key from identity evidence that has been verified as belonging to the application. It must not derive a trusted identity solely from a fuzzy name match.
 
-The exact key namespace and evidence precedence (for example, verified Composio toolkit identity versus verified official domain) are an implementation-level contract item to be finalized in A.4.2 alongside the application-resolution stage input/output schema. Until then, no particular key format is declared frozen by this document.
+The approved key namespace and evidence precedence are now specified in `docs/application_resolution_stage_contract.md`. The canonical identity key is `domain:v1:<canonical_domain>` and must be based on verified official-domain evidence. Composio toolkit slugs and names remain supporting evidence only. The stage input/output JSON contracts, evidence record shape, deterministic resolution outcomes, human-review payload and transactional write boundary are defined in that document. No schema object or public contract surface is added.
 
 On a unique-key conflict, the worker must reload the existing row and verify that its identity evidence is consistent before reuse. It must not blindly treat every uniqueness conflict as a successful match. If consistency cannot be established, route to human review.
 
