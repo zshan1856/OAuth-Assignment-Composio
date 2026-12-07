@@ -127,8 +127,9 @@ class GuideCompositionInputContractTests(unittest.TestCase):
 
 
 class ManagedOAuthMappingTests(unittest.TestCase):
-    def stage(self, lookup_status, *, status="completed", schemes=None):
+    def stage(self, lookup_status, *, status="completed", schemes=None, matched=None, provider_setup=None):
         from oauth_investigation_api.worker.guide_composition_contract import UpstreamStage
+        has_toolkit = (lookup_status == "supported") if matched is None else matched
         return UpstreamStage.model_validate({
             "stage_name": "managed_oauth_lookup",
             "stage_run_id": str(uuid4()),
@@ -141,7 +142,8 @@ class ManagedOAuthMappingTests(unittest.TestCase):
                     "slug": "example",
                     "name": "Example",
                     "managed_auth_schemes": schemes or ["oauth2"],
-                } if lookup_status == "supported" else None),
+                } if has_toolkit else None),
+                "provider_side_oauth_setup_required": provider_setup,
                 "limitations": [],
             },
         })
@@ -159,6 +161,15 @@ class ManagedOAuthMappingTests(unittest.TestCase):
         from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
         result = map_managed_oauth(self.stage("unsupported"))
         self.assertEqual(result["lookup_status"], "not_found")
+        self.assertEqual(result["availability"], "unavailable")
+        self.assertEqual(result["custom_oauth_app_required"], "unknown")
+
+    def test_matched_toolkit_without_oauth2_is_found_but_unavailable(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
+        result = map_managed_oauth(
+            self.stage("unsupported", matched=True, schemes=["api_key"], provider_setup=True)
+        )
+        self.assertEqual(result["lookup_status"], "found")
         self.assertEqual(result["availability"], "unavailable")
         self.assertEqual(result["custom_oauth_app_required"], "required")
 
