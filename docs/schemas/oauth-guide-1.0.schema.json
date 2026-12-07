@@ -1,0 +1,1924 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oauth-assignment.local/schemas/oauth-guide-1.0.schema.json",
+  "title": "OAuth Guide Schema 1.0",
+  "description": "Machine-readable transcription of the Phase 1D Complete OAuth Guide contract. This schema captures the documented fields, types, nullability and enums; cross-field consistency rules are additionally documented in the migration preparation specification.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "application": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canonical_domain": {
+          "type": "string"
+        },
+        "website_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "developer_portal_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logo_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "name",
+        "provider_name",
+        "canonical_domain",
+        "website_url",
+        "developer_portal_url",
+        "logo_url"
+      ]
+    },
+    "scenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scenario_key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "oauth_app_type": {
+          "type": "string"
+        },
+        "distribution_model": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string",
+          "enum": [
+            "development",
+            "testing",
+            "production",
+            "unknown"
+          ]
+        },
+        "use_case": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "scenario_key",
+        "title",
+        "oauth_app_type",
+        "distribution_model",
+        "environment",
+        "use_case",
+        "description",
+        "requested_scopes"
+      ]
+    },
+    "managed_auth": {
+      "type": "object",
+      "properties": {
+        "lookup_status": {
+          "type": "string",
+          "enum": [
+            "found",
+            "not_found",
+            "partial",
+            "error"
+          ]
+        },
+        "availability": {
+          "type": "string",
+          "enum": [
+            "available",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "toolkit_slug": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "toolkit_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "auth_scheme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "custom_oauth_app_required": {
+          "type": "string",
+          "enum": [
+            "required",
+            "not_required",
+            "conditional",
+            "unknown"
+          ]
+        },
+        "scenario_compatibility": {
+          "type": "string",
+          "enum": [
+            "supported",
+            "unsupported",
+            "conditional",
+            "unknown"
+          ]
+        },
+        "configuration_reference": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "lookup_status",
+        "availability",
+        "toolkit_slug",
+        "toolkit_name",
+        "auth_scheme",
+        "custom_oauth_app_required",
+        "scenario_compatibility",
+        "configuration_reference",
+        "limitations"
+      ]
+    },
+    "overview": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": [
+            "easy",
+            "moderate",
+            "difficult",
+            "very_difficult",
+            "unknown"
+          ]
+        },
+        "difficulty_reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "factor": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "impact": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "factor",
+              "description",
+              "impact",
+              "evidence_claim_keys"
+            ]
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "difficulty",
+        "difficulty_reasons"
+      ]
+    },
+    "readiness": {
+      "type": "object",
+      "properties": {
+        "score": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "score_explanation": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "factor": {
+                "type": "string"
+              },
+              "impact": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "points": {
+                "type": "integer"
+              },
+              "explanation": {
+                "type": "string"
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "factor",
+              "impact",
+              "points",
+              "explanation",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "evidence_coverage": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "limited",
+            "unknown"
+          ]
+        },
+        "assessment_status": {
+          "type": "string",
+          "enum": [
+            "assessed",
+            "provisional",
+            "not_assessed"
+          ]
+        }
+      },
+      "required": [
+        "score",
+        "score_explanation",
+        "evidence_coverage",
+        "assessment_status"
+      ]
+    },
+    "estimates": {
+      "type": "object",
+      "properties": {
+        "setup_effort": {
+          "type": "object",
+          "properties": {
+            "minimum_hours": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maximum_hours": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "confirmed_through_testing",
+                "official_documentation",
+                "inferred",
+                "not_verified"
+              ]
+            },
+            "assumptions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "minimum_hours",
+            "maximum_hours",
+            "basis",
+            "assumptions"
+          ]
+        },
+        "approval_wait": {
+          "type": "object",
+          "properties": {
+            "minimum_days": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maximum_days": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "known",
+                "variable",
+                "not_required",
+                "unknown"
+              ]
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "confirmed_through_testing",
+                "official_documentation",
+                "inferred",
+                "not_verified"
+              ]
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "minimum_days",
+            "maximum_days",
+            "status",
+            "basis",
+            "notes"
+          ]
+        }
+      },
+      "required": [
+        "setup_effort",
+        "approval_wait"
+      ]
+    },
+    "prerequisites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "required",
+              "recommended",
+              "conditional",
+              "unknown"
+            ]
+          },
+          "responsible_party": {
+            "type": "string",
+            "enum": [
+              "developer",
+              "organisation_admin",
+              "provider",
+              "agent",
+              "agent_assisted",
+              "human",
+              "unknown"
+            ]
+          },
+          "evidence_claim_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "description",
+          "required",
+          "status",
+          "responsible_party",
+          "evidence_claim_keys",
+          "notes"
+        ]
+      }
+    },
+    "oauth_configuration": {
+      "type": "object",
+      "properties": {
+        "supported_flows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "flow": {
+                "type": "string"
+              },
+              "supported": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "flow",
+              "supported",
+              "description",
+              "conditions",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "redirect_uri_requirements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "environment": {
+                "type": "string",
+                "enum": [
+                  "development",
+                  "testing",
+                  "production",
+                  "all",
+                  "unknown"
+                ]
+              },
+              "requirement": {
+                "type": "string"
+              },
+              "https_required": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "exact_match_required": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "localhost_allowed": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "trailing_slash_sensitive": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "additional_rules": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "environment",
+              "requirement",
+              "https_required",
+              "exact_match_required",
+              "localhost_allowed",
+              "trailing_slash_sensitive",
+              "additional_rules",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "required_scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "purpose": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "approval_sensitive": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "user_consent_required": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "scope",
+              "display_name",
+              "description",
+              "purpose",
+              "approval_sensitive",
+              "user_consent_required",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "optional_scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "purpose": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "approval_sensitive": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "user_consent_required": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "scope",
+              "display_name",
+              "description",
+              "purpose",
+              "approval_sensitive",
+              "user_consent_required",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "credentials_required": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "credential_type": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "where_to_obtain": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "credential_type",
+              "display_name",
+              "purpose",
+              "required",
+              "sensitive",
+              "where_to_obtain",
+              "evidence_claim_keys"
+            ]
+          }
+        }
+      },
+      "required": [
+        "supported_flows",
+        "redirect_uri_requirements",
+        "required_scopes",
+        "optional_scopes",
+        "credentials_required"
+      ]
+    },
+    "setup_steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "step_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "step_key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "action_type": {
+            "type": "string",
+            "enum": [
+              "account_setup",
+              "application_creation",
+              "oauth_configuration",
+              "redirect_uri_configuration",
+              "scope_configuration",
+              "credential_generation",
+              "testing",
+              "verification",
+              "approval_submission",
+              "other"
+            ]
+          },
+          "responsible_party": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "human",
+              "agent_assisted",
+              "provider"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "estimated_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "portal_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instructions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expected_outcome": {
+            "type": "string"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence_claim_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "step_number",
+          "step_key",
+          "title",
+          "description",
+          "action_type",
+          "responsible_party",
+          "required",
+          "estimated_minutes",
+          "portal_url",
+          "instructions",
+          "expected_outcome",
+          "depends_on",
+          "evidence_claim_keys",
+          "warnings"
+        ]
+      }
+    },
+    "approval": {
+      "type": "object",
+      "properties": {
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "required",
+            "not_required",
+            "conditional",
+            "unknown"
+          ]
+        },
+        "review_stages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "stage_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "estimated_wait_days_min": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "estimated_wait_days_max": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "stage_key",
+              "title",
+              "description",
+              "sequence",
+              "estimated_wait_days_min",
+              "estimated_wait_days_max",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "requirement_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "required": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "responsible_party": {
+                "type": "string",
+                "enum": [
+                  "developer",
+                  "organisation_admin",
+                  "provider",
+                  "agent",
+                  "agent_assisted",
+                  "human",
+                  "unknown"
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "requirement_key",
+              "title",
+              "description",
+              "required",
+              "responsible_party",
+              "evidence_claim_keys",
+              "notes"
+            ]
+          }
+        },
+        "possible_rejection_reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reason_key": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "prevention": {
+                "type": "string"
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "reason_key",
+              "reason",
+              "description",
+              "prevention",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "recovery_actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "action_key": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "recommended_action": {
+                "type": "string"
+              },
+              "responsible_party": {
+                "type": "string",
+                "enum": [
+                  "developer",
+                  "organisation_admin",
+                  "provider",
+                  "agent",
+                  "agent_assisted",
+                  "human",
+                  "unknown"
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "action_key",
+              "problem",
+              "recommended_action",
+              "responsible_party",
+              "evidence_claim_keys"
+            ]
+          }
+        }
+      },
+      "required": [
+        "required",
+        "status",
+        "review_stages",
+        "requirements",
+        "possible_rejection_reasons",
+        "recovery_actions"
+      ]
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "blocker_key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "likelihood": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ]
+          },
+          "affected_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "responsible_party": {
+            "type": "string",
+            "enum": [
+              "developer",
+              "organisation_admin",
+              "provider",
+              "agent",
+              "agent_assisted",
+              "human",
+              "unknown"
+            ]
+          },
+          "evidence_claim_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "blocker_key",
+          "title",
+          "description",
+          "severity",
+          "likelihood",
+          "affected_stage",
+          "resolution",
+          "responsible_party",
+          "evidence_claim_keys"
+        ]
+      }
+    },
+    "agent_vs_human": {
+      "type": "object",
+      "properties": {
+        "agent_can_do": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_key": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "related_step_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "task_key",
+              "task",
+              "description",
+              "reason",
+              "related_step_keys",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "agent_can_assist": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_key": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "related_step_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "task_key",
+              "task",
+              "description",
+              "reason",
+              "related_step_keys",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "human_required": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_key": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "related_step_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "task_key",
+              "task",
+              "description",
+              "reason",
+              "related_step_keys",
+              "evidence_claim_keys"
+            ]
+          }
+        }
+      },
+      "required": [
+        "agent_can_do",
+        "agent_can_assist",
+        "human_required"
+      ]
+    },
+    "testing": {
+      "type": "object",
+      "properties": {
+        "overall_status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "partially_passed",
+            "failed",
+            "blocked",
+            "not_started"
+          ]
+        },
+        "checks_performed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "test_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "test_type": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "failed",
+                  "blocked",
+                  "skipped",
+                  "inconclusive"
+                ]
+              },
+              "executed_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "observed_result": {
+                "type": "string"
+              },
+              "test_run_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "limitations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "test_key",
+              "title",
+              "description",
+              "test_type",
+              "status",
+              "executed_at",
+              "observed_result",
+              "test_run_id",
+              "evidence_claim_keys",
+              "limitations"
+            ]
+          }
+        },
+        "checks_not_performed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "test_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "execution_blocker": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "related_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "test_key",
+              "title",
+              "reason",
+              "execution_blocker",
+              "related_claim_keys"
+            ]
+          }
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "passed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "blocked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "inconclusive": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "total",
+            "passed",
+            "failed",
+            "blocked",
+            "skipped",
+            "inconclusive"
+          ]
+        }
+      },
+      "required": [
+        "overall_status",
+        "checks_performed",
+        "checks_not_performed",
+        "summary"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source_key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "developer_portal",
+              "oauth_documentation",
+              "api_reference",
+              "approval_documentation",
+              "security_policy",
+              "pricing_documentation",
+              "other"
+            ]
+          },
+          "authority_level": {
+            "type": "string",
+            "enum": [
+              "official",
+              "third_party",
+              "community",
+              "unknown"
+            ]
+          },
+          "relevance": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "retrieved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supporting_claim_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "source_key",
+          "title",
+          "url",
+          "domain",
+          "source_type",
+          "authority_level",
+          "relevance",
+          "retrieved_at",
+          "last_updated_at",
+          "supporting_claim_keys"
+        ]
+      }
+    },
+    "evidence_summary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "claim_key": {
+            "type": "string"
+          },
+          "claim_text": {
+            "type": "string"
+          },
+          "claim_value": {},
+          "claim_category": {
+            "type": "string"
+          },
+          "evidence_level": {
+            "type": "string",
+            "enum": [
+              "confirmed_through_testing",
+              "official_documentation",
+              "inferred",
+              "unknown"
+            ]
+          },
+          "confidence_level": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "verification_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "not_verified",
+              "partially_verified",
+              "conflicting",
+              "not_applicable"
+            ]
+          },
+          "source_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "test_run_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "applicability": {
+            "type": "object"
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conflicts_with_claim_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "claim_key",
+          "claim_text",
+          "claim_value",
+          "claim_category",
+          "evidence_level",
+          "confidence_level",
+          "verification_status",
+          "source_keys",
+          "test_run_ids",
+          "applicability",
+          "limitations",
+          "conflicts_with_claim_keys"
+        ]
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "limitation_key": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "documentation_gap",
+              "testing_gap",
+              "scenario_uncertainty",
+              "provider_policy_uncertainty",
+              "approval_uncertainty",
+              "source_conflict",
+              "other"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "related_claim_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recommended_next_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "limitation_key",
+          "category",
+          "description",
+          "severity",
+          "related_claim_keys",
+          "recommended_next_action"
+        ]
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "guide_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_verified_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation_method": {
+          "type": "string",
+          "enum": [
+            "live_agent",
+            "curated",
+            "updated_agent",
+            "manual_review"
+          ]
+        },
+        "investigation_run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claim_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "guide_version",
+        "generated_at",
+        "last_verified_at",
+        "generation_method",
+        "investigation_run_id",
+        "source_count",
+        "claim_count"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "application",
+    "scenario",
+    "managed_auth",
+    "overview",
+    "readiness",
+    "estimates",
+    "prerequisites",
+    "oauth_configuration",
+    "setup_steps",
+    "approval",
+    "blockers",
+    "agent_vs_human",
+    "testing",
+    "sources",
+    "evidence_summary",
+    "limitations",
+    "metadata"
+  ],
+  "additionalProperties": false
+}
