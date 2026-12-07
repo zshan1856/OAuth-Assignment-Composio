@@ -19,7 +19,7 @@ import aiohttp
 
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
-from .safe_http import PinnedPublicResolver
+from .safe_http import PinnedPublicResolver, WorkerFetchError
 
 STAGE_NAME = "evidence_extraction"
 INPUT_CONTRACT = "evidence_extraction.input.v1"
@@ -331,39 +331,55 @@ class OpenAIEvidenceExtractor:
                     },
                     allow_redirects=False,
                 ) as response:
-                    if response.status in (401, 403):
-                        raise EvidenceExtractionError("openai_authentication_failed")
-                    if response.status == 429:
-                        raise EvidenceExtractionError("openai_rate_limited")
-                    if response.status >= 500:
-                        raise EvidenceExtractionError("openai_unavailable")
-                    if response.status != 200:
-                        raise EvidenceExtractionError("openai_request_rejected")
-                    if "application/json" not in response.headers.get("content-type", "").lower():
-                        raise EvidenceExtractionError("openai_response_content_type_invalid")
-                    declared = response.headers.get("Content-Length")
-                    if declared is not None:
-                        try:
-                            if int(declared) > MAX_RESPONSE_BYTES:
-                                raise EvidenceExtractionError("openai_response_too_large")
-                        except ValueError:
-                            raise EvidenceExtractionError("openai_content_length_invalid") from None
-                    received = bytearray()
-                    async for chunk in response.content.iter_chunked(64 * 1024):
-                        if len(received) + len(chunk) > MAX_RESPONSE_BYTES:
-                            raise EvidenceExtractionError("openai_response_too_large")
-                        received.extend(chunk)
-            try:
-                value = json.loads(bytes(received).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                raise EvidenceExtractionError("openai_response_json_invalid") from None
-            if not isinstance(value, dict):
-                raise EvidenceExtractionError("openai_response_shape_invalid")
-            return value
+                    return await _read_openai_http_response(response)
         except EvidenceExtractionError:
             raise
+        except WorkerFetchError as exc:
+            if exc.reason_code in {
+                "destination_rejected", "non_public_address", "unsupported_address_family"
+            }:
+                raise EvidenceExtractionError("openai_destination_rejected") from None
+            raise EvidenceExtractionError("openai_network_unavailable") from None
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError, socket.gaierror):
             raise EvidenceExtractionError("openai_network_unavailable") from None
+
+
+async def _read_openai_http_response(response: Any) -> dict[str, Any]:
+    """Validate and decode one bounded OpenAI HTTP response."""
+    if response.status in (401, 403):
+        raise EvidenceExtractionError("openai_authentication_failed")
+    if response.status == 429:
+        raise EvidenceExtractionError("openai_rate_limited")
+    if response.status >= 500:
+        raise EvidenceExtractionError("openai_unavailable")
+    if response.status != 200:
+        # Includes redirects: the client never follows them.
+        raise EvidenceExtractionError("openai_request_rejected")
+    if "application/json" not in response.headers.get("content-type", "").lower():
+        raise EvidenceExtractionError("openai_response_content_type_invalid")
+    declared = response.headers.get("Content-Length")
+    if declared is not None:
+        try:
+            declared_size = int(declared)
+        except ValueError:
+            raise EvidenceExtractionError("openai_content_length_invalid") from None
+        if declared_size < 0:
+            raise EvidenceExtractionError("openai_content_length_invalid")
+        if declared_size > MAX_RESPONSE_BYTES:
+            raise EvidenceExtractionError("openai_response_too_large")
+
+    received = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        if len(received) + len(chunk) > MAX_RESPONSE_BYTES:
+            raise EvidenceExtractionError("openai_response_too_large")
+        received.extend(chunk)
+    try:
+        value = json.loads(bytes(received).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise EvidenceExtractionError("openai_response_json_invalid") from None
+    if not isinstance(value, dict):
+        raise EvidenceExtractionError("openai_response_shape_invalid")
+    return value
 
 
 def _validate_model_output(
@@ -457,11 +473,24 @@ def _validate_model_output(
             rejected += 1
             continue
 
+        # A genuine quotation elsewhere in a page is not proof of a claim.
+        # Verified claims must be extractive: their claim text must occur
+        # verbatim (apart from whitespace) inside a cited direct quotation.
+        extractive_direct_support = any(
+            ref["support_type"] == "direct"
+            and _normalise_quote(claim_text) in _normalise_quote(ref["quote"])
+            for ref in validated_refs
+        )
+        extractive_conflict_support = all(
+            _normalise_quote(claim_text) in _normalise_quote(ref["quote"])
+            for ref in validated_refs
+        )
         valid_mapping = {
             "verified": (
                 level == "official_documentation"
                 and verification == "verified"
                 and not group
+                and extractive_direct_support
                 and all(ref["support_type"] == "direct" for ref in validated_refs)
             ),
             "inferred": (
@@ -480,6 +509,7 @@ def _validate_model_output(
                 level == "official_documentation"
                 and verification == "conflicting"
                 and bool(group)
+                and extractive_conflict_support
                 and all(ref["support_type"] == "contradiction" for ref in validated_refs)
             ),
         }
