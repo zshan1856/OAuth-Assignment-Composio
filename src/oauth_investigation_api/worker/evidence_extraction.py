@@ -803,12 +803,22 @@ class EvidenceExtractionStage:
                     raise EvidenceExtractionError("documentation_discovery_contract_invalid")
                 if discovery_output.get("discovery_status") not in {"completed", "partial", "blocked"}:
                     raise EvidenceExtractionError("documentation_discovery_not_usable")
+            if discovery is not None:
+                discovered_application = discovery_output.get("application")
+                if (
+                    not isinstance(discovered_application, dict)
+                    or discovered_application.get("application_id") != str(application_id)
+                    or discovered_application.get("canonical_name") != canonical_name
+                    or discovered_application.get("canonical_domain") != canonical_domain
+                ):
+                    raise EvidenceExtractionError("documentation_discovery_application_mismatch")
             discovered_sources = discovery_output.get("sources", [])
-            discovered_ids = {
-                item.get("source_id")
+            discovered_by_id = {
+                item.get("source_id"): item
                 for item in discovered_sources
                 if isinstance(item, dict) and isinstance(item.get("source_id"), str)
-            } if isinstance(discovered_sources, list) else set()
+            } if isinstance(discovered_sources, list) else {}
+            discovered_ids = set(discovered_by_id)
 
             rows = connection.execute(
                 """
@@ -822,15 +832,26 @@ class EvidenceExtractionStage:
             ).fetchall() if discovery_stage_id is not None else []
             usable: list[EvidenceSource] = []
             unusable_count = 0
+            seen_source_ids: set[str] = set()
             for source_row in rows:
                 source_id, url, title, authority, status, content_hash, excerpt, metadata_value = source_row
                 source_id_text = str(source_id)
-                if source_id_text not in discovered_ids:
+                discovery_source = discovered_by_id.get(source_id_text)
+                if discovery_source is None:
                     continue
-                metadata = _json_object(metadata_value)
+                seen_source_ids.add(source_id_text)
+                try:
+                    metadata = _json_object(metadata_value)
+                except EvidenceExtractionError:
+                    unusable_count += 1
+                    continue
                 category = metadata.get("document_category")
                 if (
-                    authority != "official"
+                    discovery_source.get("url") != str(url)
+                    or discovery_source.get("category") != category
+                    or discovery_source.get("retrieval_status") != status
+                    or discovery_source.get("content_hash") != content_hash
+                    or authority != "official"
                     or status != "retrieved"
                     or not isinstance(excerpt, str)
                     or not excerpt.strip()
@@ -852,6 +873,7 @@ class EvidenceExtractionStage:
                     excerpt=excerpt[:MAX_EXCERPT_CHARS],
                     excerpt_truncated=len(excerpt) >= MAX_EXCERPT_CHARS,
                 ))
+            unusable_count += len(discovered_ids - seen_source_ids)
 
             existing = connection.execute(
                 """
