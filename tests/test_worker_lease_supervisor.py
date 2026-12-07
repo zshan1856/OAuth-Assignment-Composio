@@ -46,9 +46,13 @@ class LeaseSupervisorTests(unittest.IsolatedAsyncioTestCase):
     async def test_successful_renewal_keeps_operation_running(self):
         renewed = asyncio.Event()
         release = asyncio.Event()
+        loop = asyncio.get_running_loop()
 
         def renew(_lease):
-            renewed.set()
+            # Repository renewal runs in asyncio.to_thread(); marshal the signal
+            # back onto the event-loop thread because asyncio.Event is not
+            # thread-safe.
+            loop.call_soon_threadsafe(renewed.set)
 
         repository = FakeRepository(renew)
         supervisor = LeaseSupervisor(
