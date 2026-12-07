@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 import re
 import socket
+import unicodedata
 from typing import Any, Callable
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID, uuid4
@@ -85,8 +86,30 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _normalise_name(value: str) -> str:
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
+def _normalise_name(value: str) -> str | None:
+    """Normalize names without discarding letters from non-Latin scripts.
+
+    NFKC handles compatibility forms before case-folding. Unicode letters and
+    numbers are retained; punctuation and whitespace become token separators.
+    A value containing no letters or numbers is not a usable identity signal.
+    """
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    tokens: list[str] = []
+    current: list[str] = []
+    has_alphanumeric = False
+    for character in normalized:
+        category = unicodedata.category(character)
+        if category.startswith(("L", "N", "M")):
+            current.append(character)
+            if category.startswith(("L", "N")):
+                has_alphanumeric = True
+        else:
+            if current:
+                tokens.append("".join(current))
+                current = []
+    if current:
+        tokens.append("".join(current))
+    return " ".join(tokens) if has_alphanumeric else None
 
 
 def _normalise_host(value: Any) -> str | None:
@@ -155,7 +178,11 @@ def _candidate_identity(item: dict[str, Any], canonical_name: str, canonical_dom
     meta = item.get("meta")
     app_url = meta.get("app_url") if isinstance(meta, dict) else None
     candidate_host = _normalise_host(app_url)
-    name_match = isinstance(name, str) and _normalise_name(name) == _normalise_name(canonical_name)
+    canonical_normalized = _normalise_name(canonical_name)
+    candidate_normalized = _normalise_name(name) if isinstance(name, str) else None
+    if canonical_normalized is None:
+        return "identity_unverifiable"
+    name_match = candidate_normalized is not None and candidate_normalized == canonical_normalized
     domain_match = candidate_host == canonical_domain
     if name_match and domain_match:
         return "exact_name_and_domain"
@@ -163,6 +190,8 @@ def _candidate_identity(item: dict[str, Any], canonical_name: str, canonical_dom
         return "exact_domain"
     if name_match:
         return "name_only"
+    if candidate_normalized is None and candidate_host is None:
+        return "identity_unverifiable"
     return "no_match"
 
 
@@ -170,11 +199,15 @@ def _select_candidate(
     items: list[Any], canonical_name: str, canonical_domain: str, *, truncated: bool
 ) -> tuple[str, dict[str, Any] | None, str]:
     matches: list[tuple[str, dict[str, Any]]] = []
+    identity_unverifiable = False
     for item in items:
         if not isinstance(item, dict):
+            identity_unverifiable = True
             continue
         match = _candidate_identity(item, canonical_name, canonical_domain)
-        if match != "no_match":
+        if match == "identity_unverifiable":
+            identity_unverifiable = True
+        elif match != "no_match":
             matches.append((match, item))
 
     exact_identity = [
@@ -184,8 +217,10 @@ def _select_candidate(
     name_only = [item for method, item in matches if method == "name_only"]
     if len(exact_identity) == 1 and not truncated and not domain_only and not name_only:
         return "matched", exact_identity[0], "exact_name_and_domain"
-    if exact_identity or domain_only or name_only or truncated:
-        if exact_identity and len(exact_identity) > 1:
+    if exact_identity or domain_only or name_only or truncated or identity_unverifiable:
+        if identity_unverifiable:
+            reason = "candidate_identity_unverifiable"
+        elif exact_identity and len(exact_identity) > 1:
             reason = "multiple_exact_identity_matches"
         elif domain_only:
             reason = "domain_match_without_exact_name_match"
