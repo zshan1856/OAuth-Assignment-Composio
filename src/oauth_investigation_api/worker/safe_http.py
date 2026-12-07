@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import ipaddress
+import math
 import socket
 from typing import Any, Callable
 from urllib.parse import urljoin, urlsplit
@@ -48,7 +49,11 @@ class SourceFetchBudget:
     """Shared wall-clock budget for every URL fetched in one source-fetch stage."""
 
     def __init__(self, total_seconds: float = SOURCE_FETCH_BUDGET_SECONDS) -> None:
-        if total_seconds <= 0 or total_seconds > SOURCE_FETCH_BUDGET_SECONDS:
+        if (
+            not math.isfinite(total_seconds)
+            or total_seconds <= 0
+            or total_seconds > SOURCE_FETCH_BUDGET_SECONDS
+        ):
             raise ValueError("Source-fetch budget must be between zero and the approved maximum.")
         self.total_seconds = total_seconds
         self._deadline: float | None = None
@@ -88,8 +93,10 @@ class PinnedPublicResolver(aiohttp.abc.AbstractResolver):
         resolution_deadline_seconds: float = DNS_RESOLUTION_DEADLINE_SECONDS,
     ) -> None:
         if (
-            query_lifetime_seconds <= 0
+            not math.isfinite(query_lifetime_seconds)
+            or query_lifetime_seconds <= 0
             or query_lifetime_seconds > DNS_QUERY_LIFETIME_SECONDS
+            or not math.isfinite(resolution_deadline_seconds)
             or resolution_deadline_seconds <= 0
             or resolution_deadline_seconds > DNS_RESOLUTION_DEADLINE_SECONDS
         ):
@@ -246,7 +253,8 @@ async def fetch_https_url(
     reuse one SourceFetchBudget for all URLs in the same source-fetch stage.
     """
     if (
-        per_request_timeout_seconds <= 0
+        not math.isfinite(per_request_timeout_seconds)
+        or per_request_timeout_seconds <= 0
         or per_request_timeout_seconds > PER_REQUEST_TIMEOUT_SECONDS
         or max_response_bytes <= 0
         or max_response_bytes > MAX_RESPONSE_BYTES
