@@ -21,6 +21,10 @@ from oauth_investigation_api.worker.application_resolution import (
     ApplicationResolutionStaleReviewError,
     VerifiedApplicationIdentity,
 )
+from oauth_investigation_api.worker.official_identity import (
+    OfficialIdentityVerifier,
+    SearchSource,
+)
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 
 
@@ -308,6 +312,100 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "investigation.needs_review",
             ],
         )
+
+    async def test_stage_creates_identity_from_deterministically_verified_homepage_and_docs(self):
+        investigation_id, run_id = self.create_run(
+            submitted_input="Verified New App"
+        )
+        homepage_url = "https://verified-new-app.test/"
+        docs_url = "https://verified-new-app.test/developers/oauth"
+        homepage_body = b"""
+        <html><head>
+          <title>Verified New App</title>
+          <meta property="og:site_name" content="Verified New App">
+          <link rel="canonical" href="https://verified-new-app.test/">
+        </head><body>
+          <a href="/developers/oauth">Developer documentation</a>
+        </body></html>
+        """
+        docs_body = b"""
+        <html><head>
+          <title>Verified New App Developer Documentation</title>
+          <meta property="og:site_name" content="Verified New App">
+        </head><body>OAuth setup</body></html>
+        """
+
+        class Searcher:
+            async def search(self, application_name):
+                self.query = application_name
+                return (SearchSource(homepage_url, "Verified New App official website"),)
+
+        class Fetcher:
+            async def __call__(self, url, *, budget):
+                if url == homepage_url:
+                    body = homepage_body
+                elif url == docs_url:
+                    body = docs_body
+                else:
+                    raise AssertionError(f"Unexpected identity source URL: {url}")
+                return SimpleNamespace(
+                    requested_url=url,
+                    final_url=url,
+                    status_code=200,
+                    headers={"content-type": "text/html; charset=utf-8"},
+                    body=body,
+                    redirects_followed=0,
+                )
+
+        searcher = Searcher()
+        fetcher = Fetcher()
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+        repository, lease = self.claim(run_id)
+        stage = ApplicationResolutionStage(
+            repository,
+            identity_verifier=verifier,
+            fetcher=fetcher,
+        )
+
+        result = await stage.execute(lease)
+        self.assertEqual(result.status, "resolved")
+        self.assertIsNotNone(result.application_id)
+        self.assertEqual(searcher.query, "Verified New App")
+
+        with admin_connection() as connection:
+            app = connection.execute(
+                """
+                SELECT canonical_name,identity_key,canonical_domain,website_url,
+                       developer_url,metadata
+                FROM private.oauth_applications WHERE id=%s
+                """,
+                (result.application_id,),
+            ).fetchone()
+            linked = connection.execute(
+                "SELECT application_id FROM private.oauth_investigations WHERE id=%s",
+                (investigation_id,),
+            ).fetchone()[0]
+            stage_output = connection.execute(
+                """
+                SELECT output_json FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='application_resolution'
+                """,
+                (run_id,),
+            ).fetchone()[0]
+
+        self.assertEqual(app[0], "Verified New App")
+        self.assertEqual(app[1], "domain:v1:verified-new-app.test")
+        self.assertEqual(app[2], "verified-new-app.test")
+        self.assertEqual(app[3], homepage_url)
+        self.assertEqual(app[4], docs_url)
+        self.assertEqual(app[5]["identity_policy_version"], "domain.v1")
+        self.assertEqual(
+            [item["evidence_type"] for item in app[5]["identity_evidence"]],
+            ["official_website", "official_developer_documentation"],
+        )
+        self.assertEqual(linked, result.application_id)
+        self.assertEqual(stage_output["resolution_status"], "resolved")
+        self.assertEqual(stage_output["identity_key"], "domain:v1:verified-new-app.test")
 
     async def test_creates_new_canonical_record_only_from_verified_official_evidence(self):
         investigation_id, run_id = self.create_run(submitted_input="Brand New App")
