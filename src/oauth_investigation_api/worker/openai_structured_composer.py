@@ -228,6 +228,7 @@ class OpenAIStructuredComposer:
             "model": self.model,
             "store": False,
             "max_output_tokens": self.max_output_tokens,
+            "reasoning": {"effort": "medium"},
             "input": [
                 {
                     "role": "developer",
