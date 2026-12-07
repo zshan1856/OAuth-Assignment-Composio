@@ -26,6 +26,7 @@ class ApplicationIdentity(ContractModel):
 
 
 class UpstreamStage(ContractModel):
+    run_id: UUID
     stage_name: Literal[
         "application_resolution",
         "documentation_discovery",
@@ -42,6 +43,8 @@ class UpstreamStage(ContractModel):
 
 class GuideSourceRecord(ContractModel):
     id: UUID
+    investigation_id: UUID
+    run_id: UUID
     stage_name: str
     source_url: str = Field(min_length=1)
     canonical_url: str | None = None
@@ -69,6 +72,8 @@ class EvidenceReference(ContractModel):
 
 class EvidenceClaimRecord(ContractModel):
     id: UUID
+    investigation_id: UUID
+    run_id: UUID
     claim_key: str | None = None
     claim_text: str = Field(min_length=1)
     evidence_level: Literal[
@@ -86,6 +91,8 @@ class EvidenceClaimRecord(ContractModel):
 
 class BrowserTestRecord(ContractModel):
     id: UUID
+    investigation_id: UUID
+    run_id: UUID
     stage_run_id: UUID | None = None
     test_name: str = Field(min_length=1)
     test_type: str = Field(min_length=1)
@@ -142,6 +149,13 @@ class GuideCompositionInput(ContractModel):
                 raise ValueError(f"{stage_name} contract version is invalid")
             if output.get(status_field) not in allowed_statuses:
                 raise ValueError(f"{stage_name} status is invalid")
+
+        for stage in self.stages:
+            if stage.run_id != self.run_id:
+                raise ValueError(f"{stage.stage_name} belongs to a different investigation run")
+        for record in [*self.sources, *self.claims, *self.tests]:
+            if record.investigation_id != self.investigation_id or record.run_id != self.run_id:
+                raise ValueError("normalized source/evidence/test record belongs to a different investigation or run")
 
         source_by_id = {str(source.id): source for source in self.sources}
         if len(source_by_id) != len(self.sources):
