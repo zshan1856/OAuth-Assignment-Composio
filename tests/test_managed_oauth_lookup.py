@@ -105,14 +105,15 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["match_method"], "name_match_without_verified_domain_match")
         self.assertEqual(len(fetcher.urls), 1)
 
-    async def test_exact_domain_match_can_support_different_toolkit_display_name(self):
+    async def test_domain_match_without_exact_name_is_ambiguous(self):
         fetcher = FakeFetcher(search_body={"items": [toolkit("gdrive", "Google Drive", "https://drive.google.com")]},
                               detail_body=detail("gdrive", "Google Drive", "https://drive.google.com"))
         result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
             "Google Workspace", "drive.google.com"
         )
-        self.assertEqual(result["lookup_status"], "supported")
-        self.assertEqual(result["match_method"], "exact_name_and_domain")
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "domain_match_without_exact_name_match")
+        self.assertEqual(len(fetcher.urls), 1)
 
     async def test_multiple_domain_matches_are_ambiguous(self):
         items = [
