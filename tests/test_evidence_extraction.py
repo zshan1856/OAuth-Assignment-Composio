@@ -141,7 +141,7 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(coverage["oauth_flow"]["status"], "missing")
         self.assertTrue(any("excluded" in item for item in limitations))
 
-    def test_verified_claim_can_use_an_exact_extract_from_a_longer_quote(self):
+    def test_verified_claim_must_equal_its_direct_quotation(self):
         src = source()
         proposed = claim(
             src,
@@ -154,7 +154,7 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(len(claims), 1)
 
     def test_verified_claim_cannot_omit_context_from_its_quote(self):
-        src = source()
+        src = source(excerpt="Do not use the OAuth 2.0 authorization code flow.")
         proposed = claim(
             src,
             text="Use the OAuth 2.0 authorization code flow.",
