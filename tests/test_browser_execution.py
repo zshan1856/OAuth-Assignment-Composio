@@ -121,7 +121,7 @@ class BrowserExecutionPolicyTests(unittest.TestCase):
 
     def test_whitespace_normalisation_for_rendered_text(self):
         self.assertEqual(
-            _normalise_visible_text("Use OAuth 2.0\\n  authorization   code flow."),
+            _normalise_visible_text("Use OAuth 2.0\n  authorization   code flow."),
             "Use OAuth 2.0 authorization code flow.",
         )
 
