@@ -33,6 +33,7 @@ An item is executable only when all conditions are true:
 - At least one source reference and one source claim ID are present.
 - The plan exactly matches the persisted `oauth_test_runs.test_plan` record.
 - Each source reference matches an official, retrieved source row belonging to the same run and a `documentation_discovery` stage run.
+- Every planned source quotation must also be present in the persisted source references of the exact Stage 4 claim IDs attached to that plan.
 
 All other plans remain human-owned or are excluded with a disclosed limitation. A malformed or tampered plan is never upgraded into an executable task.
 
@@ -62,15 +63,15 @@ The browser does not receive an unrestricted network path. The existing safe HTT
 
 ## 4. Bounded execution
 
-The prototype uses the following initial limits:
+The prototype uses the following initial limits. The per-attempt cap allows remaining agent plans to stay planned and be processed in a subsequent Stage 6 attempt; each test receives its own outbound-fetch budget.
 
 | Limit | Value |
 |---|---:|
-| Agent tests per stage attempt | 12 |
+| Agent tests per stage attempt | 4 |
 | Requests per test | 24 |
 | Response bytes per resource | 1 MiB |
 | Total response bytes per test | 4 MiB |
-| Shared outbound fetch budget per stage | 60 seconds |
+| Outbound fetch budget per test | 60 seconds |
 | Main page navigation timeout | 15 seconds |
 | Captured visible page text | 60,000 characters |
 | Stored evidence excerpt | 500 characters |
@@ -114,6 +115,7 @@ A completed Stage 6 stage means the bounded execution attempt was recorded. It d
 
 - A previously persisted Stage 6 output is returned without repeating browser actions.
 - Completed and failed test results from an interrupted attempt are reconstructed from their existing rows.
+- If an attempt finishes with agent-owned tests still planned (for example, because the four-test batch limit was reached or the browser runtime was unavailable), a subsequent invocation creates a new Stage 6 attempt and continues with the remaining planned tests.
 - A test already marked `running` is resumed only when its corresponding `test.started` event exists.
 - Each test-start and terminal event uses a deterministic idempotency key.
 - All writes remain fenced by the current worker lease.
