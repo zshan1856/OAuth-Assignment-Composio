@@ -823,6 +823,10 @@ class BrowserExecutionStage:
                         continue
                     item["_existing_test_started_event_id"] = str(started[0])
 
+            valid_plans = [
+                item for item in valid_plans
+                if item.get("_persisted_status") != "invalid"
+            ]
             existing = connection.execute(
                 """
                 SELECT id,attempt_number,started_at,output_json
