@@ -58,6 +58,16 @@ Automated tests use synthetic search results and HTML fixtures. They validate:
 
 The live API request must be run by an operator with a valid key. GitHub Actions does not use a live credential and cannot claim that this live test passed.
 
+### Developer-documentation verification
+
+A fetched application homepage must explicitly link to a candidate developer/documentation destination. Search results alone cannot authorize an external documentation host. The verifier fetches that destination over pinned public HTTPS and requires both:
+- Application identity signals matching the canonical application.
+- Documentation context plus technical content (for example OAuth/authentication, API endpoints, scopes, tokens, SDKs, requests or webhooks).
+
+A linked developer hub may be followed for one additional bounded hop to its linked technical documentation. The hub itself is not recorded as documentation evidence. Redirects to a different hostname are rejected. Shared-hosting and directory hosts remain excluded.
+
+This supports providers that publish developer documentation on a separately branded first-party domain, but does not treat an arbitrary search result or an unlinked external site as authoritative. Feature/marketing pages without technical documentation content must fail verification and fall back to human review.
+
 ## Explicit boundaries
 
 - No schema, migration, database function, public API, event type, event field, stage or guide JSON contract changes.
