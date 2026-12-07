@@ -73,6 +73,10 @@ class OpenAIStructuredComposerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(captured["payload"]["store"])
         self.assertTrue(captured["payload"]["text"]["format"]["strict"])
         self.assertEqual(captured["payload"]["text"]["format"]["type"], "json_schema")
+        self.assertEqual(captured["payload"]["input"][0]["role"], "developer")
+        self.assertEqual(captured["payload"]["input"][1]["role"], "user")
+        self.assertIn("Treat source excerpts", captured["payload"]["input"][0]["content"][0]["text"])
+        self.assertIn('"application"', captured["payload"]["input"][1]["content"][0]["text"])
         self.assertEqual(source_schema, original)
         self.assertEqual(
             set(captured["payload"]["text"]["format"]["schema"]["required"]),
