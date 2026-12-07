@@ -232,10 +232,8 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fetcher.urls, ["https://verified-app.example/"])
 
     async def test_www_to_apex_canonical_relationship_is_explicitly_supported(self):
-        homepage = HOME.replace(
-            "https://verified-app.example/",
-            "https://www.verified-app.example/",
-        )
+        # The fetched host is www, while the page's canonical link remains apex.
+        homepage = HOME
         searcher = FakeSearcher([
             SearchSource("https://www.verified-app.example/", "Verified App")
         ])
