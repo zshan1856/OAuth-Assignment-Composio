@@ -130,6 +130,38 @@ class LeaseSupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private database detail", str(raised.exception))
         self.assertNotIn("cleanup detail", str(raised.exception))
 
+    async def test_operation_lease_error_is_not_misclassified_as_renewal_loss(self):
+        repository = FakeRepository()
+        supervisor = LeaseSupervisor(
+            repository,
+            renewal_interval_seconds=0.05,
+            renewal_timeout_seconds=0.02,
+        )
+
+        async def operation():
+            raise LeaseLostError()
+
+        with self.assertRaises(LeaseLostError) as raised:
+            await supervisor.run(make_lease(), operation())
+
+        self.assertFalse(raised.exception.cleanup_failed)
+        repository.renew.assert_not_called()
+
+    def test_non_finite_renewal_bounds_are_rejected(self):
+        for interval, timeout in (
+            (float("nan"), 0.01),
+            (float("inf"), 0.01),
+            (0.02, float("nan")),
+            (0.02, float("inf")),
+        ):
+            with self.subTest(interval=interval, timeout=timeout):
+                with self.assertRaises(ValueError):
+                    LeaseSupervisor(
+                        FakeRepository(),
+                        renewal_interval_seconds=interval,
+                        renewal_timeout_seconds=timeout,
+                    )
+
     async def test_caller_cancellation_cancels_operation_and_heartbeat(self):
         started = asyncio.Event()
         cancelled = asyncio.Event()
