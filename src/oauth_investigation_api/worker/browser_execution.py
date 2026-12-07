@@ -200,28 +200,29 @@ def _plan_claim_sources_valid(
     refs = plan.get("source_refs")
     if not isinstance(claim_ids, list) or not claim_ids or not isinstance(refs, list) or not refs:
         return False
+    def signature(ref: Any) -> tuple[str, str, str, str] | None:
+        if not isinstance(ref, dict):
+            return None
+        values = (
+            ref.get("source_id"),
+            ref.get("source_url"),
+            ref.get("content_hash"),
+            ref.get("quote"),
+        )
+        if not all(isinstance(value, str) and value.strip() for value in values):
+            return None
+        return values
+
     persisted_refs: list[dict[str, Any]] = []
     for claim_id in claim_ids:
         if not isinstance(claim_id, str) or claim_id not in claim_source_rows:
             return False
         persisted_refs.extend(claim_source_rows[claim_id])
     persisted_signatures = {
-        (
-            ref.get("source_id"),
-            ref.get("source_url"),
-            ref.get("content_hash"),
-            ref.get("quote"),
-        )
-        for ref in persisted_refs if isinstance(ref, dict)
+        value for ref in persisted_refs if (value := signature(ref)) is not None
     }
     return all(
-        isinstance(ref, dict)
-        and (
-            ref.get("source_id"),
-            ref.get("source_url"),
-            ref.get("content_hash"),
-            ref.get("quote"),
-        ) in persisted_signatures
+        (value := signature(ref)) is not None and value in persisted_signatures
         for ref in refs
     )
 
