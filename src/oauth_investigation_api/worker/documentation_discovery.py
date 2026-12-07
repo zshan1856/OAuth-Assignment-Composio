@@ -590,7 +590,7 @@ class DocumentationDiscoveryStage:
                 if inserted is None:
                     raise DocumentationDiscoveryError("The documentation stage row was not created.")
                 stage_run_id = UUID(str(inserted[0]))
-                start_event = _event(
+                start_event = _stage_event(
                     lease=lease,
                     trace_id=trace_id,
                     event_type="stage.started",
@@ -681,7 +681,7 @@ class DocumentationDiscoveryStage:
                 source_id_by_url[source.url] = source_key
                 _append_event(
                     connection, lease,
-                    _event(
+                    _stage_event(
                         lease=lease, trace_id=snapshot["trace_id"],
                         event_type="source.discovered", stage_run_id=stage_run_id,
                         parent_event_id=started_event_id,
@@ -697,7 +697,7 @@ class DocumentationDiscoveryStage:
                 if source.retrieval_status in {"retrieved", "partially_retrieved"}:
                     _append_event(
                         connection, lease,
-                        _event(
+                        _stage_event(
                             lease=lease, trace_id=snapshot["trace_id"],
                             event_type="source.retrieved", stage_run_id=stage_run_id,
                             parent_event_id=started_event_id,
@@ -715,7 +715,7 @@ class DocumentationDiscoveryStage:
                     event_type = "source.inaccessible" if source.retrieval_status == "inaccessible" else "source.failed"
                     _append_event(
                         connection, lease,
-                        _event(
+                        _stage_event(
                             lease=lease, trace_id=snapshot["trace_id"],
                             event_type=event_type, stage_run_id=stage_run_id,
                             parent_event_id=started_event_id,
@@ -745,7 +745,7 @@ class DocumentationDiscoveryStage:
             if blocked:
                 _append_event(
                     connection, lease,
-                    _event(
+                    _stage_event(
                         lease=lease, trace_id=snapshot["trace_id"],
                         event_type="stage.blocked", stage_run_id=stage_run_id,
                         parent_event_id=started_event_id,
@@ -763,7 +763,7 @@ class DocumentationDiscoveryStage:
             else:
                 _append_event(
                     connection, lease,
-                    _event(
+                    _stage_event(
                         lease=lease, trace_id=snapshot["trace_id"],
                         event_type="stage.completed", stage_run_id=stage_run_id,
                         parent_event_id=started_event_id,
