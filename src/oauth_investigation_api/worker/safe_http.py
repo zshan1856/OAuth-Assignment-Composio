@@ -34,7 +34,8 @@ MAX_REDIRECTS = 5
 _SENSITIVE_REDIRECT_QUERY_KEYS = frozenset({
     "access_token", "refresh_token", "id_token", "token", "code",
     "client_secret", "secret", "password", "api_key", "apikey",
-    "authorization", "signature", "sig",
+    "authorization", "signature", "sig", "key", "access_key",
+    "state", "nonce", "assertion", "jwt",
 })
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _SAFE_RESPONSE_HEADERS = frozenset(
@@ -250,7 +251,7 @@ def _normalize_redirect_target(
         if redirect_host not in allowed_redirect_hosts:
             raise WorkerFetchError("redirect_host_not_allowed")
     if reject_sensitive_query and any(
-        key.casefold() in _SENSITIVE_REDIRECT_QUERY_KEYS
+        key.strip().casefold() in _SENSITIVE_REDIRECT_QUERY_KEYS
         for key, _ in parse_qsl(urlsplit(normalized_target).query, keep_blank_values=True)
     ):
         raise WorkerFetchError("redirect_sensitive_query_rejected")
@@ -281,7 +282,8 @@ async def fetch_https_url(
     Automatic redirects, environment proxies, cookies, caller-supplied
     credentials, DNS caching, connection reuse and response decompression are
     disabled. Each redirect is normalized and independently resolved by the
-    custom connector resolver before its new TCP connection. The caller must
+    custom connector resolver before its new TCP connection. Callers may opt
+    into rejecting sensitive query keys on redirect targets. The caller must
     reuse one SourceFetchBudget for all URLs in the same source-fetch stage.
     """
     if (
