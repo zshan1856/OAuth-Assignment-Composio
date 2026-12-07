@@ -301,7 +301,13 @@ def _candidate_home_urls(sources: Iterable[SearchSource]) -> list[str]:
         # A documentation/API subdomain is a source candidate, not the product
         # homepage when the search result also identifies a normal host.
         first_label = host.split(".", 1)[0]
-        if first_label in {"api", "docs", "developer", "developers", "dev", "support", "help", "platform"}:
+        if (
+            first_label in {"api", "docs", "developer", "developers", "dev", "support", "help", "platform"}
+            or _DOC_HINT_PATTERN.search(first_label)
+        ):
+            # Search results that look like documentation hosts are not
+            # independent application-homepage candidates. External docs may
+            # be fetched later only when linked from a verified homepage.
             continue
         # Search results are candidate discovery only. Fetch the origin root,
         # not a result URL with tracking parameters or arbitrary deep path.
