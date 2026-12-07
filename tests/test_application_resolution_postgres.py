@@ -432,6 +432,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["reviews"][0]["status"], "pending")
 
         # API 9 must reject a stale/foreign option before consuming the review.
+        foreign_choice = str(uuid4())
         with self.assertRaises(psycopg.Error) as invalid_choice_error:
             with admin_connection() as connection:
                 connection.execute("SET SESSION AUTHORIZATION oauth_api")
@@ -447,8 +448,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                         first_result.review_id,
                         json.dumps({
                             "resolution": "selected_option",
-                            "decision": str(uuid4()),
-                            "submitted_inputs": {"application_choice": str(uuid4())},
+                            "decision": foreign_choice,
+                            "submitted_inputs": {"application_choice": foreign_choice},
                             "resolution_summary": "A stale candidate choice.",
                         }),
                         "c" * 64,
