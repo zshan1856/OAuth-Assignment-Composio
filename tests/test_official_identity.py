@@ -256,6 +256,72 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.website_url, "https://verified-app.example/")
         self.assertEqual(result.evidence[0]["observed_value"], "verified-app.example")
 
+    async def test_homepage_cross_domain_redirect_is_rejected(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        redirected = WorkerFetchResult(
+            requested_url="https://verified-app.example/",
+            final_url="https://attacker.example/",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=HOME.encode("utf-8"),
+            redirects_followed=1,
+        )
+        fetcher = FakeFetcher({"https://verified-app.example/": redirected})
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+
+    async def test_developer_documentation_cross_domain_redirect_is_rejected(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        redirected_docs = WorkerFetchResult(
+            requested_url="https://verified-app.example/developers/oauth",
+            final_url="https://attacker.example/oauth",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=DOCS.encode("utf-8"),
+            redirects_followed=1,
+        )
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": redirected_docs,
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+
+    async def test_non_root_submitted_url_is_not_reused_as_homepage(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        initial_fetch = html_response(
+            "https://verified-app.example/about",
+            "<html><head><title>About</title></head></html>",
+        )
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "fetch_result": initial_fetch,
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(fetcher.urls[0], "https://verified-app.example/")
+
     async def test_multiple_verified_domains_are_ambiguous(self):
         other_home = HOME.replace(
             "verified-app.example", "verified-app-two.example"
