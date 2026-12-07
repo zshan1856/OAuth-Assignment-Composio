@@ -526,7 +526,7 @@ class ApplicationResolutionStage:
                     ],
                     "identity_policy_version": IDENTITY_POLICY,
                 }
-                connection.execute(
+                stage_insert = connection.execute(
                     """
                     INSERT INTO private.oauth_investigation_stage_runs
                         (run_id,stage_name,attempt_number,input_json,updated_at)
