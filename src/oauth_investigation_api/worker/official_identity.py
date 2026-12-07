@@ -98,8 +98,11 @@ class _PageMetadata:
     title: str
     site_name: str | None
     application_name: str | None
+    description: str | None
     canonical_url: str | None
     jsonld_names: tuple[str, ...]
+    headings: tuple[str, ...]
+    body_text: str
     developer_links: tuple[tuple[str, str], ...]
 
 
@@ -115,6 +118,11 @@ class _MetadataParser(HTMLParser):
         self._script_parts: list[str] = []
         self._anchor: dict[str, str] | None = None
         self._anchors: list[tuple[str, str]] = []
+        self._heading: str | None = None
+        self._heading_parts: list[str] = []
+        self.headings: list[str] = []
+        self.body_parts: list[str] = []
+        self._in_non_content_script = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key.lower(): value or "" for key, value in attrs}
@@ -130,9 +138,17 @@ class _MetadataParser(HTMLParser):
             rel = {part.lower() for part in values.get("rel", "").split()}
             if "canonical" in rel and values.get("href"):
                 self.canonical_url = values["href"].strip()
-        elif tag == "script" and values.get("type", "").lower().split(";")[0].strip() == "application/ld+json":
-            self._in_jsonld = True
-            self._script_parts = []
+        elif tag == "script":
+            if values.get("type", "").lower().split(";")[0].strip() == "application/ld+json":
+                self._in_jsonld = True
+                self._script_parts = []
+            else:
+                self._in_non_content_script = True
+        elif tag == "style":
+            self._in_non_content_script = True
+        elif tag in {"h1", "h2", "h3"}:
+            self._heading = tag
+            self._heading_parts = []
         elif tag == "a" and values.get("href"):
             self._anchor = {"href": values["href"].strip(), "text": ""}
 
@@ -140,10 +156,20 @@ class _MetadataParser(HTMLParser):
         tag = tag.lower()
         if tag == "title":
             self._in_title = False
-        elif tag == "script" and self._in_jsonld:
-            self.jsonld_parts.append("".join(self._script_parts))
-            self._script_parts = []
-            self._in_jsonld = False
+        elif tag == "script":
+            if self._in_jsonld:
+                self.jsonld_parts.append("".join(self._script_parts))
+                self._script_parts = []
+                self._in_jsonld = False
+            self._in_non_content_script = False
+        elif tag == "style":
+            self._in_non_content_script = False
+        elif tag in {"h1", "h2", "h3"} and self._heading is not None:
+            heading = " ".join(" ".join(self._heading_parts).split())
+            if heading:
+                self.headings.append(heading[:300])
+            self._heading = None
+            self._heading_parts = []
         elif tag == "a" and self._anchor is not None:
             self._anchors.append((self._anchor["href"], self._anchor["text"].strip()))
             self._anchor = None
@@ -153,6 +179,10 @@ class _MetadataParser(HTMLParser):
             self.title_parts.append(data)
         if self._in_jsonld:
             self._script_parts.append(data)
+        elif not self._in_non_content_script:
+            self.body_parts.append(data)
+            if self._heading is not None:
+                self._heading_parts.append(data)
         if self._anchor is not None:
             self._anchor["text"] += data
 
@@ -172,6 +202,7 @@ class _MetadataParser(HTMLParser):
             or self.meta.get("twitter:site")
         )
         application_name = self.meta.get("application-name")
+        description = self.meta.get("description") or self.meta.get("og:description")
         links = []
         for href, text in self._anchors:
             hint = f"{href} {text}".casefold()
@@ -181,8 +212,11 @@ class _MetadataParser(HTMLParser):
             title=title[:300],
             site_name=site_name[:200] if site_name else None,
             application_name=application_name[:200] if application_name else None,
+            description=description[:500] if description else None,
             canonical_url=self.canonical_url,
             jsonld_names=tuple(dict.fromkeys(name[:200] for name in names if name.strip())),
+            headings=tuple(dict.fromkeys(self.headings)),
+            body_text=" ".join(" ".join(self.body_parts).split())[:12000],
             developer_links=tuple(links[:20]),
         )
 
@@ -519,39 +553,69 @@ class OfficialIdentityVerifier:
             canonical_name, canonical_domain, website_url = identity
 
             docs_urls = _developer_urls(homepage.final_url, page, canonical_domain)
+            verified_docs = None
             for docs_url in docs_urls:
                 try:
                     docs = await self.fetcher(docs_url, budget=budget)
                 except (WorkerFetchError, ValueError, OSError):
                     continue
-                if not _is_html_success(docs):
-                    continue
-                docs_final_host = urlsplit(docs.final_url).hostname or ""
-                if not _same_domain_or_subdomain(docs_final_host, canonical_domain):
+                if not _is_html_success(docs) or not _docs_redirect_is_safe(docs_url, docs.final_url):
                     continue
                 docs_page = _parse_html(docs.body)
-                if (
-                    docs_page is None
-                    or not _docs_canonical_is_safe(docs_page, docs.final_url, canonical_domain)
-                    or not _developer_page_matches(docs_page, canonical_name)
-                ):
+                if docs_page is None:
                     continue
 
-                identity_evidence = _evidence_records(
-                    canonical_name=canonical_name,
-                    canonical_domain=canonical_domain,
-                    homepage=homepage,
-                    homepage_page=page,
-                    docs=docs,
-                    docs_page=docs_page,
+                # A provider's developer hub may be a navigation page rather
+                # than documentation. Follow its own first-party documentation
+                # links one bounded hop; never promote the hub itself as docs.
+                candidates = (
+                    _developer_urls(docs.final_url, docs_page, canonical_domain)
+                    if _is_developer_portal(docs_page) else ()
                 )
-                verified[canonical_domain] = VerifiedApplicationIdentity(
-                    canonical_name=canonical_name,
-                    website_url=website_url,
-                    developer_url=docs.final_url,
-                    evidence=tuple(identity_evidence),
-                )
-                break
+                if _is_developer_portal(docs_page):
+                    for nested_url in candidates:
+                        try:
+                            nested = await self.fetcher(nested_url, budget=budget)
+                        except (WorkerFetchError, ValueError, OSError):
+                            continue
+                        if not _is_html_success(nested) or not _docs_redirect_is_safe(nested_url, nested.final_url):
+                            continue
+                        nested_page = _parse_html(nested.body)
+                        if (
+                            nested_page is not None
+                            and _docs_canonical_is_safe(nested_page, nested.final_url, urlsplit(nested_url).hostname or "")
+                            and _developer_page_matches(nested_page, canonical_name)
+                            and _is_developer_documentation(nested_page, nested.final_url)
+                        ):
+                            verified_docs = (nested, nested_page)
+                            break
+                elif (
+                    _docs_canonical_is_safe(docs_page, docs.final_url, urlsplit(docs_url).hostname or "")
+                    and _developer_page_matches(docs_page, canonical_name)
+                    and _is_developer_documentation(docs_page, docs.final_url)
+                ):
+                    verified_docs = (docs, docs_page)
+
+                if verified_docs is not None:
+                    break
+
+            if verified_docs is None:
+                continue
+            docs, docs_page = verified_docs
+            identity_evidence = _evidence_records(
+                canonical_name=canonical_name,
+                canonical_domain=canonical_domain,
+                homepage=homepage,
+                homepage_page=page,
+                docs=docs,
+                docs_page=docs_page,
+            )
+            verified[canonical_domain] = VerifiedApplicationIdentity(
+                canonical_name=canonical_name,
+                website_url=website_url,
+                developer_url=docs.final_url,
+                evidence=tuple(identity_evidence),
+            )
 
         # More than one independently plausible official domain is ambiguous.
         if len(verified) != 1:
@@ -691,6 +755,11 @@ def _developer_urls(
     page: _PageMetadata,
     canonical_domain: str,
 ) -> tuple[str, ...]:
+    """Return documentation/portal links published by an already verified page.
+
+    External hosts are allowed only when explicitly linked by that verified
+    first-party page. Shared-hosting and directory destinations remain blocked.
+    """
     found: list[str] = []
     seen: set[str] = set()
     for href, _text in page.developer_links:
@@ -699,7 +768,8 @@ def _developer_urls(
             if target.kind != "url" or not target.normalized_url:
                 continue
             host = urlsplit(target.normalized_url).hostname or ""
-            if not _same_domain_or_subdomain(host, canonical_domain):
+            host = normalize_dns_hostname(host)
+            if _is_shared_or_directory_host(host):
                 continue
             if target.normalized_url in seen:
                 continue
@@ -710,6 +780,42 @@ def _developer_urls(
         except ValueError:
             continue
     return tuple(found)
+
+
+def _docs_redirect_is_safe(requested_url: str, final_url: str) -> bool:
+    """Do not let a documentation link redirect to an unrelated host."""
+    try:
+        requested_host = normalize_dns_hostname(urlsplit(requested_url).hostname or "")
+        final_host = normalize_dns_hostname(urlsplit(final_url).hostname or "")
+    except ValueError:
+        return False
+    return requested_host == final_host
+
+
+def _is_developer_portal(page: _PageMetadata) -> bool:
+    text = " ".join((page.title, page.description or "", *page.headings)).casefold()
+    return bool(re.search(r"developer (?:hub|portal)", text))
+
+
+def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
+    """Require both documentation context and technical content on the fetched page."""
+    parsed = urlsplit(url)
+    structural = " ".join((
+        parsed.path,
+        page.title,
+        page.description or "",
+        " ".join(page.headings),
+    )).casefold()
+    content = " ".join((*page.headings, page.body_text)).casefold()
+    has_documentation_context = bool(re.search(
+        r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
+        structural,
+    ))
+    has_technical_content = bool(re.search(
+        r"oauth|authori[sz]ation|\bapi\b|endpoint|scope|token|sdk|method|request|response|webhook|integration|redirect uri",
+        content,
+    ))
+    return has_documentation_context and has_technical_content
 
 
 def _contains_name(candidate: str, expected: str) -> bool:
