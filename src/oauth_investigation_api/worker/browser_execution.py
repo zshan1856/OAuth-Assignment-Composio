@@ -1121,6 +1121,17 @@ class BrowserExecutionStage:
         completed_at = _utc_now()
         event_type = "test.completed" if result.status == "completed" else "test.failed"
         with self.repository.fenced_transaction(lease) as connection:
+            test_row = connection.execute(
+                """
+                SELECT started_at FROM private.oauth_test_runs
+                WHERE id=%s AND run_id=%s AND stage_run_id=%s AND status='running'
+                FOR UPDATE
+                """,
+                (UUID(item["test_run_id"]), lease.run_id, snapshot["planning_stage_run_id"]),
+            ).fetchone()
+            if test_row is None or test_row[0] is None:
+                raise BrowserExecutionError("test_result_persistence_failed")
+            duration_ms = max(0, int((completed_at - test_row[0]).total_seconds() * 1000))
             updated = connection.execute(
                 """
                 UPDATE private.oauth_test_runs
@@ -1140,19 +1151,24 @@ class BrowserExecutionStage:
             )
             if updated.rowcount != 1:
                 raise BrowserExecutionError("test_result_persistence_failed")
+            event_payload = {
+                "test_id": item["test_run_id"],
+                "test_run_id": item["test_run_id"],
+                "test_name": item["test_name"],
+                "test_type": item["test_type"],
+                "execution_status": result.status,
+                "duration_ms": duration_ms,
+                "result": result.execution_result,
+                "outcome": result.execution_result.get("outcome"),
+                "completed_at": _timestamp(completed_at),
+            }
             event = _stage_event(
                 lease=lease,
                 trace_id=snapshot["trace_id"],
                 event_type=event_type,
                 stage_run_id=stage_run_id,
                 parent_event_id=started_event_id,
-                payload={
-                    "test_run_id": item["test_run_id"],
-                    "test_type": item["test_type"],
-                    "test_status": result.status,
-                    "outcome": result.execution_result.get("outcome"),
-                    "completed_at": _timestamp(completed_at),
-                },
+                payload=event_payload,
                 idempotency_key=f"{event_type}:{stage_run_id}:{item['test_run_id']}",
                 timestamp=completed_at,
             )
