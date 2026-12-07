@@ -193,6 +193,23 @@ class WorkerPinnedResolverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second[0]["host"], "1.1.1.1")
         self.assertEqual(len(factory.instances), 2)
 
+    async def test_no_addresses_from_either_family_fails_closed(self):
+        factory = FakeDnsFactory([{"A": [], "AAAA": []}])
+        resolver = PinnedPublicResolver(resolver_factory=factory)
+        with self.assertRaises(WorkerFetchError) as caught:
+            await resolver.resolve("example.com")
+        self.assertEqual(caught.exception.reason_code, "dns_no_addresses")
+
+    async def test_nxdomain_fails_closed(self):
+        resolver = PinnedPublicResolver(
+            resolver_factory=lambda **kwargs: FakeDnsResolver(
+                errors={"A": dns.resolver.NXDOMAIN()}
+            )
+        )
+        with self.assertRaises(WorkerFetchError) as caught:
+            await resolver.resolve("example.com")
+        self.assertEqual(caught.exception.reason_code, "dns_resolution_failed")
+
     async def test_nodata_in_one_family_is_allowed(self):
         factory = FakeDnsFactory([{"A": ["8.8.4.4"], "AAAA": []}])
         resolver = PinnedPublicResolver(resolver_factory=factory)
@@ -313,7 +330,9 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(session.kwargs["trust_env"])
         self.assertIsInstance(session.kwargs["cookie_jar"], aiohttp.DummyCookieJar)
         self.assertFalse(session.kwargs["auto_decompress"])
+        self.assertEqual(session.requests[0][0], "https://example.com/docs")
         self.assertEqual(session.requests[0][1], False)
+        self.assertEqual(result.requested_url, "https://example.com/docs")
         self.assertEqual(result.body, b"hello")
         self.assertEqual(result.headers, {
             "content-type": "text/html",
