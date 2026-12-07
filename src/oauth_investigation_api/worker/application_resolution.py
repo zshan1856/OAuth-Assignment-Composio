@@ -267,21 +267,23 @@ class ApplicationResolutionStage:
                     fetch_target = review_classification.normalized_url
             except ValueError:
                 fetch_target = None
+        fetch_budget = SourceFetchBudget()
+        fetch_result = None
         fetch_observation: dict[str, Any] | None = None
         if fetch_target:
             try:
-                fetched = await self.fetcher(
+                fetch_result = await self.fetcher(
                     fetch_target,
-                    budget=SourceFetchBudget(),
+                    budget=fetch_budget,
                 )
-                final_host = urlsplit(fetched.final_url).hostname or ""
+                final_host = urlsplit(fetch_result.final_url).hostname or ""
                 fetch_observation = {
                     "requested_url": fetch_target,
-                    "final_url": fetched.final_url,
+                    "final_url": fetch_result.final_url,
                     "final_host": final_host,
-                    "http_status": fetched.status_code,
-                    "content_type": fetched.headers.get("content-type"),
-                    "reachable": 200 <= fetched.status_code < 400,
+                    "http_status": fetch_result.status_code,
+                    "content_type": fetch_result.headers.get("content-type"),
+                    "reachable": 200 <= fetch_result.status_code < 400,
                     "verification_status": "not_verified",
                 }
             except (WorkerFetchError, ValueError):
@@ -294,11 +296,15 @@ class ApplicationResolutionStage:
         verifier_context = {
             **snapshot,
             "fetch_observation": fetch_observation,
+            "fetch_result": fetch_result,
+            "fetch_budget": fetch_budget,
             "review_response": review_response,
         }
         verified_identity = None
         if self.identity_verifier is not None:
             verified_identity = self.identity_verifier(verifier_context)
+            if asyncio.iscoroutine(verified_identity) or hasattr(verified_identity, "__await__"):
+                verified_identity = await verified_identity
             if verified_identity is not None and not isinstance(
                 verified_identity, VerifiedApplicationIdentity
             ):
