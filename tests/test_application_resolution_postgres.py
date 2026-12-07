@@ -213,7 +213,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
             events = connection.execute(
                 """
-                SELECT event_type,stage_run_id,parent_event_id
+                SELECT event_id,event_type,stage_run_id,parent_event_id
                 FROM private.oauth_investigation_events
                 WHERE run_id=%s ORDER BY sequence_number
                 """,
@@ -226,11 +226,11 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage_row[2]["contract_version"], "application_resolution.output.v1")
         self.assertEqual(stage_row[2]["identity_key"], "domain:v1:example.com")
         self.assertEqual(
-            [row[0] for row in events],
+            [row[1] for row in events],
             ["investigation.created", "investigation.started", "stage.started", "stage.completed"],
         )
-        self.assertEqual(events[-1][2], events[-2][2] if False else events[-1][2])
-        self.assertEqual(events[-1][2], events[-2][2] if False else events[-1][2])
+        self.assertEqual(events[-1][3], events[-2][0])
+        self.assertEqual(events[-1][2], events[-2][2])
 
     async def test_unverified_candidate_goes_to_existing_blocking_review(self):
         app_id = uuid4()
