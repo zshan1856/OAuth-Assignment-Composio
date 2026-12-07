@@ -227,6 +227,24 @@ def _normalize_https_target(value: str) -> str:
     return classification.normalized_url
 
 
+def _normalize_redirect_target(
+    current_url: str,
+    location: str,
+    allowed_redirect_hosts: frozenset[str] | None,
+) -> str:
+    """Normalize a redirect and enforce any caller-supplied host boundary before fetch."""
+    try:
+        redirect_target = urljoin(current_url, location)
+    except ValueError:
+        raise WorkerFetchError("destination_rejected") from None
+    normalized_target = _normalize_https_target(redirect_target)
+    if allowed_redirect_hosts is not None:
+        redirect_host = (urlsplit(normalized_target).hostname or "").lower().rstrip(".")
+        if redirect_host not in allowed_redirect_hosts:
+            raise WorkerFetchError("redirect_host_not_allowed")
+    return normalized_target
+
+
 def _safe_headers(headers: Any) -> dict[str, str]:
     return {
         name.lower(): value
@@ -243,6 +261,7 @@ async def fetch_https_url(
     per_request_timeout_seconds: float = PER_REQUEST_TIMEOUT_SECONDS,
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     max_redirects: int = MAX_REDIRECTS,
+    allowed_redirect_hosts: frozenset[str] | set[str] | None = None,
 ) -> WorkerFetchResult:
     """Fetch an explicit HTTPS URL with a fresh validated pin for every hop.
 
@@ -269,6 +288,19 @@ async def fetch_https_url(
         raise WorkerFetchError("source_fetch_budget_exceeded")
 
     requested_url = _normalize_https_target(url)
+    redirect_host_allowlist: frozenset[str] | None = None
+    if allowed_redirect_hosts is not None:
+        try:
+            redirect_host_allowlist = frozenset(
+                normalize_dns_hostname(host) for host in allowed_redirect_hosts
+            )
+        except (TypeError, ValueError):
+            raise ValueError("Allowed redirect hosts must be valid DNS hostnames.") from None
+        if not redirect_host_allowlist:
+            raise ValueError("Allowed redirect hosts cannot be empty.")
+        initial_host = (urlsplit(requested_url).hostname or "").lower().rstrip(".")
+        if initial_host not in redirect_host_allowlist:
+            raise WorkerFetchError("redirect_host_not_allowed")
     current_url = requested_url
     resolver = PinnedPublicResolver(resolver_factory=resolver_factory)
     connector = aiohttp.TCPConnector(
@@ -313,13 +345,11 @@ async def fetch_https_url(
                             if response.status in _REDIRECT_STATUSES and location:
                                 if redirects_followed >= max_redirects:
                                     raise WorkerFetchError("redirect_limit_exceeded")
-                                try:
-                                    redirect_target = urljoin(current_url, location)
-                                except ValueError:
-                                    raise WorkerFetchError("destination_rejected") from None
-                                # Reject downgrade, non-HTTPS, userinfo, IP literals,
-                                # non-default ports, and malformed redirect authorities.
-                                current_url = _normalize_https_target(redirect_target)
+                                # Normalize and enforce the optional host boundary before
+                                # the next request can contact the redirect destination.
+                                current_url = _normalize_redirect_target(
+                                    current_url, location, redirect_host_allowlist
+                                )
                                 redirects_followed += 1
                                 continue
 
