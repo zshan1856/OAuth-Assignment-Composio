@@ -19,9 +19,10 @@ class FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, insert_row=None, existing_row=None):
+    def __init__(self, insert_row=None, existing_row=None, session_user="oauth_api"):
         self.insert_row = insert_row
         self.existing_row = existing_row
+        self.session_user = session_user
         self.calls = []
         self.entered = False
         self.exited = False
@@ -37,6 +38,8 @@ class FakeConnection:
     def execute(self, query, params=None):
         compact = " ".join(query.split())
         self.calls.append((compact, params))
+        if compact == "SELECT session_user":
+            return FakeCursor((self.session_user,))
         if compact.startswith("INSERT INTO private.oauth_investigations"):
             return FakeCursor(self.insert_row)
         if compact.startswith("SELECT create_request_hash"):
@@ -67,29 +70,36 @@ class Api1RepositoryTests(unittest.TestCase):
 
     def test_new_create_writes_investigation_run_and_created_event_in_one_transaction(self):
         connection = FakeConnection(insert_row=("investigation-id",))
+        connect = Mock(return_value=connection)
         repository = Api1Repository(
             "postgresql://oauth_api:test@localhost/test",
-            connect=Mock(return_value=connection),
+            connect=connect,
         )
         response = repository.create_investigation(
             self.body, "key-new", package_version="0.1.0"
         )
+        self.assertEqual(
+            connect.call_args.kwargs["options"],
+            "-c lock_timeout=2000 -c statement_timeout=5000 -c transaction_timeout=10000",
+        )
+        self.assertEqual(connect.call_args.kwargs["connect_timeout"], 3)
 
         self.assertTrue(connection.entered)
         self.assertTrue(connection.exited)
         self.assertEqual(response["application_id"], None)
         self.assertEqual(response["investigation_status"], "queued")
         self.assertEqual(response["run_number"], 1)
-        self.assertEqual(len(connection.calls), 3)
-        self.assertIn("INSERT INTO private.oauth_investigation_runs", connection.calls[1][0])
-        event_json = json.loads(connection.calls[2][1][0])
+        self.assertEqual(len(connection.calls), 4)
+        self.assertEqual(connection.calls[0][0], "SELECT session_user")
+        self.assertIn("INSERT INTO private.oauth_investigation_runs", connection.calls[2][0])
+        event_json = json.loads(connection.calls[3][1][0])
         self.assertEqual(event_json["event_type"], "investigation.created")
         self.assertEqual(event_json["payload"], {})
         self.assertEqual(len(event_json), 14)
         self.assertEqual(event_json["producer"]["producer_type"], "deterministic_service")
         self.assertEqual(event_json["sequence_number"], 1)
 
-        investigation_params = connection.calls[0][1]
+        investigation_params = connection.calls[1][1]
         self.assertEqual(investigation_params[1], "Notion")
         self.assertEqual(json.loads(investigation_params[3]), {
             "scenario_description": "Connect Notion to CRM"
@@ -118,7 +128,7 @@ class Api1RepositoryTests(unittest.TestCase):
             self.body, "key-replay", package_version="0.1.0"
         )
         self.assertEqual(response, stored)
-        self.assertEqual(len(connection.calls), 2)
+        self.assertEqual(len(connection.calls), 3)
         self.assertNotIn("INSERT INTO private.oauth_investigation_runs", " ".join(
             call[0] for call in connection.calls
         ))
@@ -138,7 +148,7 @@ class Api1RepositoryTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(caught.exception.code, "idempotency_conflict")
-        self.assertEqual(len(connection.calls), 2)
+        self.assertEqual(len(connection.calls), 3)
 
     def test_missing_conflict_row_is_internal_consistency_error(self):
         connection = FakeConnection(insert_row=None, existing_row=None)
@@ -150,6 +160,19 @@ class Api1RepositoryTests(unittest.TestCase):
             repository.create_investigation(
                 self.body, "key-race", package_version="0.1.0"
             )
+
+    def test_wrong_authenticated_database_role_fails_before_any_write(self):
+        connection = FakeConnection(insert_row=("must-not-be-used",), session_user="postgres")
+        repository = Api1Repository(
+            "postgresql://unexpected-privileged-login/test",
+            connect=Mock(return_value=connection),
+        )
+        with self.assertRaisesRegex(RuntimeError, "authenticate as oauth_api"):
+            repository.create_investigation(
+                self.body, "key-wrong-role", package_version="0.1.0"
+            )
+        self.assertEqual(len(connection.calls), 1)
+        self.assertEqual(connection.calls[0][0], "SELECT session_user")
 
 
 if __name__ == "__main__":
