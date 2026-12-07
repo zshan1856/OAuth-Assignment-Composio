@@ -15,6 +15,7 @@ from hashlib import sha256
 from html.parser import HTMLParser
 import json
 import os
+import re
 from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlsplit
 
@@ -53,7 +54,6 @@ _SHARED_HOSTING_SUFFIXES = (
     "wordpress.com",
     "wixsite.com",
     "myshopify.com",
-    "shopify.com",
     "notion.site",
     "readthedocs.io",
     "gitbook.io",
@@ -82,7 +82,7 @@ _NON_PROVIDER_SUFFIXES = (
     "producthunt.com",
     "trustpilot.com",
 )
-_DOC_HINTS = ("developer", "developers", "docs", "api", "oauth", "platform")
+_DOC_HINT_PATTERN = re.compile(r"(?:^|[/\\s._-])(?:developer|developers|docs|api|oauth|platform)(?:$|[/\\s._-])")
 _GENERIC_NAMES = frozenset({"home", "homepage", "welcome", "official website", "documentation"})
 
 
@@ -180,7 +180,7 @@ class _MetadataParser(HTMLParser):
         links = []
         for href, text in self._anchors:
             hint = f"{href} {text}".casefold()
-            if any(word in hint for word in _DOC_HINTS):
+            if _DOC_HINT_PATTERN.search(hint):
                 links.append((href, text))
         return _PageMetadata(
             title=title[:300],
@@ -234,9 +234,13 @@ def _is_shared_or_directory_host(hostname: str) -> bool:
         host = normalize_dns_hostname(hostname)
     except ValueError:
         return True
+    if any(host.endswith("." + suffix) for suffix in _SHARED_HOSTING_SUFFIXES):
+        return True
+    if host in _SHARED_HOSTING_SUFFIXES and host != "wordpress.com":
+        return True
     return any(
         host == suffix or host.endswith("." + suffix)
-        for suffix in (*_SHARED_HOSTING_SUFFIXES, *_NON_PROVIDER_SUFFIXES)
+        for suffix in _NON_PROVIDER_SUFFIXES
     )
 
 
@@ -588,7 +592,7 @@ def _homepage_identity(
             return None
         if not page.title:
             return None
-        if _normalize_name(canonical_name) not in _normalize_name(page.title):
+        if not _contains_name(page.title, canonical_name):
             return None
         return canonical_name, canonical_domain, canonical_url
     except (ValueError, TypeError):
@@ -621,15 +625,24 @@ def _developer_urls(
     return tuple(found)
 
 
+def _contains_name(candidate: str, expected: str) -> bool:
+    candidate_normalized = _normalize_name(candidate)
+    expected_normalized = _normalize_name(expected)
+    if candidate_normalized == expected_normalized:
+        return True
+    return bool(
+        re.search(
+            rf"(?<![a-z0-9]){re.escape(expected_normalized)}(?![a-z0-9])",
+            candidate_normalized,
+        )
+    )
+
+
 def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
     candidates = [page.title, page.site_name, page.application_name, *page.jsonld_names]
-    normalized_expected = _normalize_name(canonical_name)
     return any(
         isinstance(candidate, str)
-        and (
-            _normalize_name(candidate) == normalized_expected
-            or normalized_expected in _normalize_name(candidate)
-        )
+        and _contains_name(candidate, canonical_name)
         for candidate in candidates
         if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
     )
