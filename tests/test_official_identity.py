@@ -7,6 +7,7 @@ import unittest
 from oauth_investigation_api.worker.official_identity import (
     OfficialIdentityVerifier,
     OpenAIResponsesWebSearch,
+    OpenAIWebSearchError,
     SearchSource,
     _extract_search_sources,
     _parse_html,
@@ -127,6 +128,18 @@ class SearchSourceExtractionTests(unittest.TestCase):
         self.assertEqual(page.jsonld_names, ("Verified App",))
 
 
+class OpenAIResponsesWebSearchConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_api_key_fails_with_a_sanitized_error(self):
+        searcher = OpenAIResponsesWebSearch("")
+        with self.assertRaisesRegex(OpenAIWebSearchError, "OPENAI_API_KEY is not configured"):
+            await searcher.search("Slack")
+
+    async def test_empty_application_query_is_rejected(self):
+        searcher = OpenAIResponsesWebSearch("synthetic-test-key")
+        with self.assertRaises(ValueError):
+            await searcher.search("   ")
+
+
 class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
     async def test_requires_search_discovery_homepage_identity_and_linked_developer_docs(self):
         searcher = FakeSearcher([
@@ -212,24 +225,28 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
         self.assertEqual(fetcher.urls, [])
 
-    async def test_developer_documentation_must_be_linked_and_same_domain(self):
-        homepage = HOME.replace(
-            'href="/developers/oauth"',
-            'href="https://external-docs.example/oauth"',
-        )
+    async def test_unlinked_external_documentation_is_not_considered(self):
         searcher = FakeSearcher([
-            SearchSource("https://verified-app.example/", "Verified App")
+            SearchSource("https://verified-app.example/", "Verified App"),
+            SearchSource("https://external-docs.example/oauth", "Verified App OAuth API docs"),
         ])
         fetcher = FakeFetcher({
             "https://verified-app.example/": html_response(
-                "https://verified-app.example/", homepage
-            )
+                "https://verified-app.example/", HOME.replace(
+                    'href="/developers/oauth"',
+                    'href="/product/canvas"',
+                )
+            ),
+            "https://verified-app.example/product/canvas": html_response(
+                "https://verified-app.example/product/canvas",
+                "<html><head><title>Verified App Canvas</title><meta property='og:site_name' content='Verified App'></head><body>Collaboration feature</body></html>",
+            ),
         })
         verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
 
         result = await verifier({"submitted_input": "Verified App"})
         self.assertIsNone(result)
-        self.assertEqual(fetcher.urls, ["https://verified-app.example/"])
+        self.assertNotIn("https://external-docs.example/", fetcher.urls)
 
     async def test_www_to_apex_canonical_relationship_is_explicitly_supported(self):
         # The fetched host is www, while the page's canonical link remains apex.
@@ -273,6 +290,74 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
 
         result = await verifier({"submitted_input": "Verified App"})
         self.assertIsNone(result)
+
+    async def test_feature_page_is_not_misclassified_as_developer_documentation(self):
+        feature_page = """<!doctype html><html><head>
+        <title>Verified App Canvas</title>
+        <meta property="og:site_name" content="Verified App">
+        </head><body><h1>Verified App Canvas</h1>
+        <p>Create, share and collaborate on visual workspaces.</p>
+        </body></html>"""
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="/developers/canvas"',
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", homepage
+            ),
+            "https://verified-app.example/developers/canvas": html_response(
+                "https://verified-app.example/developers/canvas", feature_page
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+
+    async def test_officially_linked_external_developer_documentation_is_accepted(self):
+        external_home = HOME.replace(
+            'href="/developers/oauth"',
+            'href="https://docs.example.dev/oauth/authorization"',
+        )
+        external_docs = """<!doctype html><html><head>
+        <title>Verified App OAuth API Reference</title>
+        <meta property="og:site_name" content="Verified App">
+        <meta name="description" content="Developer documentation for OAuth API">
+        <link rel="canonical" href="https://docs.example.dev/oauth/authorization">
+        </head><body><h1>OAuth authorization</h1>
+        <p>Exchange the authorization code at the token endpoint. Configure redirect URI and scopes.</p>
+        </body></html>"""
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", external_home
+            ),
+            "https://docs.example.dev/oauth/authorization": html_response(
+                "https://docs.example.dev/oauth/authorization", external_docs
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.developer_url,
+            "https://docs.example.dev/oauth/authorization",
+        )
+        self.assertEqual(
+            result.evidence[1]["source_url"],
+            "https://docs.example.dev/oauth/authorization",
+        )
+        self.assertEqual(
+            result.evidence[1]["relationship"],
+            "officially_linked_developer_documentation",
+        )
 
     async def test_developer_documentation_cross_domain_redirect_is_rejected(self):
         searcher = FakeSearcher([
