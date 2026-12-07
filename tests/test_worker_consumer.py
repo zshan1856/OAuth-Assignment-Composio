@@ -59,12 +59,29 @@ class WorkerQueueConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(handled, [lease])
         self.assertEqual(repository.claim_count, 1)
 
-    async def test_shutdown_after_claim_does_not_start_handler(self):
+    async def test_shutdown_before_claim_does_not_poll_database(self):
+        repository = FakeRepository([make_lease()])
+        supervisor = LeaseSupervisor(repository, renewal_interval_seconds=0.05)
+        shutdown = asyncio.Event()
+        shutdown.set()
+        consumer = WorkerQueueConsumer(repository, supervisor, Mock())
+
+        self.assertFalse(await consumer.run_once(shutdown))
+        self.assertEqual(repository.claim_count, 0)
+
+    async def test_shutdown_racing_with_claim_does_not_start_handler(self):
         lease = make_lease()
         repository = FakeRepository([lease])
         supervisor = LeaseSupervisor(repository, renewal_interval_seconds=0.05)
         shutdown = asyncio.Event()
-        shutdown.set()
+        original_claim = repository.claim_next
+
+        def claim_and_signal_shutdown():
+            lease_result = original_claim()
+            shutdown.set()
+            return lease_result
+
+        repository.claim_next = claim_and_signal_shutdown
         handled = []
 
         async def handler(received):
@@ -73,6 +90,7 @@ class WorkerQueueConsumerTests(unittest.IsolatedAsyncioTestCase):
         consumer = WorkerQueueConsumer(repository, supervisor, handler)
         self.assertTrue(await consumer.run_once(shutdown))
         self.assertEqual(handled, [])
+        self.assertEqual(repository.claim_count, 1)
 
     async def test_handler_failure_propagates_and_is_not_silently_retried(self):
         lease = make_lease()
