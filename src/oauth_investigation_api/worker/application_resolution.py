@@ -945,8 +945,8 @@ class ApplicationResolutionStage:
             """
             INSERT INTO private.oauth_applications
                 (canonical_name,normalized_name,identity_key,canonical_domain,
-                 website_url,developer_url,composio_toolkit_slug,aliases,metadata,updated_at)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,clock_timestamp())
+                 website_url,developer_url,composio_toolkit_slug,aliases,metadata)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb)
             ON CONFLICT (identity_key) DO NOTHING
             RETURNING id
             """,
