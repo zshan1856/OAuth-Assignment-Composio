@@ -1093,6 +1093,7 @@ class BrowserExecutionStage:
                 event_type="test.started",
                 stage_run_id=stage_run_id,
                 payload={
+                    "test_id": item["test_run_id"],
                     "test_run_id": item["test_run_id"],
                     "test_type": item["test_type"],
                     "test_name": item["test_name"],
