@@ -5,7 +5,6 @@ injected so this boundary can be tested without network calls or credentials.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from collections import Counter
@@ -42,10 +41,6 @@ class GuideCompositionError(RuntimeError):
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _json_safe(value: Any) -> Any:
-    return json.loads(json.dumps(value, default=lambda item: item.isoformat() if isinstance(item, datetime) else str(item)))
 
 
 def _slug(value: str) -> str:
@@ -136,7 +131,7 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             "authority_level": source.source_authority,
             "relevance": "high" if source.source_authority == "official" else "medium",
             "retrieved_at": source.retrieved_at.isoformat() if source.retrieved_at else None,
-            "last_updated_at": source.metadata.get("last_updated_at"),
+            "last_updated_at": None,
             "supporting_claim_keys": [
                 claim.claim_key or str(claim.id)
                 for claim in snapshot.claims
@@ -318,6 +313,12 @@ async def compose_guide(
     """Run injected structured generation, then deterministically assemble the guide."""
     if not isinstance(snapshot, GuideCompositionInput):
         raise TypeError("A validated GuideCompositionInput is required.")
+    # Revalidate even an existing Pydantic instance: model_copy(update=...) can
+    # bypass validators, and Stage 7 must not trust a stale or mutated snapshot.
+    try:
+        snapshot = GuideCompositionInput.model_validate(snapshot.model_dump(mode="python"))
+    except Exception:
+        raise GuideCompositionError("composition_input_invalid") from None
     if not callable(composer):
         raise TypeError("A composer callable is required.")
     context = build_composer_context(snapshot)
