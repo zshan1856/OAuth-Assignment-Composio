@@ -55,6 +55,9 @@ class WorkerQueueConsumer:
         the lease is intentionally left for database expiry/reclaim; no work is
         started after shutdown has been observed.
         """
+        if shutdown_event is not None and shutdown_event.is_set():
+            return False
+
         claim_task = asyncio.create_task(asyncio.to_thread(self._repository.claim_next))
         try:
             lease = await asyncio.shield(claim_task)
