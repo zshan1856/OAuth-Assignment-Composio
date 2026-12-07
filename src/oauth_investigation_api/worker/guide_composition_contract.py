@@ -232,13 +232,14 @@ def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
         }
 
     raw_status = output.get("lookup_status")
+    stage_failed = stage.status in {"blocked", "failed"}
     toolkit = output.get("toolkit")
-    toolkit = toolkit if isinstance(toolkit, dict) else None
+    toolkit = toolkit if isinstance(toolkit, dict) and not stage_failed else None
     schemes = toolkit.get("managed_auth_schemes") if toolkit else []
     schemes = schemes if isinstance(schemes, list) else []
     oauth2 = any(isinstance(value, str) and value.lower() == "oauth2" for value in schemes)
 
-    if stage.status in {"blocked", "failed"}:
+    if stage_failed:
         lookup_status = "error"
     elif raw_status == "ambiguous":
         lookup_status = "partial"
@@ -258,7 +259,7 @@ def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
     else:
         availability = "unknown"
 
-    provider_setup = output.get("provider_side_oauth_setup_required")
+    provider_setup = None if stage_failed else output.get("provider_side_oauth_setup_required")
     if provider_setup is True:
         custom_required = "required"
     elif provider_setup is False:
