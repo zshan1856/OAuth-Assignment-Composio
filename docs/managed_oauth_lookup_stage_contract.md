@@ -39,7 +39,7 @@ A toolkit candidate is accepted for detail lookup only when both deterministic s
 - Exact normalized toolkit display name.
 - Exact HTTPS `meta.app_url` hostname equal to the already verified canonical domain.
 
-Both must match the same single candidate. A domain-only match is insufficient because distinct products can share a corporate domain. A name-only match, multiple exact matches, conflicting same-name/domain candidates, a truncated result set or missing identity metadata produces `ambiguous`. Similar names or a shared corporate domain alone never produce `supported`.
+Both must match the same single candidate. Name normalization uses Unicode NFKC compatibility normalization and case-folding while preserving letters and numbers across scripts; values containing no letters or numbers cannot establish a name match. A domain-only match is insufficient because distinct products can share a corporate domain. A name-only match, multiple exact matches, conflicting same-name/domain candidates, a truncated result set, malformed candidate entries or missing/unusable identity metadata produces `ambiguous`. Similar names or a shared corporate domain alone never produce `supported`.
 
 The terminal lookup statuses are:
 
