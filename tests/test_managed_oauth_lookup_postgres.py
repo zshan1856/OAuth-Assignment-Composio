@@ -49,22 +49,22 @@ def worker_dsn():
     )
 
 
-def toolkit_search():
+def toolkit_search(domain):
     return {
         "items": [{
             "slug": "github",
             "name": "GitHub",
-            "meta": {"app_url": "https://github.com"},
+            "meta": {"app_url": f"https://{domain}"},
         }],
         "next_cursor": None,
     }
 
 
-def toolkit_detail():
+def toolkit_detail(domain):
     return {
         "slug": "github",
         "name": "GitHub",
-        "meta": {"app_url": "https://github.com"},
+        "meta": {"app_url": f"https://{domain}"},
         "composio_managed_auth_schemes": ["oauth2"],
         "composio_managed_auth": [{
             "managed_app_id": "ma_ci_fixture",
@@ -77,8 +77,11 @@ def toolkit_detail():
 
 
 class FakeComposioFetcher:
+    def __init__(self, domain):
+        self.domain = domain
+
     async def __call__(self, url, *, api_key):
-        body = toolkit_search() if "/toolkits?" in url else toolkit_detail()
+        body = toolkit_search(self.domain) if "/toolkits?" in url else toolkit_detail(self.domain)
         return type("Response", (), {
             "status_code": 200,
             "body": json.dumps(body).encode(),
@@ -96,11 +99,12 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
 
     def create_run(self):
         investigation_id, run_id, application_id = uuid4(), uuid4(), uuid4()
+        domain = f"github-{uuid4().hex}.example"
         trace_id, event_id = uuid4(), uuid4()
         evidence = [{
             "evidence_id": "official-site",
             "evidence_type": "official_website",
-            "source_url": "https://github.com/",
+            "source_url": f"https://{domain}/",
             "source_title": "GitHub",
             "source_authority": "official",
             "verification_status": "verified",
@@ -117,11 +121,13 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
                 INSERT INTO private.oauth_applications
                     (id,canonical_name,normalized_name,identity_key,canonical_domain,
                      website_url,developer_url,aliases,metadata)
-                VALUES (%s,'GitHub','github','domain:v1:github.com',
-                        'github.com','https://github.com/',NULL,'[]'::jsonb,%s::jsonb)
+                VALUES (%s,'GitHub','github',%s,%s,%s,NULL,'[]'::jsonb,%s::jsonb)
                 """,
                 (
                     application_id,
+                    f"domain:v1:{domain}",
+                    domain,
+                    f"https://{domain}/",
                     json.dumps({
                         "identity_policy_version": "domain.v1",
                         "identity_evidence": evidence,
@@ -182,10 +188,10 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
             if first is None or first[0] != run_id:
                 raise AssertionError("Synthetic fixture is not first in the disposable queue.")
-        return investigation_id, run_id
+        return investigation_id, run_id, domain
 
     async def test_rejects_tampered_persisted_identity_evidence(self):
-        _, run_id = self.create_run()
+        _, run_id, domain = self.create_run()
         with admin_connection() as connection:
             connection.execute(
                 """
@@ -195,8 +201,9 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
                     '{identity_evidence,0,observed_value}',
                     '"attacker.example"'::jsonb
                 )
-                WHERE canonical_domain='github.com'
-                """
+                WHERE canonical_domain=%s
+                """,
+                (domain,),
             )
         repository = WorkerLeaseRepository(
             self.worker_database_url,
@@ -208,7 +215,7 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lease.run_id, run_id)
         stage = ComposioManagedOAuthLookupStage(
             repository, api_key="fake-ci-key",
-            client=ComposioManagedOAuthClient("fake-ci-key", fetcher=FakeComposioFetcher()),
+            client=ComposioManagedOAuthClient("fake-ci-key", fetcher=FakeComposioFetcher(domain)),
         )
         with self.assertRaises(ManagedOAuthLookupError) as raised:
             stage._begin_stage(lease)
@@ -217,7 +224,7 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_persists_managed_oauth_result_sources_and_events(self):
-        investigation_id, run_id = self.create_run()
+        investigation_id, run_id, domain = self.create_run()
         repository = WorkerLeaseRepository(
             self.worker_database_url,
             f"ci-managed-oauth-{uuid4().hex[:12]}",
@@ -226,7 +233,7 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
         lease = repository.claim_next()
         self.assertIsNotNone(lease)
         self.assertEqual(lease.run_id, run_id)
-        client = ComposioManagedOAuthClient("fake-ci-key", fetcher=FakeComposioFetcher())
+        client = ComposioManagedOAuthClient("fake-ci-key", fetcher=FakeComposioFetcher(domain))
         stage = ComposioManagedOAuthLookupStage(
             repository, api_key="fake-ci-key", client=client
         )
