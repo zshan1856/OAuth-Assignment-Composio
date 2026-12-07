@@ -18,6 +18,7 @@ class WorkerSettings:
     worker_id: str
     lease_duration_seconds: int = 300
     poll_interval_seconds: float = 2.0
+    composio_api_key: str | None = None
 
     @classmethod
     def from_environment(cls) -> "WorkerSettings":
@@ -52,4 +53,5 @@ class WorkerSettings:
             worker_id=worker_id,
             lease_duration_seconds=lease_duration,
             poll_interval_seconds=poll_interval,
+            composio_api_key=(os.environ.get("COMPOSIO_API_KEY", "").strip() or None),
         )
