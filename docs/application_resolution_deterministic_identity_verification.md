@@ -26,10 +26,11 @@ A candidate is accepted only when all of these checks pass:
 4. The homepage exposes a non-generic application name through `og:site_name`, `application-name`, or supported JSON-LD metadata.
 5. When the user submitted a name, the declared application name matches it exactly after conservative normalization.
 6. The homepage title corroborates the declared application name.
-7. Any canonical URL remains on the fetched host, except the explicitly permitted `www.` to apex canonical relationship.
+7. Any homepage redirect remains on the same host, except the explicitly permitted `www.` to apex redirect. Any canonical URL remains on the fetched host, except the explicitly permitted `www.` to apex canonical relationship.
 8. The homepage links to a developer/API/OAuth documentation page on the same canonical domain or one of its subdomains.
-9. The linked documentation page independently fetches successfully and identifies the same application.
-10. Exactly one candidate canonical domain satisfies the checks. Zero or multiple candidates return no verified identity and the existing human-review path remains in force.
+9. The linked documentation page independently fetches successfully, remains on the canonical domain or its subdomain after redirects, has no conflicting canonical host, and identifies the same application.
+10. A submitted URL path is reused only if it is the candidate origin homepage; a non-root path is not treated as the homepage.
+11. Exactly one candidate canonical domain satisfies the checks. Zero or multiple candidates return no verified identity and the existing human-review path remains in force.
 
 A URL submitted by the user is not itself used as a search result or as proof. If a matching candidate is found independently through search discovery, the submitted fetch may be reused only when it is the same origin; the homepage and linked documentation checks still apply.
 
@@ -56,6 +57,7 @@ The existing stage then performs its existing lease-fenced transaction. Canonica
 - Search uses one bounded Responses API request with low search context and `store: false`.
 - The OpenAI API request itself uses the existing pinned public DNS resolver, TLS validation, no environment proxy, no redirects, no cookies, and a bounded response body.
 - Candidate pages use the existing `fetch_https_url` transport and one shared 60-second source-fetch budget for the stage.
+- Homepage and developer-documentation redirects are checked against the canonical-domain relationship after retrieval; an unrelated redirect destination is rejected.
 - Search candidates are capped; homepage candidates and linked developer pages are capped.
 - No outbound request occurs inside the canonical-write database transaction.
 
