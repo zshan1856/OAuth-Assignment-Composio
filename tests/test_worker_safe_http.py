@@ -172,6 +172,7 @@ class WorkerPinnedResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(item["hostname"] == "example.com" for item in resolved))
             self.assertFalse(connector.use_dns_cache)
             self.assertTrue(connector._force_close)
+            self.assertIs(connector._ssl, True)
             self.assertEqual(len(factory.instances), 1)
             self.assertEqual(
                 [call[1] for call in factory.instances[0].calls],
@@ -450,6 +451,20 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
                     max_response_bytes=5,
                 )
         self.assertEqual(caught.exception.reason_code, "response_too_large")
+
+    async def test_response_body_at_exact_limit_is_accepted(self):
+        factory = FakeDnsFactory([{"A": ["8.8.8.8"], "AAAA": []}])
+        patcher, _ = self._patch_session(
+            [FakeResponse(200, {"Content-Length": "5"}, [b"12345"])],
+            factory,
+        )
+        with patcher:
+            result = await fetch_https_url(
+                "https://example.com/",
+                resolver_factory=factory,
+                max_response_bytes=5,
+            )
+        self.assertEqual(result.body, b"12345")
 
     async def test_declared_response_body_limit_is_enforced(self):
         factory = FakeDnsFactory([{"A": ["8.8.8.8"], "AAAA": []}])
