@@ -126,5 +126,76 @@ class GuideCompositionInputContractTests(unittest.TestCase):
             GuideCompositionInput.model_validate(value)
 
 
+class ManagedOAuthMappingTests(unittest.TestCase):
+    def stage(self, lookup_status, *, status="completed", schemes=None):
+        from oauth_investigation_api.worker.guide_composition_contract import UpstreamStage
+        return UpstreamStage.model_validate({
+            "stage_name": "managed_oauth_lookup",
+            "stage_run_id": str(uuid4()),
+            "attempt_number": 1,
+            "status": status,
+            "output_json": {
+                "contract_version": "managed_oauth_lookup.output.v1",
+                "lookup_status": lookup_status,
+                "toolkit": ({
+                    "slug": "example",
+                    "name": "Example",
+                    "managed_auth_schemes": schemes or ["oauth2"],
+                } if lookup_status == "supported" else None),
+                "limitations": [],
+            },
+        })
+
+    def test_supported_oauth2_maps_to_found_and_available(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
+        result = map_managed_oauth(self.stage("supported"))
+        self.assertEqual(result["lookup_status"], "found")
+        self.assertEqual(result["availability"], "available")
+        self.assertEqual(result["auth_scheme"], "oauth2")
+        self.assertEqual(result["custom_oauth_app_required"], "not_required")
+        self.assertEqual(result["scenario_compatibility"], "unknown")
+
+    def test_no_identity_match_maps_to_not_found(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
+        result = map_managed_oauth(self.stage("unsupported"))
+        self.assertEqual(result["lookup_status"], "not_found")
+        self.assertEqual(result["availability"], "unavailable")
+        self.assertEqual(result["custom_oauth_app_required"], "required")
+
+    def test_ambiguous_match_maps_to_partial_and_unknown(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
+        result = map_managed_oauth(self.stage("ambiguous"))
+        self.assertEqual(result["lookup_status"], "partial")
+        self.assertEqual(result["availability"], "unknown")
+        self.assertEqual(result["custom_oauth_app_required"], "unknown")
+
+    def test_failed_stage_maps_to_error_even_if_output_claims_supported(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
+        result = map_managed_oauth(self.stage("supported", status="failed"))
+        self.assertEqual(result["lookup_status"], "error")
+        self.assertEqual(result["availability"], "unknown")
+
+    def test_wrong_stage_rejected(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth, UpstreamStage
+        stage = UpstreamStage.model_validate({
+            "stage_name": "test_planning", "stage_run_id": str(uuid4()),
+            "attempt_number": 1, "status": "completed", "output_json": {},
+        })
+        with self.assertRaises(ValueError):
+            map_managed_oauth(stage)
+
+    def test_unknown_contract_version_fails_closed(self):
+        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth, UpstreamStage
+        stage = UpstreamStage.model_validate({
+            "stage_name": "managed_oauth_lookup", "stage_run_id": str(uuid4()),
+            "attempt_number": 1, "status": "completed",
+            "output_json": {"contract_version": "unexpected"},
+        })
+        result = map_managed_oauth(stage)
+        self.assertEqual(result["lookup_status"], "error")
+        self.assertEqual(result["availability"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()
+
