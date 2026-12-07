@@ -177,6 +177,37 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(claims, [])
         self.assertEqual(coverage["redirect_uri"]["status"], "missing")
 
+    def test_conflict_group_must_refer_to_same_requirement(self):
+        first = source(excerpt="The callback URL must use HTTPS.")
+        second = source(excerpt="The callback URL may use HTTP during development.")
+        one = claim(
+            first,
+            key="redirect_uri.scheme",
+            claim_type="redirect_uri",
+            text="The callback URL must use HTTPS.",
+            status="conflicting",
+            verification="conflicting",
+            group="redirect-uri-scheme",
+            quote="The callback URL must use HTTPS.",
+            support_type="contradiction",
+        )
+        two = claim(
+            second,
+            key="redirect_uri.host",
+            claim_type="redirect_uri",
+            text="The callback URL may use HTTP during development.",
+            status="conflicting",
+            verification="conflicting",
+            group="redirect-uri-scheme",
+            quote="The callback URL may use HTTP during development.",
+            support_type="contradiction",
+        )
+        claims, coverage, _ = _validate_model_output(
+            {"claims": [one, two], "limitations": []}, [first, second]
+        )
+        self.assertEqual(claims, [])
+        self.assertEqual(coverage["redirect_uri"]["status"], "missing")
+
     def test_unverified_claim_is_kept_as_unknown_not_as_a_fact(self):
         src = source()
         proposed = claim(
