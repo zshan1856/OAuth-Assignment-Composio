@@ -1,0 +1,374 @@
+"""Tests for conservative official-identity discovery and verification."""
+from __future__ import annotations
+
+import hashlib
+import unittest
+
+from oauth_investigation_api.worker.official_identity import (
+    OfficialIdentityVerifier,
+    OpenAIResponsesWebSearch,
+    SearchSource,
+    _extract_search_sources,
+    _parse_html,
+)
+from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+
+
+def html_response(url: str, body: str) -> WorkerFetchResult:
+    encoded = body.encode("utf-8")
+    return WorkerFetchResult(
+        requested_url=url,
+        final_url=url,
+        status_code=200,
+        headers={"content-type": "text/html; charset=utf-8"},
+        body=encoded,
+        redirects_followed=0,
+    )
+
+
+class FakeSearcher:
+    def __init__(self, sources):
+        self.sources = tuple(sources)
+        self.queries = []
+
+    async def search(self, application_name):
+        self.queries.append(application_name)
+        return self.sources
+
+
+class FakeFetcher:
+    def __init__(self, pages):
+        self.pages = pages
+        self.urls = []
+        self.budgets = []
+
+    async def __call__(self, url, *, budget):
+        self.urls.append(url)
+        self.budgets.append(budget)
+        result = self.pages.get(url)
+        if result is None:
+            raise AssertionError(f"Unexpected URL fetch: {url}")
+        return result
+
+
+HOME = """<!doctype html>
+<html>
+<head>
+  <title>Verified App</title>
+  <meta property="og:site_name" content="Verified App">
+  <link rel="canonical" href="https://verified-app.example/">
+</head>
+<body>
+  <a href="/developers/oauth">Developer documentation</a>
+</body>
+</html>"""
+
+DOCS = """<!doctype html>
+<html>
+<head>
+  <title>Verified App Developer Documentation</title>
+  <meta property="og:site_name" content="Verified App">
+</head>
+<body>OAuth setup instructions</body>
+</html>"""
+
+
+class SearchSourceExtractionTests(unittest.TestCase):
+    def test_extracts_only_https_sources_from_web_search_call_items(self):
+        payload = {
+            "output": [
+                {
+                    "type": "web_search_call",
+                    "action": {
+                        "sources": [
+                            {"url": "https://verified-app.example/", "title": "Verified App"},
+                            {"url": "http://insecure.example/", "title": "Insecure"},
+                            {"url": "https://user:pass@bad.example/", "title": "Credentials"},
+                        ]
+                    },
+                },
+                {
+                    "type": "message",
+                    "content": [{"text": "https://not-a-source.example/"}],
+                },
+            ]
+        }
+        sources = _extract_search_sources(payload)
+        self.assertEqual(
+            [(item.url, item.title) for item in sources],
+            [("https://verified-app.example/", "Verified App")],
+        )
+
+    def test_ignores_missing_or_malformed_source_lists(self):
+        self.assertEqual(_extract_search_sources({"output": [{"type": "web_search_call"}]}), ())
+        self.assertEqual(_extract_search_sources(None), ())
+
+    def test_html_parser_extracts_brand_canonical_and_developer_links(self):
+        page = _parse_html(HOME.encode("utf-8"))
+        self.assertIsNotNone(page)
+        self.assertEqual(page.title, "Verified App")
+        self.assertEqual(page.site_name, "Verified App")
+        self.assertEqual(page.canonical_url, "https://verified-app.example/")
+        self.assertEqual(page.developer_links, (("/developers/oauth", "Developer documentation"),))
+
+    def test_words_containing_api_are_not_mistaken_for_developer_links(self):
+        page = _parse_html(
+            b'<html><head><title>Capital One</title></head>'
+            b'<body><a href="/capital-one">Capital One</a></body></html>'
+        )
+        self.assertEqual(page.developer_links, ())
+
+    def test_html_parser_extracts_product_name_from_json_ld(self):
+        body = b"""<html><head><title>Verified App</title>
+        <script type="application/ld+json">
+        {"@type":"SoftwareApplication","name":"Verified App"}
+        </script></head></html>"""
+        page = _parse_html(body)
+        self.assertEqual(page.jsonld_names, ("Verified App",))
+
+
+class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
+    async def test_requires_search_discovery_homepage_identity_and_linked_developer_docs(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App official website")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", HOME),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "submitted_url": None,
+        })
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Verified App")
+        self.assertEqual(result.website_url, "https://verified-app.example/")
+        self.assertEqual(
+            result.developer_url,
+            "https://verified-app.example/developers/oauth",
+        )
+        self.assertEqual(
+            [item["evidence_type"] for item in result.evidence],
+            ["official_website", "official_developer_documentation"],
+        )
+        self.assertEqual(
+            [item["verification_status"] for item in result.evidence],
+            ["verified", "verified"],
+        )
+        self.assertTrue(all(item["source_authority"] == "official" for item in result.evidence))
+        self.assertEqual(
+            result.evidence[0]["content_hash"],
+            hashlib.sha256(HOME.encode("utf-8")).hexdigest(),
+        )
+        self.assertEqual(searcher.queries, ["Verified App"])
+        self.assertEqual(len(fetcher.urls), 2)
+        self.assertIs(fetcher.budgets[0], fetcher.budgets[1])
+
+    async def test_user_submitted_url_without_search_corroboration_is_not_enough(self):
+        searcher = FakeSearcher([])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            )
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "submitted_url": "https://verified-app.example/",
+        })
+
+        self.assertIsNone(result)
+        self.assertEqual(fetcher.urls, [])
+
+    async def test_homepage_brand_must_match_submitted_application_name(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            )
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Different App"})
+        self.assertIsNone(result)
+        self.assertEqual(fetcher.urls, ["https://verified-app.example/"])
+
+    async def test_shared_hosting_domain_cannot_become_canonical_identity(self):
+        searcher = FakeSearcher([
+            SearchSource("https://customer.github.io/", "Verified App")
+        ])
+        fetcher = FakeFetcher({})
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+        self.assertEqual(fetcher.urls, [])
+
+    async def test_developer_documentation_must_be_linked_and_same_domain(self):
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="https://external-docs.example/oauth"',
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", homepage
+            )
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+        self.assertEqual(fetcher.urls, ["https://verified-app.example/"])
+
+    async def test_www_to_apex_canonical_relationship_is_explicitly_supported(self):
+        # The fetched host is www, while the page's canonical link remains apex.
+        homepage = HOME
+        searcher = FakeSearcher([
+            SearchSource("https://www.verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://www.verified-app.example/": html_response(
+                "https://www.verified-app.example/", homepage
+            ),
+            "https://www.verified-app.example/developers/oauth": html_response(
+                "https://www.verified-app.example/developers/oauth",
+                DOCS.replace(
+                    "https://verified-app.example/",
+                    "https://www.verified-app.example/",
+                ),
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNotNone(result)
+        self.assertEqual(result.website_url, "https://verified-app.example/")
+        self.assertEqual(result.evidence[0]["observed_value"], "verified-app.example")
+
+    async def test_homepage_cross_domain_redirect_is_rejected(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        redirected = WorkerFetchResult(
+            requested_url="https://verified-app.example/",
+            final_url="https://attacker.example/",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=HOME.encode("utf-8"),
+            redirects_followed=1,
+        )
+        fetcher = FakeFetcher({"https://verified-app.example/": redirected})
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+
+    async def test_developer_documentation_cross_domain_redirect_is_rejected(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        redirected_docs = WorkerFetchResult(
+            requested_url="https://verified-app.example/developers/oauth",
+            final_url="https://attacker.example/oauth",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=DOCS.encode("utf-8"),
+            redirects_followed=1,
+        )
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": redirected_docs,
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+
+    async def test_non_root_submitted_url_is_not_reused_as_homepage(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        initial_fetch = html_response(
+            "https://verified-app.example/about",
+            "<html><head><title>About</title></head></html>",
+        )
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "fetch_result": initial_fetch,
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(fetcher.urls[0], "https://verified-app.example/")
+
+    async def test_multiple_verified_domains_are_ambiguous(self):
+        other_home = HOME.replace(
+            "verified-app.example", "verified-app-two.example"
+        )
+        other_docs = DOCS
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App"),
+            SearchSource("https://verified-app-two.example/", "Verified App"),
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+            "https://verified-app-two.example/": html_response(
+                "https://verified-app-two.example/", other_home
+            ),
+            "https://verified-app-two.example/developers/oauth": html_response(
+                "https://verified-app-two.example/developers/oauth", other_docs
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+
+    async def test_url_input_is_searched_by_host_and_page_brand_is_used(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "https://verified-app.example/"})
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Verified App")
+        self.assertEqual(searcher.queries, ["verified-app.example"])
+
+
+if __name__ == "__main__":
+    unittest.main()
