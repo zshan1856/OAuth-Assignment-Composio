@@ -1095,16 +1095,17 @@ class EvidenceExtractionStage:
                     timestamp=completed_at,
                 ),
             )
+            # oauth_append_event projects stage.started/terminal lifecycle
+            # events into started_at, status and completed_at. The worker's
+            # direct column grant is intentionally limited to output_json.
             connection.execute(
                 """
                 UPDATE private.oauth_investigation_stage_runs
-                SET status=%s,output_json=%s::jsonb,completed_at=%s,updated_at=clock_timestamp()
+                SET output_json=%s::jsonb,updated_at=clock_timestamp()
                 WHERE id=%s AND run_id=%s
                 """,
                 (
-                    stage_status,
                     json.dumps(output, ensure_ascii=False, separators=(",", ":")),
-                    completed_at,
                     stage_run_id,
                     lease.run_id,
                 ),
