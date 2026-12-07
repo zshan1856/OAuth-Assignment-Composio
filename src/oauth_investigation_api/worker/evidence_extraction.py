@@ -507,9 +507,13 @@ def _validate_model_output(
             groups.setdefault(claim["contradiction_group"], []).append(claim)
     invalid_groups = {
         group for group, claims in groups.items()
-        if len(claims) < 2 or len({
-            ref["source_id"] for claim in claims for ref in claim["source_refs"]
-        }) < 2
+        if (
+            len(claims) < 2
+            or len({ref["source_id"] for claim in claims for ref in claim["source_refs"]}) < 2
+            or len({claim["claim_key"] for claim in claims}) != 1
+            or len({claim["claim_type"] for claim in claims}) != 1
+            or len({claim["claim_text"] for claim in claims}) != len(claims)
+        )
     }
     if invalid_groups:
         accepted = [
