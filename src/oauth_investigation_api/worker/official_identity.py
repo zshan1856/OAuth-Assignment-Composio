@@ -8,7 +8,6 @@ that is independently fetched through the pinned public HTTPS transport.
 """
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -84,10 +83,6 @@ _NON_PROVIDER_SUFFIXES = (
 )
 _DOC_HINT_PATTERN = re.compile(r"(?:^|[/\s._-])(?:developer|developers|docs|api|oauth|platform)(?:$|[/\s._-])")
 _GENERIC_NAMES = frozenset({"home", "homepage", "welcome", "official website", "documentation"})
-
-
-class OfficialIdentityDiscoveryError(RuntimeError):
-    """A bounded discovery or verification operation could not complete."""
 
 
 @dataclass(frozen=True)
@@ -346,6 +341,7 @@ class OpenAIResponsesWebSearch:
                 }
             ],
             "tool_choice": "required",
+            "max_output_tokens": 256,
             "store": False,
             "include": ["web_search_call.action.sources"],
             "input": (
@@ -465,11 +461,11 @@ class OfficialIdentityVerifier:
             try:
                 homepage = initial_fetch if (
                     initial_fetch is not None
-                    and _same_origin(initial_fetch.final_url, homepage_url)
+                    and _can_reuse_as_homepage(initial_fetch, homepage_url)
                 ) else await self.fetcher(homepage_url, budget=budget)
             except (WorkerFetchError, ValueError, OSError):
                 continue
-            if not _is_html_success(homepage):
+            if not _is_html_success(homepage) or not _homepage_redirect_is_safe(homepage):
                 continue
 
             page = _parse_html(homepage.body)
@@ -492,8 +488,15 @@ class OfficialIdentityVerifier:
                     continue
                 if not _is_html_success(docs):
                     continue
+                docs_final_host = urlsplit(docs.final_url).hostname or ""
+                if not _same_domain_or_subdomain(docs_final_host, canonical_domain):
+                    continue
                 docs_page = _parse_html(docs.body)
-                if docs_page is None or not _developer_page_matches(docs_page, canonical_name):
+                if (
+                    docs_page is None
+                    or not _docs_canonical_is_safe(docs_page, docs.final_url, canonical_domain)
+                    or not _developer_page_matches(docs_page, canonical_name)
+                ):
                     continue
 
                 identity_evidence = _evidence_records(
@@ -516,6 +519,52 @@ class OfficialIdentityVerifier:
         if len(verified) != 1:
             return None
         return next(iter(verified.values()))
+
+
+def _can_reuse_as_homepage(result: Any, candidate_url: str) -> bool:
+    """Reuse a submitted fetch only when it is the candidate origin homepage."""
+    try:
+        parsed = urlsplit(result.final_url)
+        return (
+            _same_origin(result.final_url, candidate_url)
+            and parsed.path in ("", "/")
+            and not parsed.query
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _homepage_redirect_is_safe(result: Any) -> bool:
+    """Allow same-host redirects and only the explicitly verified www -> apex case."""
+    try:
+        requested_host = normalize_dns_hostname(urlsplit(result.requested_url).hostname or "")
+        final_host = normalize_dns_hostname(urlsplit(result.final_url).hostname or "")
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return (
+        requested_host == final_host
+        or (
+            requested_host.startswith("www.")
+            and final_host == requested_host.removeprefix("www.")
+        )
+    )
+
+
+def _docs_canonical_is_safe(
+    page: _PageMetadata,
+    final_url: str,
+    canonical_domain: str,
+) -> bool:
+    if not page.canonical_url:
+        return True
+    try:
+        canonical = classify_application_input(urljoin(final_url, page.canonical_url))
+        if canonical.kind != "url" or not canonical.normalized_url:
+            return False
+        host = urlsplit(canonical.normalized_url).hostname or ""
+        return _same_domain_or_subdomain(host, canonical_domain)
+    except ValueError:
+        return False
 
 
 def _same_origin(left: str, right: str) -> bool:
