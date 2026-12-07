@@ -71,6 +71,8 @@ class OpenAIStructuredComposerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["url"], OPENAI_RESPONSES_URL)
         self.assertEqual(captured["headers"]["Authorization"], "Bearer test-secret")
         self.assertFalse(captured["payload"]["store"])
+        self.assertEqual(captured["payload"]["max_output_tokens"], 12_000)
+        self.assertEqual(captured["payload"]["reasoning"], {"effort": "medium"})
         self.assertTrue(captured["payload"]["text"]["format"]["strict"])
         self.assertEqual(captured["payload"]["text"]["format"]["type"], "json_schema")
         self.assertEqual(captured["payload"]["input"][0]["role"], "developer")
