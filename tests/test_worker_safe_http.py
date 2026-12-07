@@ -84,6 +84,28 @@ class FakeResponse:
         return False
 
 
+class FakeRequestContext:
+    def __init__(self, session, parsed_url, response, delay=0):
+        self.session = session
+        self.parsed_url = parsed_url
+        self.response = response
+        self.delay = delay
+
+    async def __aenter__(self):
+        # Simulate the connector's resolver call immediately before TCP connect.
+        await self.session.connector._resolver.resolve(
+            self.parsed_url.hostname,
+            443,
+            family=socket.AF_UNSPEC,
+        )
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self.response
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
 class FakeSession:
     def __init__(self, responses, connector, **kwargs):
         self.responses = list(responses)
@@ -99,17 +121,11 @@ class FakeSession:
 
     def get(self, url, *, allow_redirects, timeout):
         self.requests.append((url, allow_redirects, timeout))
-        parsed = urlsplit(url)
-        # Simulate the connector's resolver call before opening each TCP socket.
-        return self._resolve_then_respond(parsed)
-
-    async def _resolve_then_respond(self, parsed):
-        await self.connector._resolver.resolve(
-            parsed.hostname,
-            443,
-            family=socket.AF_UNSPEC,
+        return FakeRequestContext(
+            self,
+            urlsplit(url),
+            self.responses.pop(0),
         )
-        return self.responses.pop(0)
 
 
 class WorkerPinnedResolverTests(unittest.IsolatedAsyncioTestCase):
@@ -234,7 +250,9 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         captured = {}
 
         def session_factory(*args, **kwargs):
-            session = FakeSession(responses, kwargs["connector"], **kwargs)
+            options = dict(kwargs)
+            connector = options.pop("connector")
+            session = FakeSession(responses, connector, **options)
             captured["session"] = session
             return session
 
@@ -412,15 +430,20 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
 
         class SlowSession(FakeSession):
             def get(self, url, *, allow_redirects, timeout):
-                async def slow():
-                    await asyncio.sleep(0.05)
-                    return self.responses.pop(0)
-                return slow()
+                self.requests.append((url, allow_redirects, timeout))
+                return FakeRequestContext(
+                    self,
+                    urlsplit(url),
+                    FakeResponse(200, {}, [b"late"]),
+                    delay=0.05,
+                )
 
         captured = {}
 
         def session_factory(*args, **kwargs):
-            session = SlowSession([], kwargs["connector"], **kwargs)
+            options = dict(kwargs)
+            connector = options.pop("connector")
+            session = SlowSession([], connector, **options)
             captured["session"] = session
             return session
 
