@@ -8,12 +8,26 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 ## Data authority and reconciliation
 
-- `load_guide_composition_input` reads the run, application identity, scenario input, latest attempt for each of the six upstream stages, and normalized source/claim/test rows using the current worker lease in one short transaction. It uses only existing tables and performs no writes.\n- `GuideCompositionInput` is the trusted, typed snapshot boundary from Phase 2.7.1.
+- `load_guide_composition_input` reads the run, application identity, scenario input, latest attempt for each of the six upstream stages, and normalized source/claim/test rows using the current worker lease in one short transaction. It uses only existing tables and performs no writes.
+- `GuideCompositionInput` is the trusted, typed snapshot boundary from Phase 2.7.1.
 - The six upstream stage artifacts and normalized source, evidence-claim, and test rows must reconcile before composition.
 - Normalized database rows are authoritative for source, claim, and test identities and persisted values. Stage outputs are used to verify ownership, provenance, and consistency, not to overwrite normalized records.
 - Stage 3 managed OAuth status is mapped deterministically through `map_managed_oauth`; ambiguity and failure remain unknown rather than being promoted to a positive or negative claim.
 - Planned tests remain distinct from executed tests. A planned or running test is never reported as passed.
 - Composer-owned sections are generated from the trusted context. Backend-owned sections are built from validated identity, scenario, managed-auth, source, claim, and test records.
+
+## OpenAI structured-generation adapter
+
+`OpenAIStructuredComposer` implements the existing injected composer callable using the OpenAI Responses API. It is not registered with the worker and is not invoked automatically.
+
+- The API key and model are supplied explicitly or loaded from `OPENAI_API_KEY` and `OPENAI_GUIDE_MODEL`.
+- The request uses `store: false`, a bounded timeout, a response-size limit, and strict JSON Schema structured output.
+- Only the reconciled composer context and the nine composer-owned sections schema are sent. Backend-owned fields are never requested from or accepted from the model.
+- A provider-specific schema copy closes composer-owned object shapes and marks their declared fields required for strict output. The frozen Guide JSON Schema and its nested semantics are not modified.
+- The adapter parses exactly one JSON object, rejects refusals, incomplete output, unexpected fields and malformed responses, and returns it to the existing Pydantic assembly/validation boundary.
+- Provider HTTP bodies and credentials are not exposed in exception messages. Stable error codes distinguish timeout, rate limit, provider unavailability, invalid response and schema incompatibility.
+- The adapter makes one request only; it does not retry billable generation calls automatically.
+- Tests inject a fake request callable. No live OpenAI request or credential is used by the test suite.
 
 ## Output and persistence
 
@@ -24,18 +38,20 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 ## Boundaries
 
 - No schema, migration, table, function, API endpoint, route, or framework additions.
-- No change to the frozen Guide JSON contract or the Phase 2.7.1/2.7.2 contracts.
+- No change to the frozen Guide JSON contract or the Phase 2.1/2.7.2 contracts.
 - No worker registration or queue activation.
-- No live Supabase writes, deployment, WeWeb change, or publication.
-- The composition function accepts a model-generation callable. A live OpenAI transport and production worker registration are deliberately not introduced here; they require their separately scoped implementation and runtime validation.
+- No live Supabase writes, deployment, WeWeb change, live OpenAI call, or publication.
+- The OpenAI adapter is available for explicit dependency injection and mocked validation only. Runtime activation and credential-backed validation require separate authorization.
 
 ## Acceptance criteria
 
-1. The repository loader selects the latest attempt per upstream stage and rejects missing, non-terminal, malformed, or cross-run data.\n2. A mismatched or incomplete Stage 1–6 snapshot is rejected before model generation.
+1. The repository loader selects the latest attempt per upstream stage and rejects missing, non-terminal, malformed, or cross-run data.
+2. A mismatched or incomplete Stage 1–6 snapshot is rejected before model generation.
 3. The composer receives only a bounded JSON-safe trusted context and the composer-only schema.
 4. Composer output cannot supply backend-owned root sections.
 5. Backend-owned sections derive only from the validated snapshot.
 6. Planned and executed test records are represented separately and accurately.
 7. The merged document validates against the frozen Guide JSON schema.
 8. Stage 7 persistence updates only the existing stage-run `output_json` under the current lease and appends a matching `stage.completed` event. Review-required output is not finalized by this helper.
-9. No guide version is published.
+9. The OpenAI adapter sends strict structured output requests, enforces bounded request/response handling, sanitizes provider failures, and is tested without live API calls.
+10. No guide version is published.
