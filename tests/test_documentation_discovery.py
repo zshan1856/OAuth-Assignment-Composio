@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from oauth_investigation_api.worker.documentation_discovery import (
+    MAX_DISCOVERED_LINKS,
     MAX_PARSED_ANCHORS,
     MAX_SOURCE_PAGES,
     DocumentationDiscoveryStage,
@@ -27,7 +28,7 @@ HTML = b"""<!doctype html><html><head>
 <link rel="canonical" href="https://developers.example.test/oauth">
 </head><body>
 <h1>Developer documentation</h1>
-<a href="/oauth/setup">OAuth setup</a>
+<a href="oauth/setup">OAuth setup</a>
 <a href="/apps/register">Register an application</a>
 <a href="/settings/permissions">Configure scopes and permissions</a>
 <a href="/policies/app-review">App approval and verification</a>
@@ -184,6 +185,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             lease_capability="a" * 64,
         )
         fetcher = _FakeFetcher()
+        fetcher.root_final_url = "https://developers.example.test/reference/v2/"
         stage = DocumentationDiscoveryStage(object(), fetcher=fetcher)
         snapshot = {
             "application_id": uuid4(),
@@ -208,6 +210,10 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.source_count, 5)
         self.assertEqual(len(fetcher.urls), min(MAX_SOURCE_PAGES, 5))
         self.assertEqual(len({id(item) for item in fetcher.budgets}), 1)
+        self.assertEqual(
+            fetcher.urls[1],
+            "https://developers.example.test/reference/v2/oauth/setup",
+        )
         self.assertTrue(all(
             item == frozenset({"developers.example.test"})
             for item in fetcher.redirect_allowlists
