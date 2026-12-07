@@ -12,14 +12,14 @@ import ipaddress
 from dataclasses import dataclass
 from typing import Any
 
+import dns.asyncresolver
+import dns.exception
+import dns.resolver
+
 from .network_policy import (
     is_public_unicast_address as _is_public_unicast,
     normalize_dns_hostname as _normalize_dns_hostname,
 )
-
-import dns.asyncresolver
-import dns.exception
-import dns.resolver
 
 
 DNS_QUERY_LIFETIME_SECONDS = 2.0
