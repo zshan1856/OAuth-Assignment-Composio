@@ -357,6 +357,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         with patcher:
             result = await fetch_https_url(
                 "https://example.com/start",
+                budget=SourceFetchBudget(),
                 resolver_factory=factory,
             )
 
@@ -400,6 +401,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/start",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                 )
         self.assertEqual(caught.exception.reason_code, "destination_rejected")
@@ -418,6 +420,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(WorkerFetchError):
                         await fetch_https_url(
                             "https://example.com/start",
+                            budget=SourceFetchBudget(),
                             resolver_factory=factory,
                         )
                 self.assertEqual(len(captured["session"].requests), 1)
@@ -435,6 +438,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/start",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                 )
         self.assertEqual(caught.exception.reason_code, "redirect_limit_exceeded")
@@ -450,6 +454,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                     max_response_bytes=5,
                 )
@@ -464,6 +469,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         with patcher:
             result = await fetch_https_url(
                 "https://example.com/",
+                budget=SourceFetchBudget(),
                 resolver_factory=factory,
                 max_response_bytes=5,
             )
@@ -479,6 +485,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                     max_response_bytes=5,
                 )
@@ -494,6 +501,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                 )
         self.assertEqual(caught.exception.reason_code, "unsupported_content_encoding")
@@ -537,6 +545,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                     per_request_timeout_seconds=0.005,
                     budget=SourceFetchBudget(total_seconds=1),
