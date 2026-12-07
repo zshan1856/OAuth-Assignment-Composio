@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from oauth_investigation_api.worker.consumer import WorkerQueueConsumer
 from oauth_investigation_api.worker.lease import WorkerLease
-from oauth_investigation_api.worker.supervisor import LeaseSupervisor
+from oauth_investigation_api.worker.supervisor import LeaseLostError, LeaseSupervisor
 
 
 def make_lease():
@@ -90,6 +90,35 @@ class WorkerQueueConsumerTests(unittest.IsolatedAsyncioTestCase):
         consumer = WorkerQueueConsumer(repository, supervisor, handler)
         self.assertTrue(await consumer.run_once(shutdown))
         self.assertEqual(handled, [])
+        self.assertEqual(repository.claim_count, 1)
+
+    async def test_lease_loss_cancels_active_handler(self):
+        lease = make_lease()
+        repository = FakeRepository([lease])
+        repository.renew.side_effect = RuntimeError("private database detail")
+        supervisor = LeaseSupervisor(
+            repository,
+            renewal_interval_seconds=0.02,
+            renewal_timeout_seconds=0.01,
+        )
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def handler(_received):
+            started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        consumer = WorkerQueueConsumer(repository, supervisor, handler)
+        task = asyncio.create_task(consumer.run_once())
+        await asyncio.wait_for(started.wait(), timeout=1)
+        with self.assertRaises(LeaseLostError):
+            await asyncio.wait_for(task, timeout=1)
+
+        self.assertTrue(cancelled.is_set())
         self.assertEqual(repository.claim_count, 1)
 
     async def test_handler_failure_propagates_and_is_not_silently_retried(self):
