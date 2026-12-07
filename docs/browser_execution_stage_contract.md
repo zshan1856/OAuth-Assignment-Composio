@@ -49,8 +49,8 @@ All browser-originated HTTP requests are intercepted by a BrowserContext route. 
 4. Allows GET requests only; all other methods are aborted.
 5. Fetches each approved request through the existing `fetch_https_url` transport, which validates DNS answers and pins public IP addresses.
 6. Restricts redirect destinations to the same per-test hostname allowlist.
-7. When the safe transport follows a redirect, returns a browser-visible redirect to the already validated final URL; Chromium then requests that URL through the same interceptor. This preserves the final document URL as the base for relative subresources.
-8. Fulfils the browser request with the bounded response from the safe transport.
+7. Follows redirects inside the existing safe transport, validating each destination and rejecting sensitive OAuth/token-like query parameters.
+8. Fulfils the original browser request with the bounded final response. It does not return a browser-visible 3xx response: Playwright follows fulfilled redirects without re-running the route handler for the redirect hop, which would bypass the safe transport. The final URL is recorded as evidence metadata.
 
 Additional controls:
 - Service workers are blocked so they cannot bypass context request routing.
