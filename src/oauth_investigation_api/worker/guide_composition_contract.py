@@ -136,7 +136,8 @@ class GuideCompositionInput(ContractModel):
             raise ValueError("missing upstream stages: " + ", ".join(sorted(missing)))
         unusable = [
             stage.stage_name for stage in self.stages
-            if stage.status in {"failed", "skipped"}
+            if stage.status == "skipped"
+            or (stage.status == "failed" and stage.stage_name != "managed_oauth_lookup")
         ]
         if unusable:
             raise ValueError("upstream stages are not usable: " + ", ".join(sorted(unusable)))
