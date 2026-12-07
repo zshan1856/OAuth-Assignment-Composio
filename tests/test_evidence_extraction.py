@@ -3,12 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from oauth_investigation_api.worker.evidence_extraction import (
     EvidenceExtractionError,
     EvidenceSource,
+    MAX_RESPONSE_BYTES,
     OpenAIEvidenceExtractor,
+    _read_openai_http_response,
     _schema,
     _validate_model_output,
 )
@@ -36,7 +39,7 @@ def claim(
     *,
     key="oauth_flow.authorization_code",
     claim_type="oauth_flow",
-    text="The provider supports the OAuth 2.0 authorization code flow.",
+    text="Use the OAuth 2.0 authorization code flow.",
     status="verified",
     level="official_documentation",
     confidence="high",
@@ -63,6 +66,47 @@ def claim(
     }
 
 
+class _FakeContent:
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def iter_chunked(self, _size):
+        for chunk in self.chunks:
+            yield chunk
+
+
+class _FakeResponse:
+    def __init__(self, status=200, headers=None, chunks=None):
+        self.status = status
+        self.headers = headers or {"content-type": "application/json"}
+        self.content = _FakeContent(chunks or [b'{"ok":true}'])
+
+
+class _RaisesOnEnter:
+    def __init__(self, error):
+        self.error = error
+
+    async def __aenter__(self):
+        raise self.error
+
+    async def __aexit__(self, *_args):
+        return False
+
+
+class _FakeSession:
+    def __init__(self, error):
+        self.error = error
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    def post(self, *_args, **_kwargs):
+        return _RaisesOnEnter(self.error)
+
+
 class EvidenceExtractionValidationTests(unittest.TestCase):
     def test_schema_is_strict_and_requires_source_evidence(self):
         schema = _schema()
@@ -82,6 +126,32 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(coverage["oauth_flow"]["status"], "found")
         self.assertEqual(coverage["scopes_permissions"]["status"], "missing")
         self.assertEqual(limitations, [])
+
+    def test_verified_claim_must_be_extractively_supported_by_its_quote(self):
+        src = source()
+        unrelated = claim(
+            src,
+            text="The provider requires refresh tokens.",
+            quote="Use the OAuth 2.0 authorization code flow.",
+        )
+        claims, coverage, limitations = _validate_model_output(
+            {"claims": [unrelated], "limitations": []}, [src]
+        )
+        self.assertEqual(claims, [])
+        self.assertEqual(coverage["oauth_flow"]["status"], "missing")
+        self.assertTrue(any("excluded" in item for item in limitations))
+
+    def test_verified_claim_can_use_an_exact_extract_from_a_longer_quote(self):
+        src = source()
+        proposed = claim(
+            src,
+            text="Register the callback URL",
+            quote="Register the callback URL https://app.example.com/callback.",
+        )
+        claims, _, _ = _validate_model_output(
+            {"claims": [proposed], "limitations": []}, [src]
+        )
+        self.assertEqual(len(claims), 1)
 
     def test_quote_mismatch_is_rejected_and_category_remains_missing(self):
         src = source()
@@ -296,6 +366,95 @@ class OpenAIEvidenceExtractorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(EvidenceExtractionError) as raised:
             await client.extract({"canonical_name": "Example"}, [source()])
         self.assertEqual(raised.exception.reason_code, "openai_api_key_missing")
+
+
+class OpenAITransportValidationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_redirects_without_following_them(self):
+        with self.assertRaises(EvidenceExtractionError) as raised:
+            await _read_openai_http_response(_FakeResponse(status=302))
+        self.assertEqual(raised.exception.reason_code, "openai_request_rejected")
+
+    async def test_rejects_non_json_content_type(self):
+        response = _FakeResponse(headers={"content-type": "text/html"})
+        with self.assertRaises(EvidenceExtractionError) as raised:
+            await _read_openai_http_response(response)
+        self.assertEqual(raised.exception.reason_code, "openai_response_content_type_invalid")
+
+    async def test_rejects_declared_oversized_response(self):
+        response = _FakeResponse(headers={
+            "content-type": "application/json",
+            "Content-Length": str(MAX_RESPONSE_BYTES + 1),
+        })
+        with self.assertRaises(EvidenceExtractionError) as raised:
+            await _read_openai_http_response(response)
+        self.assertEqual(raised.exception.reason_code, "openai_response_too_large")
+
+    async def test_rejects_streamed_oversized_response(self):
+        response = _FakeResponse(chunks=[b"x" * (MAX_RESPONSE_BYTES + 1)])
+        with self.assertRaises(EvidenceExtractionError) as raised:
+            await _read_openai_http_response(response)
+        self.assertEqual(raised.exception.reason_code, "openai_response_too_large")
+
+    async def test_maps_authentication_and_rate_limit_responses(self):
+        for status, expected in (
+            (401, "openai_authentication_failed"),
+            (403, "openai_authentication_failed"),
+            (429, "openai_rate_limited"),
+        ):
+            with self.subTest(status=status):
+                with self.assertRaises(EvidenceExtractionError) as raised:
+                    await _read_openai_http_response(_FakeResponse(status=status))
+                self.assertEqual(raised.exception.reason_code, expected)
+
+    async def test_dns_failure_is_converted_to_controlled_network_error(self):
+        from oauth_investigation_api.worker import evidence_extraction as module
+        from oauth_investigation_api.worker.safe_http import WorkerFetchError
+
+        fake_connector = type("FakeConnector", (), {"closed": True})()
+        with (
+            patch.object(module, "PinnedPublicResolver", return_value=object()),
+            patch.object(module.aiohttp, "TCPConnector", return_value=fake_connector),
+            patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
+                WorkerFetchError("dns_resolution_failed")
+            )),
+        ):
+            client = OpenAIEvidenceExtractor("test-key")
+            with self.assertRaises(EvidenceExtractionError) as raised:
+                await client._fetch(b"{}")
+        self.assertEqual(raised.exception.reason_code, "openai_network_unavailable")
+
+    async def test_private_address_rejection_is_not_hidden_as_generic_failure(self):
+        from oauth_investigation_api.worker import evidence_extraction as module
+        from oauth_investigation_api.worker.safe_http import WorkerFetchError
+
+        fake_connector = type("FakeConnector", (), {"closed": True})()
+        with (
+            patch.object(module, "PinnedPublicResolver", return_value=object()),
+            patch.object(module.aiohttp, "TCPConnector", return_value=fake_connector),
+            patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
+                WorkerFetchError("non_public_address")
+            )),
+        ):
+            client = OpenAIEvidenceExtractor("test-key")
+            with self.assertRaises(EvidenceExtractionError) as raised:
+                await client._fetch(b"{}")
+        self.assertEqual(raised.exception.reason_code, "openai_destination_rejected")
+
+    async def test_network_timeout_is_converted_to_controlled_error(self):
+        from oauth_investigation_api.worker import evidence_extraction as module
+
+        fake_connector = type("FakeConnector", (), {"closed": True})()
+        with (
+            patch.object(module, "PinnedPublicResolver", return_value=object()),
+            patch.object(module.aiohttp, "TCPConnector", return_value=fake_connector),
+            patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
+                asyncio.TimeoutError()
+            )),
+        ):
+            client = OpenAIEvidenceExtractor("test-key")
+            with self.assertRaises(EvidenceExtractionError) as raised:
+                await client._fetch(b"{}")
+        self.assertEqual(raised.exception.reason_code, "openai_network_unavailable")
 
 
 if __name__ == "__main__":
