@@ -78,6 +78,7 @@ class EvidenceClaimRecord(ContractModel):
     stage_run_id: UUID
     claim_key: str | None = None
     claim_text: str = Field(min_length=1)
+    contradiction_group: str | None = None
     evidence_level: Literal[
         "confirmed_through_testing", "official_documentation", "inferred", "unknown"
     ]
@@ -348,7 +349,8 @@ def _reconcile_stage_claims(
     for claim_id, claim in claims_by_id.items():
         item = stage_claims[claim_id]
         if any(item.get(key) != getattr(claim, key) for key in (
-            "claim_key", "claim_text", "evidence_level", "confidence", "verification"
+            "claim_key", "claim_text", "contradiction_group",
+            "evidence_level", "confidence", "verification"
         )):
             raise ValueError(f"claim {claim_id} differs between stage output and normalized row")
         refs = item.get("source_refs")
