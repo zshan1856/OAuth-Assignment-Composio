@@ -109,7 +109,7 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
         fetcher = FakeFetcher(search_body={"items": [toolkit("gdrive", "Google Drive", "https://drive.google.com")]},
                               detail_body=detail("gdrive", "Google Drive", "https://drive.google.com"))
         result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
-            "Google Drive", "drive.google.com"
+            "Google Workspace", "drive.google.com"
         )
         self.assertEqual(result["lookup_status"], "supported")
         self.assertEqual(result["match_method"], "exact_name_and_domain")
@@ -194,6 +194,16 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
                 "GitHub", "github.com"
             )
         self.assertEqual(raised.exception.reason_code, "malformed_managed_auth_schemes")
+
+    async def test_toolkit_app_url_with_nonstandard_port_is_not_identity_evidence(self):
+        fetcher = FakeFetcher(search_body={
+            "items": [toolkit("github", "GitHub", "https://github.com:8443")]
+        })
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "name_match_without_verified_domain_match")
 
     def test_managed_config_sanitizer_only_keeps_allowlisted_fields(self):
         sanitized = _managed_config_summaries([{
