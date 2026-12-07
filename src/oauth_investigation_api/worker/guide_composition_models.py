@@ -211,11 +211,11 @@ def assemble_guide_document(
         raise ValueError(f"backend guide fields mismatch; missing={missing}, extra={extra}")
 
     complete = {
-        **draft.model_dump(mode="json"),
+        **draft.model_dump(mode="json", exclude_unset=True),
         **backend_fields,
     }
     validated = GuideDocument.model_validate(complete)
-    return validated.model_dump(mode="json")
+    return validated.model_dump(mode="json", exclude_unset=True)
 
 
 def validate_guide_document(payload: dict[str, Any]) -> dict[str, Any]:
