@@ -130,6 +130,18 @@ class FakeSession:
         )
 
 
+class WorkerFetchLimitTests(unittest.TestCase):
+    def test_source_fetch_budget_cannot_exceed_approved_sixty_seconds(self):
+        with self.assertRaises(ValueError):
+            SourceFetchBudget(total_seconds=60.001)
+
+    def test_worker_resolver_cannot_raise_approved_dns_timeouts(self):
+        with self.assertRaises(ValueError):
+            PinnedPublicResolver(query_lifetime_seconds=2.001)
+        with self.assertRaises(ValueError):
+            PinnedPublicResolver(resolution_deadline_seconds=2.501)
+
+
 class WorkerPinnedResolverTests(unittest.IsolatedAsyncioTestCase):
     async def test_resolver_returns_only_validated_numeric_pins(self):
         factory = FakeDnsFactory([
