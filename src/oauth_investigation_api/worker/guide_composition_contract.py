@@ -45,6 +45,7 @@ class GuideSourceRecord(ContractModel):
     id: UUID
     investigation_id: UUID
     run_id: UUID
+    stage_run_id: UUID | None = None
     stage_name: str
     source_url: str = Field(min_length=1)
     canonical_url: str | None = None
@@ -74,6 +75,7 @@ class EvidenceClaimRecord(ContractModel):
     id: UUID
     investigation_id: UUID
     run_id: UUID
+    stage_run_id: UUID
     claim_key: str | None = None
     claim_text: str = Field(min_length=1)
     evidence_level: Literal[
@@ -156,6 +158,14 @@ class GuideCompositionInput(ContractModel):
         for record in [*self.sources, *self.claims, *self.tests]:
             if record.investigation_id != self.investigation_id or record.run_id != self.run_id:
                 raise ValueError("normalized source/evidence/test record belongs to a different investigation or run")
+
+        for source in self.sources:
+            owning_stage = stages_by_name.get(source.stage_name)
+            if owning_stage is None or source.stage_run_id != owning_stage.stage_run_id:
+                raise ValueError(f"source {source.id} is not owned by the selected upstream stage")
+        evidence_stage_id = stages_by_name["evidence_extraction"].stage_run_id
+        if any(claim.stage_run_id != evidence_stage_id for claim in self.claims):
+            raise ValueError("evidence claim is not owned by the selected evidence_extraction stage")
 
         source_by_id = {str(source.id): source for source in self.sources}
         if len(source_by_id) != len(self.sources):
