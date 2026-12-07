@@ -391,18 +391,9 @@ class PlaywrightBrowserExecutor:
                     "bytes": len(result.body),
                     "redirects_followed": int(result.redirects_followed),
                 })
-                if final_url != target:
-                    # Let Chromium perform the validated redirect itself so the
-                    # final document URL remains the base for relative resources.
-                    await route.fulfill(
-                        status=302,
-                        headers={
-                            "location": final_url,
-                            "cache-control": "no-store",
-                        },
-                        body=b"",
-                    )
-                    return
+                # The safe transport follows and validates redirects. Fulfil the
+                # final content directly rather than returning a 3xx to Chromium:
+                # Playwright does not re-intercept the browser's redirect hop.
                 response_headers = {}
                 content_type = result.headers.get("content-type")
                 if isinstance(content_type, str) and content_type:
