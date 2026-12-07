@@ -122,6 +122,10 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                     f"fixture-created:{run_id}",
                 ),
             )
+            connection.execute(
+                "UPDATE private.oauth_investigation_runs SET last_event_sequence=1 WHERE id=%s",
+                (run_id,),
+            )
             if candidate:
                 connection.execute(
                     """
