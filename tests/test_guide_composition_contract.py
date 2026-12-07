@@ -19,6 +19,7 @@ class GuideCompositionInputContractTests(unittest.TestCase):
     def snapshot(self):
         app_id = uuid4()
         run_id = uuid4()
+        investigation_id = uuid4()
         evidence_stage_id = uuid4()
         planning_stage_id = uuid4()
         browser_stage_id = uuid4()
@@ -30,28 +31,28 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         test_id = uuid4()
         excerpt = "Use the OAuth 2.0 authorization code flow."
         stages = [
-            {"stage_name": "application_resolution", "stage_run_id": str(resolution_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
-            {"stage_name": "documentation_discovery", "stage_run_id": str(discovery_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
-            {"stage_name": "managed_oauth_lookup", "stage_run_id": str(managed_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
-            {"stage_name": "evidence_extraction", "stage_run_id": str(evidence_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "evidence_extraction.output.v1", "extraction_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "claims": [{"claim_id": str(claim_id), "claim_key": "oauth_flow.authorization_code", "claim_text": excerpt, "evidence_level": "official_documentation", "confidence": "high", "verification": "verified", "source_refs": [{"source_id": str(source_id), "source_url": "https://developer.example.com/oauth", "source_title": "OAuth docs", "content_hash": "a" * 64, "quote": excerpt, "location": "OAuth setup", "support_type": "direct"}]}]}},
-            {"stage_name": "test_planning", "stage_run_id": str(planning_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "test_planning.output.v1", "planning_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "evidence_extraction": {"stage_run_id": str(evidence_stage_id), "contract_version": "evidence_extraction.output.v1"}, "tests": [{"test_run_id": str(test_id), "test_name": "Check docs", "test_type": "documentation_verification", "plan": {"execution_owner": "agent"}}]}},
-            {"stage_name": "browser_execution", "stage_run_id": str(browser_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "browser_execution.output.v1", "execution_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "test_planning": {"stage_run_id": str(planning_stage_id), "contract_version": "test_planning.output.v1"}, "tests": [{"test_run_id": str(test_id), "status": "completed"}]}},
+            {"run_id": str(run_id), "stage_name": "application_resolution", "stage_run_id": str(resolution_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
+            {"run_id": str(run_id), "stage_name": "documentation_discovery", "stage_run_id": str(discovery_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
+            {"run_id": str(run_id), "stage_name": "managed_oauth_lookup", "stage_run_id": str(managed_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
+            {"run_id": str(run_id), "stage_name": "evidence_extraction", "stage_run_id": str(evidence_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "evidence_extraction.output.v1", "extraction_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "claims": [{"claim_id": str(claim_id), "claim_key": "oauth_flow.authorization_code", "claim_text": excerpt, "evidence_level": "official_documentation", "confidence": "high", "verification": "verified", "source_refs": [{"source_id": str(source_id), "source_url": "https://developer.example.com/oauth", "source_title": "OAuth docs", "content_hash": "a" * 64, "quote": excerpt, "location": "OAuth setup", "support_type": "direct"}]}]}},
+            {"run_id": str(run_id), "stage_name": "test_planning", "stage_run_id": str(planning_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "test_planning.output.v1", "planning_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "evidence_extraction": {"stage_run_id": str(evidence_stage_id), "contract_version": "evidence_extraction.output.v1"}, "tests": [{"test_run_id": str(test_id), "test_name": "Check docs", "test_type": "documentation_verification", "plan": {"execution_owner": "agent"}}]}},
+            {"run_id": str(run_id), "stage_name": "browser_execution", "stage_run_id": str(browser_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "browser_execution.output.v1", "execution_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "test_planning": {"stage_run_id": str(planning_stage_id), "contract_version": "test_planning.output.v1"}, "tests": [{"test_run_id": str(test_id), "status": "completed"}]}},
         ]
         return {
-            "investigation_id": str(uuid4()),
+            "investigation_id": str(investigation_id),
             "run_id": str(run_id),
             "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"},
             "scenario_input": {},
             "stages": stages,
             "sources": [{
-                "id": str(source_id), "stage_name": "documentation_discovery",
+                "id": str(source_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "stage_name": "documentation_discovery",
                 "source_url": "https://developer.example.com/oauth", "canonical_url": None,
                 "title": "OAuth docs", "source_authority": "official",
                 "retrieval_status": "retrieved", "retrieved_at": datetime.now(timezone.utc).isoformat(),
                 "content_hash": "a" * 64, "content_excerpt": excerpt, "metadata": {},
             }],
             "claims": [{
-                "id": str(claim_id), "claim_key": "oauth_flow.authorization_code",
+                "id": str(claim_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "claim_key": "oauth_flow.authorization_code",
                 "claim_text": excerpt, "evidence_level": "official_documentation",
                 "confidence": "high", "verification": "verified",
                 "source_refs": [{
@@ -62,7 +63,7 @@ class GuideCompositionInputContractTests(unittest.TestCase):
                 "test_run_id": None, "observed_at": None, "metadata": {},
             }],
             "tests": [{
-                "id": str(test_id), "stage_run_id": str(planning_stage_id),
+                "id": str(test_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "stage_run_id": str(planning_stage_id),
                 "test_name": "Check docs", "test_type": "documentation_verification",
                 "status": "completed", "test_plan": {"execution_owner": "agent"},
                 "execution_result": {"outcome": "passed"}, "assertions": [],
