@@ -153,10 +153,10 @@ def _safe_browser_url(value: str, allowed_hosts: set[str] | frozenset[str]) -> s
         host = normalize_dns_hostname(parsed.hostname)
         try:
             ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
             raise ValueError
-        except ValueError as exc:
-            if str(exc) == "":
-                raise
         if host not in allowed_hosts:
             raise BrowserExecutionError("browser_destination_not_approved")
         if any(key.casefold() in SENSITIVE_QUERY_KEYS for key, _ in parse_qsl(parsed.query, keep_blank_values=True)):
@@ -518,7 +518,7 @@ class BrowserExecutionStage:
 
         selected = plans[:MAX_AGENT_TESTS_PER_STAGE]
         unexecuted_due_to_cap = max(0, len(plans) - len(selected))
-        results: list[dict[str, Any]] = []
+        results: list[dict[str, Any]] = list(snapshot.get("prior_results", []))
         budget = SourceFetchBudget(total_seconds=STAGE_BROWSER_BUDGET_SECONDS)
         try:
             async with self.executor_factory(fetcher=self.fetcher) as executor:
@@ -669,7 +669,8 @@ class BrowserExecutionStage:
                 planning_tests = []
             db_tests = connection.execute(
                 """
-                SELECT id,stage_run_id,test_name,test_type,status,test_plan
+                SELECT id,stage_run_id,test_name,test_type,status,test_plan,
+                       execution_result,assertions,artifacts,browser_metadata
                 FROM private.oauth_test_runs
                 WHERE investigation_id=%s AND run_id=%s
                 ORDER BY created_at,id
@@ -692,7 +693,15 @@ class BrowserExecutionStage:
             valid_plans: list[dict[str, Any]] = []
             invalid_agent_plan_count = 0
             for item in planning_tests:
-                if not isinstance(item, dict) or not _agent_plan_is_eligible(item):
+                if not isinstance(item, dict):
+                    continue
+                plan_value = item.get("plan")
+                if not isinstance(plan_value, dict):
+                    continue
+                if plan_value.get("execution_owner") != "agent":
+                    continue
+                if not _agent_plan_is_eligible(item):
+                    invalid_agent_plan_count += 1
                     continue
                 test_id = item.get("test_run_id")
                 if not isinstance(test_id, str):
@@ -712,7 +721,7 @@ class BrowserExecutionStage:
                     str(test_stage_id) != str(planning_stage_id)
                     or test_name != item.get("test_name")
                     or test_type != item.get("test_type")
-                    or status != "planned"
+                    or status not in {"planned", "running"}
                     or persisted_plan != item.get("plan")
                 ):
                     invalid_agent_plan_count += 1
@@ -724,7 +733,39 @@ class BrowserExecutionStage:
                 valid_plans.append({
                     **item,
                     "_allowed_hosts": allowed_hosts,
+                    "_persisted_status": status,
+                    "_existing_test_started_event_id": None,
                 })
+
+            prior_results: list[dict[str, Any]] = []
+            for item in valid_plans:
+                db_test = db_by_id[item["test_run_id"]]
+                status = db_test[4]
+                if status in {"completed", "failed"}:
+                    prior_results.append({
+                        "test_run_id": item["test_run_id"],
+                        "test_type": item["test_type"],
+                        "test_name": item["test_name"],
+                        "status": status,
+                        "execution_result": _json_object(db_test[6]),
+                        "assertions": _json_array(db_test[7]),
+                        "artifacts": _json_array(db_test[8]),
+                        "browser_metadata": _json_object(db_test[9]),
+                    })
+                elif status == "running":
+                    started = connection.execute(
+                        """
+                        SELECT event_id FROM private.oauth_investigation_events
+                        WHERE run_id=%s AND event_type='test.started'
+                          AND payload->>'test_run_id'=%s
+                        ORDER BY sequence_number LIMIT 1
+                        """,
+                        (lease.run_id, item["test_run_id"]),
+                    ).fetchone()
+                    if started is None:
+                        invalid_agent_plan_count += 1
+                        continue
+                    item["_existing_test_started_event_id"] = str(started[0])
 
             existing = connection.execute(
                 """
@@ -744,6 +785,7 @@ class BrowserExecutionStage:
                 "planning_stage_run_id": planning_stage_id,
                 "input_error": input_error,
                 "invalid_agent_plan_count": invalid_agent_plan_count,
+                "prior_results": prior_results,
                 "human_pending_count": sum(
                     1 for item in planning_tests
                     if isinstance(item, dict)
@@ -752,7 +794,8 @@ class BrowserExecutionStage:
                 ),
                 "agent_plan_count": sum(
                     1 for item in planning_tests
-                    if isinstance(item, dict) and item.get("plan", {}).get("execution_owner") == "agent"
+                    if isinstance(item, dict) and isinstance(item.get("plan"), dict)
+                    and item["plan"].get("execution_owner") == "agent"
                 ),
             }
             if existing and existing[3] is not None:
@@ -880,7 +923,7 @@ class BrowserExecutionStage:
     ) -> dict[str, Any]:
         passed = sum(1 for result in results if result["status"] == "completed")
         failed = sum(1 for result in results if result["status"] == "failed")
-        pending_agent = max(0, len(plans) - len(results)) + unexecuted_due_to_cap
+        pending_agent = max(0, len(plans) - len(results))
         limitations = []
         if blocked_reason:
             limitations.append(blocked_reason)
@@ -940,6 +983,8 @@ class BrowserExecutionStage:
     ) -> UUID:
         occurred_at = _utc_now()
         with self.repository.fenced_transaction(lease) as connection:
+            if item.get("_existing_test_started_event_id"):
+                return UUID(item["_existing_test_started_event_id"])
             updated = connection.execute(
                 """
                 UPDATE private.oauth_test_runs
