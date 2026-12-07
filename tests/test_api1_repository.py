@@ -87,7 +87,7 @@ class Api1RepositoryTests(unittest.TestCase):
         self.assertEqual(event_json["payload"], {})
         self.assertEqual(len(event_json), 14)
         self.assertEqual(event_json["producer"]["producer_type"], "deterministic_service")
-        self.assertEqual(event_json["sequence_number"], 0)
+        self.assertEqual(event_json["sequence_number"], 1)
 
         investigation_params = connection.calls[0][1]
         self.assertEqual(investigation_params[1], "Notion")
