@@ -27,6 +27,7 @@ STAGE_NAME = "documentation_discovery"
 INPUT_CONTRACT = "documentation_discovery.input.v1"
 OUTPUT_CONTRACT = "documentation_discovery.output.v1"
 MAX_DISCOVERED_LINKS = 24
+MAX_PARSED_ANCHORS = 2000
 MAX_SOURCE_PAGES = 8
 MAX_EXCERPT_CHARS = 4000
 MAX_PARSED_BYTES = 2 * 1024 * 1024
@@ -97,6 +98,8 @@ class _RetrievedSource:
     content_hash: str | None
     excerpt: str | None
     discovery_method: str
+    final_url: str | None = None
+    page: _Page | None = None
 
 
 class _DocumentationParser(HTMLParser):
@@ -156,7 +159,9 @@ class _DocumentationParser(HTMLParser):
             title=" ".join(" ".join(self.title_parts).split())[:300],
             canonical_url=self.canonical_url,
             body_text=" ".join(" ".join(self.body_parts).split())[:MAX_EXCERPT_CHARS],
-            links=tuple(self.links[:MAX_DISCOVERED_LINKS]),
+            # Bound parser memory while filtering relevance before the 24-link
+            # selection limit, so navigation links do not crowd out OAuth links.
+            links=tuple(self.links[:MAX_PARSED_ANCHORS]),
         )
 
 
@@ -336,7 +341,7 @@ class DocumentationDiscoveryStage:
             sources.append(root)
             root_page = self._parse_retrieved(root, budget=None)
             if root_page is not None:
-                links = _discover_links(root_page, root.url, trusted_host)
+                links = _discover_links(root_page, root.final_url or root.url, trusted_host)
                 seen_urls = {root.url}
                 for link in links:
                     if link.url in seen_urls:
@@ -374,7 +379,7 @@ class DocumentationDiscoveryStage:
     def _parse_retrieved(self, source: _RetrievedSource, budget: SourceFetchBudget | None) -> _Page | None:
         # The body is parsed during _retrieve; this method is retained as a
         # narrow seam for tests and returns the bounded parsed page cache.
-        return getattr(source, "_page", None)
+        return source.page
 
     async def _retrieve(
         self,
@@ -389,7 +394,11 @@ class DocumentationDiscoveryStage:
     ) -> _RetrievedSource:
         source_id = uuid4()
         try:
-            response = await self.fetcher(url, budget=budget)
+            response = await self.fetcher(
+                url,
+                budget=budget,
+                allowed_redirect_hosts=frozenset({trusted_host}),
+            )
         except (WorkerFetchError, ValueError, OSError, asyncio.TimeoutError):
             return _RetrievedSource(
                 source_id, url, fallback_title or url, category_hint or "developer_overview",
@@ -421,7 +430,11 @@ class DocumentationDiscoveryStage:
         title = (page.title if page and page.title else fallback_title) or url
         canonical_url = None
         if page and page.canonical_url:
-            canonical_url = _normalise_candidate_url(page.canonical_url, url, urlsplit(url).hostname.lower().rstrip("."))
+            canonical_url = _normalise_candidate_url(
+                page.canonical_url,
+                response.final_url,
+                trusted_host,
+            )
         retrieved_at = _timestamp(_utc_now())
         status = "retrieved" if page is not None else (
             "partially_retrieved" if is_success else "failed"
@@ -431,9 +444,8 @@ class DocumentationDiscoveryStage:
         source = _RetrievedSource(
             source_id, url, title, category, relevance, status, response.status_code,
             content_type, canonical_url, retrieved_at, body_hash, excerpt, discovery_method,
+            final_url=response.final_url, page=page,
         )
-        # Attach parsed content without changing the persisted/source data contract.
-        object.__setattr__(source, "_page", page)
         return source
 
     def _failed_root(self, url: str, status: str) -> _RetrievedSource:
@@ -594,6 +606,7 @@ class DocumentationDiscoveryStage:
                     "discovery_limits": {
                         "max_source_pages": MAX_SOURCE_PAGES,
                         "max_discovered_links": MAX_DISCOVERED_LINKS,
+                        "max_parsed_anchors": MAX_PARSED_ANCHORS,
                         "fetch_budget_seconds": self.fetch_budget_seconds,
                     },
                 }
