@@ -9,6 +9,7 @@ This module does not call an LLM, persist Stage 7 output, or publish a guide.
 from __future__ import annotations
 
 import json
+import hashlib
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -26,7 +27,7 @@ from pydantic.fields import FieldInfo
 
 
 SCHEMA_PATH = (
-    Path(__file__).resolve().parents[4]
+    Path(__file__).resolve().parents[3]
     / "docs"
     / "schemas"
     / "oauth-guide-1.0.schema.json"
@@ -141,7 +142,8 @@ def _schema_type(schema: dict[str, Any], cache: dict[int, Any]) -> Any:
             return cache[marker]
         required = set(schema.get("required", []))
         extra = "forbid" if schema.get("additionalProperties") is False else "allow"
-        model_name = "Guide" + _safe_name(str(marker))
+        fingerprint = hashlib.sha1(json.dumps(schema, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        model_name = "Guide" + _safe_name(fingerprint)
         fields: dict[str, tuple[Any, Any]] = {}
         for name, child_schema in properties.items():
             annotation = _schema_type(child_schema, cache)
