@@ -119,9 +119,11 @@ def load_guide_composition_input(
                 JOIN private.oauth_investigation_stage_runs s
                   ON s.id=gs.stage_run_id AND s.run_id=gs.run_id
                 WHERE gs.investigation_id=%s AND gs.run_id=%s
+                  AND gs.stage_run_id = ANY(%s)
                 ORDER BY gs.created_at,gs.id
                 """,
-                (lease.investigation_id, lease.run_id),
+                (lease.investigation_id, lease.run_id,
+                 [stage.stage_run_id for stage in stages]),
             ).fetchall()
             sources = [
                 GuideSourceRecord(
