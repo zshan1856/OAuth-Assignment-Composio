@@ -838,7 +838,7 @@ class BrowserExecutionStage:
                 if db_test is None:
                     invalid_agent_plan_count += 1
                     continue
-                _, test_stage_id, test_name, test_type, status, db_plan = db_test
+                _, test_stage_id, test_name, test_type, status, db_plan = db_test[:6]
                 try:
                     persisted_plan = _json_object(db_plan)
                 except BrowserExecutionError:
