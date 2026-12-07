@@ -310,6 +310,10 @@ def _extract_search_sources(payload: Any) -> tuple[SearchSource, ...]:
     return tuple(found)
 
 
+class OpenAIWebSearchError(RuntimeError):
+    """A bounded OpenAI Responses API web-search request failed."""
+
+
 class OpenAIResponsesWebSearch:
     """OpenAI hosted web search adapter; results are discovery hints, never proof."""
 
@@ -326,8 +330,10 @@ class OpenAIResponsesWebSearch:
         return cls(api_key, model)
 
     async def search(self, application_name: str) -> tuple[SearchSource, ...]:
-        if not self.api_key or not isinstance(application_name, str) or not application_name.strip():
-            return ()
+        if not self.api_key:
+            raise OpenAIWebSearchError("OPENAI_API_KEY is not configured.")
+        if not isinstance(application_name, str) or not application_name.strip():
+            raise ValueError("An application name or website is required.")
         # JSON quoting keeps user-controlled input a search term rather than an
         # instruction. Search results are still treated as untrusted candidates.
         search_term = json.dumps(application_name.strip(), ensure_ascii=False)
@@ -386,23 +392,44 @@ class OpenAIResponsesWebSearch:
                     allow_redirects=False,
                 ) as response:
                     if response.status != 200:
-                        return ()
+                        raise OpenAIWebSearchError(
+                            f"OpenAI Responses API returned HTTP {response.status}."
+                        )
                     declared = response.headers.get("Content-Length")
                     if declared is not None:
                         try:
                             if int(declared) > MAX_SEARCH_RESPONSE_BYTES:
-                                return ()
-                        except ValueError:
-                            return ()
+                                raise OpenAIWebSearchError(
+                                    "OpenAI Responses API response exceeded the configured size limit."
+                                )
+                        except ValueError as exc:
+                            raise OpenAIWebSearchError(
+                                "OpenAI Responses API returned an invalid Content-Length."
+                            ) from exc
                     body = bytearray()
                     async for chunk in response.content.iter_chunked(64 * 1024):
                         if len(body) + len(chunk) > MAX_SEARCH_RESPONSE_BYTES:
-                            return ()
+                            raise OpenAIWebSearchError(
+                                "OpenAI Responses API response exceeded the configured size limit."
+                            )
                         body.extend(chunk)
-            decoded = json.loads(bytes(body))
+            try:
+                decoded = json.loads(bytes(body))
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise OpenAIWebSearchError(
+                    "OpenAI Responses API returned an invalid JSON response."
+                ) from exc
+            if not isinstance(decoded, dict) or not isinstance(decoded.get("output"), list):
+                raise OpenAIWebSearchError(
+                    "OpenAI Responses API response did not match the expected Responses shape."
+                )
             return _extract_search_sources(decoded)
-        except (aiohttp.ClientError, OSError, TimeoutError, ValueError, json.JSONDecodeError):
-            return ()
+        except OpenAIWebSearchError:
+            raise
+        except (aiohttp.ClientError, OSError, TimeoutError) as exc:
+            raise OpenAIWebSearchError(
+                "OpenAI Responses API request failed due to a network or timeout error."
+            ) from exc
         finally:
             if not connector.closed:
                 await connector.close()
@@ -426,6 +453,17 @@ class OfficialIdentityVerifier:
     ) -> None:
         self.searcher = searcher if searcher is not None else OpenAIResponsesWebSearch.from_environment()
         self.fetcher = fetcher
+
+    @classmethod
+    def from_environment(
+        cls,
+        *,
+        fetcher: Callable[..., Any] = fetch_https_url,
+    ) -> "OfficialIdentityVerifier | None":
+        searcher = OpenAIResponsesWebSearch.from_environment()
+        if searcher is None:
+            return None
+        return cls(searcher=searcher, fetcher=fetcher)
 
     async def __call__(self, context: dict[str, Any]) -> VerifiedApplicationIdentity | None:
         submitted_input = context.get("submitted_input")
