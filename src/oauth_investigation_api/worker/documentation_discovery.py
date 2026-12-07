@@ -245,7 +245,7 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _stage_stage_event(
+def _stage_event(
     *,
     lease: WorkerLease,
     trace_id: UUID,
