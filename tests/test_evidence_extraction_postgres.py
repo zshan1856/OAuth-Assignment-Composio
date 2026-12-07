@@ -66,7 +66,7 @@ class FakeEvidenceExtractor:
             "claims": [{
                 "claim_key": "oauth_flow.authorization_code",
                 "claim_type": "oauth_flow",
-                "claim_text": "The provider supports the OAuth 2.0 authorization code flow.",
+                "claim_text": "Use the OAuth 2.0 authorization code flow.",
                 "evidence_status": "verified",
                 "evidence_level": "official_documentation",
                 "confidence": "high",
