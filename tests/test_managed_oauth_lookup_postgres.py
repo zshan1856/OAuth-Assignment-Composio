@@ -15,6 +15,7 @@ from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from oauth_investigation_api.worker.managed_oauth_lookup import (
     ComposioManagedOAuthClient,
     ComposioManagedOAuthLookupStage,
+    ManagedOAuthLookupError,
 )
 
 CI_WORKER_PASSWORD = "oauth-worker-managed-oauth-ci-only"
@@ -182,6 +183,38 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
             if first is None or first[0] != run_id:
                 raise AssertionError("Synthetic fixture is not first in the disposable queue.")
         return investigation_id, run_id
+
+    async def test_rejects_tampered_persisted_identity_evidence(self):
+        _, run_id = self.create_run()
+        with admin_connection() as connection:
+            connection.execute(
+                """
+                UPDATE private.oauth_applications
+                SET metadata=jsonb_set(
+                    metadata,
+                    '{identity_evidence,0,observed_value}',
+                    '"attacker.example"'::jsonb
+                )
+                WHERE canonical_domain='github.com'
+                """
+            )
+        repository = WorkerLeaseRepository(
+            self.worker_database_url,
+            f"ci-managed-oauth-{uuid4().hex[:12]}",
+            lease_duration_seconds=3600,
+        )
+        lease = repository.claim_next()
+        self.assertIsNotNone(lease)
+        self.assertEqual(lease.run_id, run_id)
+        stage = ComposioManagedOAuthLookupStage(
+            repository, api_key="fake-ci-key",
+            client=ComposioManagedOAuthClient("fake-ci-key", fetcher=FakeComposioFetcher()),
+        )
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            stage._begin_stage(lease)
+        self.assertEqual(
+            raised.exception.reason_code, "verified_application_identity_mismatch"
+        )
 
     async def test_persists_managed_oauth_result_sources_and_events(self):
         investigation_id, run_id = self.create_run()
