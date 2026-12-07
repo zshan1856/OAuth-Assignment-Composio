@@ -17,6 +17,7 @@ from oauth_investigation_api.worker.managed_oauth_lookup import (
     ManagedOAuthLookupError,
     _fetch_composio_json,
     _managed_config_summaries,
+    _normalise_name,
     _select_candidate,
 )
 from oauth_investigation_api.worker.lease import WorkerLease
@@ -100,6 +101,43 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["match_method"], "no_identity_matched_toolkit")
         self.assertIsNone(result["toolkit"])
         self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_candidate_missing_both_identity_fields_is_ambiguous(self):
+        fetcher = FakeFetcher(search_body={"items": [{"slug": "incomplete"}]})
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "candidate_identity_unverifiable")
+        self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_malformed_candidate_entry_is_ambiguous(self):
+        fetcher = FakeFetcher(search_body={"items": [None]})
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "GitHub", "github.com"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "candidate_identity_unverifiable")
+        self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_unicode_names_remain_distinct_when_domains_are_shared(self):
+        fetcher = FakeFetcher(
+            search_body={"items": [toolkit("product-b", "应用乙", "https://shared.example")]},
+            detail_body=detail("product-b", "应用乙", "https://shared.example"),
+        )
+        result = await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+            "应用甲", "shared.example"
+        )
+        self.assertEqual(result["lookup_status"], "ambiguous")
+        self.assertEqual(result["match_method"], "domain_match_without_exact_name_match")
+        self.assertEqual(len(fetcher.urls), 1)
+
+    async def test_unicode_name_normalization_preserves_distinct_scripts(self):
+        self.assertEqual(_normalise_name("应用甲"), "应用甲")
+        self.assertEqual(_normalise_name("应用乙"), "应用乙")
+        self.assertNotEqual(_normalise_name("应用甲"), _normalise_name("应用乙"))
+        self.assertEqual(_normalise_name("ＡＰＰ １２"), "app 12")
+        self.assertIsNone(_normalise_name("!!!"))
 
     async def test_name_only_match_is_ambiguous_not_accepted(self):
         fetcher = FakeFetcher(search_body={"items": [toolkit("github", "GitHub", "https://github-enterprise.example")]})
