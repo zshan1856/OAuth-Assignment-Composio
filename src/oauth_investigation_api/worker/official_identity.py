@@ -824,6 +824,29 @@ def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
     has_technical_content = bool(strong_signals) or len(set(supporting_signals)) >= 2
     return has_documentation_context and has_technical_content
 
+
+def _contains_name(candidate: str, expected: str) -> bool:
+    candidate_normalized = _normalize_name(candidate)
+    expected_normalized = _normalize_name(expected)
+    if candidate_normalized == expected_normalized:
+        return True
+    return bool(
+        re.search(
+            rf"(?<![a-z0-9]){re.escape(expected_normalized)}(?![a-z0-9])",
+            candidate_normalized,
+        )
+    )
+
+
+def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
+    candidates = [page.title, page.site_name, page.application_name, *page.jsonld_names]
+    return any(
+        isinstance(candidate, str)
+        and _contains_name(candidate, canonical_name)
+        for candidate in candidates
+        if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
+    )
+
 def _evidence_records(
     *,
     canonical_name: str,
