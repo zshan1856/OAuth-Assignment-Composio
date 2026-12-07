@@ -885,12 +885,12 @@ def _evidence_records(
             "verification_status": "verified",
             "supports": "canonical_domain",
             "observed_value": canonical_domain,
-            "relationship": "official_canonical_host",
+            "relationship": "officially_linked_developer_documentation",
             "retrieved_at": retrieved_at,
             "content_hash": sha256(docs.body).hexdigest(),
             "notes": (
-                "This developer/API page was linked from the fetched application homepage, "
-                "uses the canonical domain or its subdomain, and identifies the same application."
+                "This technical developer/API page was linked directly from the fetched, verified "
+                "application homepage and independently identifies the same application."
             ),
         },
     ]
