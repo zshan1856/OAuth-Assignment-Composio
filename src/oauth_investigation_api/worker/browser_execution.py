@@ -373,6 +373,7 @@ class PlaywrightBrowserExecutor:
                     allowed_redirect_hosts=frozenset(allowed_hosts),
                     per_request_timeout_seconds=8.0,
                     max_response_bytes=min(MAX_RESOURCE_BYTES, remaining_bytes),
+                    reject_sensitive_redirect_queries=True,
                 )
                 if not isinstance(result, WorkerFetchResult):
                     raise BrowserExecutionError("browser_transport_result_invalid")
