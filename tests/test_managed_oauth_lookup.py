@@ -137,7 +137,7 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
             "GitHub", "github.com"
         )
         self.assertEqual(result["lookup_status"], "ambiguous")
-        self.assertEqual(result["match_method"], "multiple_or_conflicting_identity_matches")
+        self.assertEqual(result["match_method"], "name_match_without_verified_domain_match")
 
     async def test_truncated_search_is_not_treated_as_unique(self):
         fetcher = FakeFetcher(search_body={"items": [toolkit()], "next_cursor": "next"})
@@ -145,7 +145,7 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
             "GitHub", "github.com"
         )
         self.assertEqual(result["lookup_status"], "ambiguous")
-        self.assertEqual(result["match_method"], "multiple_or_conflicting_identity_matches")
+        self.assertEqual(result["match_method"], "search_results_truncated")
 
     async def test_matched_toolkit_without_managed_oauth_requires_provider_setup(self):
         fetcher = FakeFetcher(detail_body=detail(schemes=["api_key"]))
