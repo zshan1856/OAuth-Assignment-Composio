@@ -228,11 +228,10 @@ def lease_worker_id(connection: Any) -> str:
 class ApplicationResolutionStage:
     """Persist one Application Resolution attempt under the current worker lease.
 
-    The optional identity_verifier is a deterministic trust boundary. It receives
-    the original submission and bounded fetch metadata, and may return a
-    VerifiedApplicationIdentity only after independent official evidence checks.
-    No verifier is configured by default, so unsupported new identities go to
-    review rather than being guessed.
+    The identity_verifier is a deterministic trust boundary. When omitted, the
+    stage loads the official verifier only if OPENAI_API_KEY is configured.
+    Passing identity_verifier=None explicitly disables discovery. Without a
+    configured verifier, unsupported new identities go to human review.
     """
 
     def __init__(
@@ -242,10 +241,14 @@ class ApplicationResolutionStage:
         identity_verifier: Callable[
             [dict[str, Any]],
             VerifiedApplicationIdentity | Awaitable[VerifiedApplicationIdentity | None] | None,
-        ] | None = None,
+        ] | None | object = _AUTO_IDENTITY_VERIFIER,
         fetcher: Callable[..., Any] = fetch_https_url,
     ) -> None:
         self.repository = repository
+        if identity_verifier is _AUTO_IDENTITY_VERIFIER:
+            from .official_identity import OfficialIdentityVerifier
+
+            identity_verifier = OfficialIdentityVerifier.from_environment(fetcher=fetcher)
         self.identity_verifier = identity_verifier
         self.fetcher = fetcher
 
