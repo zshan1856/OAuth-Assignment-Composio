@@ -45,14 +45,14 @@ class GuideCompositionInputContractTests(unittest.TestCase):
             "scenario_input": {},
             "stages": stages,
             "sources": [{
-                "id": str(source_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "stage_name": "documentation_discovery",
+                "id": str(source_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "stage_run_id": str(discovery_stage_id), "stage_name": "documentation_discovery",
                 "source_url": "https://developer.example.com/oauth", "canonical_url": None,
                 "title": "OAuth docs", "source_authority": "official",
                 "retrieval_status": "retrieved", "retrieved_at": datetime.now(timezone.utc).isoformat(),
                 "content_hash": "a" * 64, "content_excerpt": excerpt, "metadata": {},
             }],
             "claims": [{
-                "id": str(claim_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "claim_key": "oauth_flow.authorization_code",
+                "id": str(claim_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "stage_run_id": str(evidence_stage_id), "claim_key": "oauth_flow.authorization_code",
                 "claim_text": excerpt, "evidence_level": "official_documentation",
                 "confidence": "high", "verification": "verified",
                 "source_refs": [{
@@ -75,6 +75,18 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         result = GuideCompositionInput.model_validate(self.snapshot())
         self.assertEqual(len(result.claims), 1)
         self.assertEqual(len(result.tests), 1)
+
+    def test_source_owned_by_another_stage_attempt_is_rejected(self):
+        value = self.snapshot()
+        value["sources"][0]["stage_run_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_claim_owned_by_another_evidence_attempt_is_rejected(self):
+        value = self.snapshot()
+        value["claims"][0]["stage_run_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
 
     def test_normalized_record_from_another_run_is_rejected(self):
         value = self.snapshot()
