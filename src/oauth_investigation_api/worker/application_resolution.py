@@ -668,7 +668,11 @@ class ApplicationResolutionStage:
                     )
                     resolution_reason = "existing_application_reused"
                     identity_evidence = list(candidate["metadata"]["identity_evidence"])
-            elif len(candidates_for_resolution) == 0 and verified_identity is not None:
+            elif (
+                len(candidates_for_resolution) == 0
+                and verified_identity is not None
+                and snapshot["current_application_id"] is None
+            ):
                 application_id, identity_evidence, resolution_reason = self._create_or_reuse_verified(
                     connection,
                     verified_identity,
