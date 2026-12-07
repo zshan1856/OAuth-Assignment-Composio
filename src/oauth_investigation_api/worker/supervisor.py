@@ -6,6 +6,7 @@ already-claimed lease and prevents an operation from continuing after renewal lo
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Awaitable
 from typing import Any, TypeVar
 
@@ -56,6 +57,7 @@ class LeaseSupervisor:
         if (
             isinstance(interval, bool)
             or not isinstance(interval, (int, float))
+            or not math.isfinite(interval)
             or interval <= 0
             or interval >= duration
         ):
@@ -65,6 +67,7 @@ class LeaseSupervisor:
         if (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
             or timeout <= 0
             or timeout >= interval
         ):
@@ -111,22 +114,22 @@ class LeaseSupervisor:
 
             # If both complete in the same loop turn, renewal failure wins.
             if heartbeat_task in done:
-                await heartbeat_task
+                try:
+                    await heartbeat_task
+                except LeaseLostError as error:
+                    if not work_task.done():
+                        work_task.cancel()
+                    results = await asyncio.gather(work_task, return_exceptions=True)
+                    if results and isinstance(results[0], BaseException) and not isinstance(
+                        results[0], asyncio.CancelledError
+                    ):
+                        error.cleanup_failed = True
+                    raise error from None
                 raise RuntimeError("Lease heartbeat stopped unexpectedly.")
 
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
             return await work_task
-
-        except LeaseLostError as error:
-            if not work_task.done():
-                work_task.cancel()
-            results = await asyncio.gather(work_task, return_exceptions=True)
-            if results and isinstance(results[0], BaseException) and not isinstance(
-                results[0], asyncio.CancelledError
-            ):
-                error.cleanup_failed = True
-            raise error from None
 
         except BaseException:
             if not work_task.done():
