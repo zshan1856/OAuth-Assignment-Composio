@@ -1,6 +1,6 @@
 # Worker DNS Validation and Connection Pinning
 
-Status: **Implementation added; PostgreSQL 17 CI validation pending.**
+Status: **Implementation added; PostgreSQL 17 CI validation passed (Run #131).**
 
 ## Scope
 
@@ -57,6 +57,7 @@ The synthetic test suite covers:
 - Redirect revalidation, same-host DNS rebinding, HTTPS downgrade, IP-literal/non-default-port targets and the five-redirect limit.
 - Shared cumulative `SourceFetchBudget` behavior across multiple URLs and hard upper bounds on configurable limits.
 - Declared and streamed response-size caps, content-encoding rejection, safe response-header projection, no proxy/cookie behavior and request timeout mapping.
+- GitHub Actions Run #131 passed on the final PR head `982928ecccf83b7282b6cd5c14f88357dbb052ca`: all 95 Python tests passed, together with the PostgreSQL 17 migration/security, SQL smoke, concurrency, rollback and baseline-restoration checks.
 - No test makes a public DNS query or outbound HTTP request. The connector integration test exercises resolver handoff only; it does not perform a live TLS handshake or prove the production network path.
 
 ## Dependency
