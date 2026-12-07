@@ -363,3 +363,41 @@ def _reconcile_stage_tests(
         test = tests_by_id.get(key)
         if test is None or item.get("status") != test.status:
             raise ValueError(f"browser_execution result {key} does not reconcile with normalized test row")
+
+
+GUIDE_ROOT_PROPERTIES = (
+    "schema_version", "application", "scenario", "managed_auth", "overview",
+    "readiness", "estimates", "prerequisites", "oauth_configuration",
+    "setup_steps", "approval", "blockers", "agent_vs_human", "testing",
+    "sources", "evidence_summary", "limitations", "metadata",
+)
+
+
+def apply_frozen_guide_schema_rules(schema: dict[str, Any]) -> dict[str, Any]:
+    """Apply the user's frozen root-only strictness decision to the supplied schema.
+
+    The supplied baseline artifact predates the final root additionalProperties
+    decision. This function makes that one approved correction without closing
+    any nested object (notably evidence_summary[].applicability).
+    """
+    import copy
+
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        raise ValueError("Guide JSON Schema root must be an object")
+    result = copy.deepcopy(schema)
+    properties = result.get("properties")
+    required = result.get("required")
+    if not isinstance(properties, dict) or tuple(properties) != GUIDE_ROOT_PROPERTIES:
+        raise ValueError("Guide JSON Schema root properties do not match frozen v1.0 contract")
+    if not isinstance(required, list) or set(required) != set(GUIDE_ROOT_PROPERTIES) or len(required) != len(GUIDE_ROOT_PROPERTIES):
+        raise ValueError("Guide JSON Schema required properties do not match frozen v1.0 contract")
+    result["additionalProperties"] = False
+    applicability = (
+        properties.get("evidence_summary", {})
+        .get("items", {})
+        .get("properties", {})
+        .get("applicability")
+    )
+    if applicability != {"type": "object"}:
+        raise ValueError("Guide JSON Schema applicability must remain an open object")
+    return result
