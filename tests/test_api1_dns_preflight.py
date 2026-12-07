@@ -76,6 +76,14 @@ class Api1DnsPreflightTests(unittest.IsolatedAsyncioTestCase):
         result = await preflight_public_hostname("example.com", resolver=resolver)
         self.assertEqual(result.address_count, 1)
 
+    async def test_accepts_nodata_exception_for_one_family(self):
+        resolver = FakeResolver(
+            {"A": ["8.8.4.4"]},
+            errors={"AAAA": dns.resolver.NoAnswer()},
+        )
+        result = await preflight_public_hostname("example.com", resolver=resolver)
+        self.assertEqual(result.address_count, 1)
+
     async def test_rejects_when_both_families_return_no_addresses(self):
         resolver = FakeResolver({"A": [], "AAAA": []})
         with self.assertRaises(Api1DnsPreflightError) as raised:
