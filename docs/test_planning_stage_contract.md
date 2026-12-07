@@ -49,6 +49,7 @@ These are planning flags only. They do not grant approval or imply that approval
 
 The prototype must not:
 - Create, retrieve, expose or rotate real provider OAuth credentials.
+- View, copy or record a provider client-secret value. A human may verify that credentials are configured without revealing the secret value.
 - Submit or modify an external OAuth application registration.
 - Grant scopes, change permissions or modify provider account settings.
 - Complete real OAuth consent or authorize a real user connection.
@@ -61,7 +62,7 @@ The stage reads only the latest `evidence_extraction.output.v1` from the same ru
 
 Each claim must have a persisted `oauth_evidence_claims` row linked to the exact Stage 4 run. Claim key, text, evidence level, confidence, verification state, metadata classification and source references must match the database row.
 
-Each source reference is checked against `oauth_guide_sources` for the same investigation/run, with matching URL and content hash, `source_authority='official'`, and `retrieval_status='retrieved'`. Invalid claims are excluded rather than planned as confirmed requirements.
+Each source reference is checked against `oauth_guide_sources` for the same investigation/run, with matching URL and content hash, `source_authority='official'`, `retrieval_status='retrieved'`, and a `stage_run_id` belonging to `documentation_discovery`. The source must also appear in the Stage 4 output source list. Invalid claims are excluded and counted in the stage limitations rather than planned as confirmed requirements.
 
 A missing coverage category is not a negative fact. It creates a human follow-up marked `not_verifiable` until an authoritative source or human-confirmed instruction is available.
 
@@ -105,7 +106,7 @@ Root properties:
 - `summary`: planned, agent, human, credential, provider-approval and not-verifiable counts
 - `planning_policy`
 
-A completed planning stage means the plan was successfully generated and persisted. It does not mean that tests were executed or passed. Execution results are exclusively Stage 6's responsibility.
+`planning_status='completed'` means the plan was successfully generated and persisted, even when some planned actions are human-only or not verifiable by the prototype. `partial` means the planner had to exclude claims or cap the number of plans, or had no validated claims to plan from. Neither status means tests were executed or passed. Execution results are exclusively Stage 6's responsibility.
 
 ## 7. Non-goals
 
