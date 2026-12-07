@@ -14,7 +14,7 @@ It:
 4. Sends the bounded excerpts to the specialised OpenAI evidence extraction agent.
 5. Extracts OAuth flow, scopes/permissions, redirect URI, client credentials, registration, approval, restrictions and prerequisites.
 6. Requires each proposed claim to include a source ID and exact supporting quotation.
-7. Deterministically validates source ownership, source retrieval status, quotation presence, evidence labels and contradiction groups.
+7. Deterministically validates source ownership, source retrieval status, quotation presence, extractive claim support for verified/conflicting claims, evidence labels and contradiction groups.
 8. Persists accepted claims in oauth_evidence_claims, source-linked stage output in oauth_investigation_stage_runs.output_json, and existing evidence/stage events.
 
 It does not discover new URLs, browse the web, execute OAuth, test provider configuration, infer that an unmentioned requirement is unnecessary, or create a new evidence store.
@@ -52,10 +52,12 @@ Every accepted claim must:
 - Belong to one of the eight supported claim types.
 - Include at least one source ID from the supplied Stage 2 records.
 - Include an exact quotation found in that source's stored excerpt (whitespace normalization only).
+- For a `verified` claim, the claim text itself must appear verbatim (apart from whitespace normalization) inside at least one cited `direct` quotation. A genuine quotation elsewhere on the page is not sufficient to verify a paraphrase or unrelated assertion.
+- For a `conflicting` claim, the claim text itself must appear verbatim (apart from whitespace normalization) inside each cited contradiction quotation. The conflict group must still satisfy the multi-claim and distinct-source rules below.
 - Use a valid evidence status, evidence level, confidence and verification combination.
 - Avoid duplicate claim keys unless they represent claims in the same validated contradiction group.
 
-The application rejects claims with unknown source IDs, inaccessible sources, quotations not found in the source excerpt, invalid field combinations or malformed conflict groups. Rejected claims are not persisted; the output includes a limitation noting that deterministic validation excluded them.
+The application rejects claims with unknown source IDs, inaccessible sources, quotations not found in the source excerpt, verified/conflicting claim text that is not extractively supported by its quotation, invalid field combinations or malformed conflict groups. Rejected claims are not persisted; the output includes a limitation noting that deterministic validation excluded them. Inferred claims remain explicitly labelled as inference and are never promoted to verified by quotation presence alone.
 
 ### Evidence status mapping
 
@@ -95,7 +97,7 @@ No schema change is required.
 - Existing evidence.claim_conflict_detected is emitted for each claim in a validated conflict group.
 - Existing stage.started, stage.completed and stage.blocked events are reused.
 
-Claim inserts, evidence events, stage output and stage completion are written in one short fenced_transaction under the active worker lease. The OpenAI request occurs outside the database transaction. No claim is persisted before source and quotation validation succeeds.
+Claim inserts, evidence events, stage output and stage completion are written in one short fenced_transaction under the active worker lease. The OpenAI request occurs outside the database transaction. No claim is persisted before source, quotation and claim-support validation succeeds.
 
 A model refusal, incomplete response, missing key or unavailable API produces a blocked stage result with no claims. It is never converted into an empty verified result.
 
@@ -124,7 +126,7 @@ extraction_status='partial' is used when any category is missing, inferred, unve
 - No caller-supplied URL is fetched.
 - No new source URL is discovered or followed.
 - No provider credentials, client secrets, tokens or raw API keys are persisted.
-- OpenAI requests use the existing aiohttp dependency, pinned public DNS resolution, fixed HTTPS API host, no environment proxy, no redirects, bounded timeout/response size and store=false.
+- OpenAI requests use the existing aiohttp dependency, pinned public DNS resolution, fixed HTTPS API host, no environment proxy, no redirects, bounded timeout/response size and store=false. DNS/network failures, private-address rejection, HTTP errors, malformed content and oversized responses are converted into stable stage errors so the stage can persist a blocked terminal result.
 - Source excerpts are treated as untrusted prompt data.
 - The model cannot directly write to PostgreSQL.
 - No new table, column, database function, API operation, event type, event-envelope field, dependency or service is introduced.
