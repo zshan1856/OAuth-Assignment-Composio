@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .application_resolution import _append_event, _timestamp
 from .guide_composition_contract import (
@@ -322,6 +322,7 @@ async def compose_guide(
     if not callable(composer):
         raise TypeError("A composer callable is required.")
     context = build_composer_context(snapshot)
+    managed_auth = context["managed_auth"]
     schema = guide_composer_json_schema()
     draft = await composer(context, schema)
     if not isinstance(draft, dict):
@@ -383,7 +384,7 @@ def persist_stage7_draft(
             raise GuideCompositionError("stage_row_not_writable")
         duration_ms = max(0, int((completed_at - started_at).total_seconds() * 1000))
         event = {
-            "event_id": str(UUID(int=0)),
+            "event_id": str(uuid4()),
             "event_version": "1.0",
             "event_type": event_type,
             "event_timestamp": _timestamp(completed_at),
@@ -409,8 +410,6 @@ def persist_stage7_draft(
             "error": None,
             "metadata": {"idempotency_key": f"stage-{stage_status}:{stage_run_id}"},
         }
-        from uuid import uuid4
-        event["event_id"] = str(uuid4())
         _append_event(connection, lease, event)
         connection.execute(
             """
