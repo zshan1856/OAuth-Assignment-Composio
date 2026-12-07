@@ -830,7 +830,7 @@ class EvidenceExtractionStage:
                        gs.retrieval_status,gs.content_hash,gs.content_excerpt,gs.metadata
                 FROM private.oauth_guide_sources gs
                 WHERE gs.investigation_id=%s AND gs.run_id=%s AND gs.stage_run_id=%s
-                ORDER BY gs.created_at,gs.id
+                ORDER BY gs.id
                 """,
                 (investigation_id, lease.run_id, discovery_stage_id),
             ).fetchall() if discovery_stage_id is not None else []
