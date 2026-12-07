@@ -8,6 +8,7 @@ import unittest
 from uuid import uuid4
 
 import psycopg
+from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from oauth_investigation_api.worker.documentation_discovery import DocumentationDiscoveryStage
@@ -46,8 +47,9 @@ def admin_connection():
 def worker_dsn():
     with admin_connection() as connection:
         connection.execute(
-            "ALTER ROLE oauth_worker PASSWORD %s",
-            (CI_WORKER_PASSWORD,),
+            sql.SQL("ALTER ROLE oauth_worker PASSWORD {}").format(
+                sql.Literal(CI_WORKER_PASSWORD)
+            )
         )
     return make_conninfo(
         host=os.environ["PGHOST"],
