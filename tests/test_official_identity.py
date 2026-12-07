@@ -354,6 +354,10 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
             result.evidence[1]["source_url"],
             "https://docs.example.dev/oauth/authorization",
         )
+        self.assertEqual(
+            result.evidence[1]["relationship"],
+            "officially_linked_developer_documentation",
+        )
 
     async def test_developer_documentation_cross_domain_redirect_is_rejected(self):
         searcher = FakeSearcher([
