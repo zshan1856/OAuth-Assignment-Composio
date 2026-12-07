@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import math
 import re
 import socket
 from typing import Any, Callable
@@ -179,10 +178,10 @@ def _select_candidate(
 
     exact = [(method, item) for method, item in matches if method in {"exact_name_and_domain", "exact_domain"}]
     name_only = [item for method, item in matches if method == "name_only"]
-    if len(exact) == 1 and not truncated:
+    if len(exact) == 1 and not truncated and not name_only:
         return "matched", exact[0][1], exact[0][0]
-    if len(exact) > 1 or exact and truncated:
-        return "ambiguous", None, "multiple_or_truncated_domain_matches"
+    if len(exact) > 1 or exact and (truncated or name_only):
+        return "ambiguous", None, "multiple_or_conflicting_identity_matches"
     if name_only:
         return "ambiguous", None, "name_match_without_verified_domain_match"
     if matches:
