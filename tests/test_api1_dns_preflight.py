@@ -113,6 +113,8 @@ class Api1DnsPreflightTests(unittest.IsolatedAsyncioTestCase):
             "::ffff:8.8.8.8",
             "2002:0a00:0001::1",
             "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::a00:1",
         )
         for address in prohibited:
             with self.subTest(address=address):
