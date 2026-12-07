@@ -76,6 +76,18 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         self.assertEqual(len(result.claims), 1)
         self.assertEqual(len(result.tests), 1)
 
+    def test_normalized_record_from_another_run_is_rejected(self):
+        value = self.snapshot()
+        value["tests"][0]["run_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_stage_from_another_run_is_rejected(self):
+        value = self.snapshot()
+        value["stages"][4]["run_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
     def test_missing_upstream_stage_rejected(self):
         value = self.snapshot()
         value["stages"] = value["stages"][:-1]
