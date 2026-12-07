@@ -22,6 +22,7 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 - The API key and model are supplied explicitly or loaded from `OPENAI_API_KEY` and `OPENAI_GUIDE_MODEL`.
 - The recommended initial guide model is `gpt-6.2-sol`: it supports the Responses API and Structured Outputs and is the lower-cost GPT-6.2 option. Model selection remains configurable; a real request is still required to validate the configured account and model access.
+- The adapter explicitly sets `reasoning.effort=medium` and caps generated output at 12,000 tokens (90-second timeout; 128 KiB response limit). These are bounded defaults, not a claim that every guide will fit; incomplete output is rejected rather than persisted.
 - Developer instructions are sent as the first `developer` message, before the untrusted evidence/context `user` message. This follows the current GPT-6.2 Responses guidance and keeps source excerpts from becoming higher-priority instructions.
 - The provider schema projection removes the unsupported JSON Schema `uri` format constraint from URL string fields only. The frozen Guide JSON Schema and Pydantic `AnyUrl` validation retain URL validation after generation.
 - The request uses `store: false`, a bounded timeout, a response-size limit, and strict JSON Schema structured output.
