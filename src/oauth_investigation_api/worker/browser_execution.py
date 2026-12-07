@@ -257,8 +257,11 @@ def _validate_plan_sources(
         ):
             return False, hosts
         try:
-            parsed = urlsplit(_safe_browser_url(source_url, {normalize_dns_hostname(urlsplit(source_url).hostname or "")}))
-            host = normalize_dns_hostname(parsed.hostname or "")
+            parsed_source = urlsplit(source_url)
+            if not parsed_source.hostname:
+                return False, hosts
+            host = normalize_dns_hostname(parsed_source.hostname)
+            _safe_browser_url(source_url, {host})
         except (BrowserExecutionError, ValueError):
             return False, hosts
         hosts.add(host)
@@ -995,6 +998,10 @@ class BrowserExecutionStage:
             )
         if failed:
             limitations.append(f"{failed} browser test(s) did not verify every cited quotation.")
+        if unexecuted_due_to_cap:
+            limitations.append(
+                f"{unexecuted_due_to_cap} additional agent test(s) were left planned because the per-attempt execution cap was reached."
+            )
         execution_status = (
             "blocked" if blocked_reason and not results
             else "partial" if limitations
