@@ -750,6 +750,8 @@ class ComposioManagedOAuthLookupStage:
                             "source_key": source_id,
                             "url": source.url,
                             "retrieval_status": source.retrieval_status,
+                            "http_status": source.http_status or 0,
+                            "content_type": "application/json",
                         },
                         idempotency_key=f"managed-oauth-source-retrieved:{source_id}",
                     ),
