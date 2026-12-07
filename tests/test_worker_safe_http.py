@@ -516,6 +516,50 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
                         await fetch_https_url(url, budget=SourceFetchBudget())
                 session.assert_not_called()
 
+    async def test_shared_budget_is_cumulative_across_multiple_urls(self):
+        factory = FakeDnsFactory([
+            {"A": ["8.8.8.8"], "AAAA": []},
+            {"A": ["1.1.1.1"], "AAAA": []},
+        ])
+        budget = SourceFetchBudget(total_seconds=0.05)
+
+        async def run_one(url, delay):
+            class DelayedSession(FakeSession):
+                def get(self, request_url, *, allow_redirects, timeout):
+                    self.requests.append((request_url, allow_redirects, timeout))
+                    return FakeRequestContext(
+                        self,
+                        urlsplit(request_url),
+                        FakeResponse(200, {}, [b"ok"]),
+                        delay=delay,
+                    )
+
+            captured = {}
+
+            def session_factory(*args, **kwargs):
+                options = dict(kwargs)
+                connector = options.pop("connector")
+                session = DelayedSession([], connector, **options)
+                captured["session"] = session
+                return session
+
+            with patch(
+                "oauth_investigation_api.worker.safe_http.aiohttp.ClientSession",
+                session_factory,
+            ):
+                return await fetch_https_url(
+                    url,
+                    budget=budget,
+                    resolver_factory=factory,
+                    per_request_timeout_seconds=0.2,
+                )
+
+        first = await run_one("https://first.example/", 0.015)
+        self.assertEqual(first.body, b"ok")
+        with self.assertRaises(WorkerFetchError) as caught:
+            await run_one("https://second.example/", 0.04)
+        self.assertEqual(caught.exception.reason_code, "source_fetch_budget_exceeded")
+
     async def test_request_timeout_is_sanitized(self):
         factory = FakeDnsFactory([{"A": ["8.8.8.8"], "AAAA": []}])
 
