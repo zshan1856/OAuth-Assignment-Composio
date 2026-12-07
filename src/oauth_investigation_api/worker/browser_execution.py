@@ -34,14 +34,14 @@ from ..network_policy import normalize_dns_hostname
 STAGE_NAME = "browser_execution"
 INPUT_CONTRACT = "browser_execution.input.v1"
 OUTPUT_CONTRACT = "browser_execution.output.v1"
-MAX_AGENT_TESTS_PER_STAGE = 12
+MAX_AGENT_TESTS_PER_STAGE = 4
 MAX_REQUESTS_PER_TEST = 24
 MAX_BYTES_PER_TEST = 4 * 1024 * 1024
 MAX_RESOURCE_BYTES = 1024 * 1024
 MAX_PAGE_TEXT_CHARS = 60_000
 MAX_URL_LENGTH = 2048
 PAGE_NAVIGATION_TIMEOUT_MS = 15_000
-STAGE_BROWSER_BUDGET_SECONDS = 60.0
+BROWSER_TEST_FETCH_BUDGET_SECONDS = 60.0
 SENSITIVE_QUERY_KEYS = {
     "access_token", "refresh_token", "id_token", "token", "code",
     "client_secret", "secret", "password", "api_key", "apikey",
@@ -566,12 +566,12 @@ class BrowserExecutionStage:
         selected = active_plans[:MAX_AGENT_TESTS_PER_STAGE]
         unexecuted_due_to_cap = max(0, len(active_plans) - len(selected))
         results: list[dict[str, Any]] = list(snapshot.get("prior_results", []))
-        budget = SourceFetchBudget(total_seconds=STAGE_BROWSER_BUDGET_SECONDS)
         try:
             if selected:
                 async with self.executor_factory(fetcher=self.fetcher) as executor:
                     for item in selected:
                         await asyncio.to_thread(self.repository.renew, lease)
+                        budget = SourceFetchBudget(total_seconds=BROWSER_TEST_FETCH_BUDGET_SECONDS)
                         started_event_id_for_test = await asyncio.to_thread(
                             self._mark_test_started, lease, snapshot, stage_run_id, item
                         )
