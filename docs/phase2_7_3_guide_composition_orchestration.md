@@ -21,6 +21,9 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 `OpenAIStructuredComposer` implements the existing injected composer callable using the OpenAI Responses API. It is not registered with the worker and is not invoked automatically.
 
 - The API key and model are supplied explicitly or loaded from `OPENAI_API_KEY` and `OPENAI_GUIDE_MODEL`.
+- The recommended initial guide model is `gpt-6.2-sol`: it supports the Responses API and Structured Outputs and is the lower-cost GPT-6.2 option. Model selection remains configurable; a real request is still required to validate the configured account and model access.
+- Developer instructions are sent as the first `developer` message, before the untrusted evidence/context `user` message. This follows the current GPT-6.2 Responses guidance and keeps source excerpts from becoming higher-priority instructions.
+- The provider schema projection removes the unsupported JSON Schema `uri` format constraint from URL string fields only. The frozen Guide JSON Schema and Pydantic `AnyUrl` validation retain URL validation after generation.
 - The request uses `store: false`, a bounded timeout, a response-size limit, and strict JSON Schema structured output.
 - Only the reconciled composer context and the nine composer-owned sections schema are sent. Backend-owned fields are never requested from or accepted from the model.
 - A provider-specific schema copy closes composer-owned object shapes and marks their declared fields required for strict output. The frozen Guide JSON Schema and its nested semantics are not modified.
