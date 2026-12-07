@@ -181,18 +181,20 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         app_id = uuid4()
         candidate = {
             "id": app_id,
-            "canonical_name": "Example App",
-            "normalized_name": "example app",
-            "identity_key": "domain:v1:example.com",
-            "canonical_domain": "example.com",
-            "website_url": "https://example.com/",
+            "canonical_name": "Verified Existing App",
+            "normalized_name": "verified existing app",
+            "identity_key": "domain:v1:verified-existing.test",
+            "canonical_domain": "verified-existing.test",
+            "website_url": "https://verified-existing.test/",
             "metadata": {
                 "identity_policy_version": "domain.v1",
-                "identity_evidence": official_evidence(),
+                "identity_evidence": official_evidence("verified-existing.test"),
                 "application_variants": [],
             },
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Verified Existing App", candidate=candidate
+        )
         repository, lease = self.claim(run_id)
         stage = ApplicationResolutionStage(
             repository,
@@ -230,7 +232,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage_row[0], "completed")
         self.assertEqual(stage_row[1]["contract_version"], "application_resolution.input.v1")
         self.assertEqual(stage_row[2]["contract_version"], "application_resolution.output.v1")
-        self.assertEqual(stage_row[2]["identity_key"], "domain:v1:example.com")
+        self.assertEqual(stage_row[2]["identity_key"], "domain:v1:verified-existing.test")
         self.assertEqual(
             [row[1] for row in events],
             ["investigation.created", "investigation.started", "stage.started", "stage.completed"],
@@ -242,14 +244,16 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         app_id = uuid4()
         candidate = {
             "id": app_id,
-            "canonical_name": "Example App",
-            "normalized_name": "example app",
+            "canonical_name": "Unverified Candidate App",
+            "normalized_name": "unverified candidate app",
             "identity_key": "name:example-app",
             "canonical_domain": None,
             "website_url": None,
             "metadata": {},
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Unverified Candidate App", candidate=candidate
+        )
         repository, lease = self.claim(run_id)
         stage = ApplicationResolutionStage(
             repository,
@@ -380,8 +384,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         other_id = uuid4()
         first = {
             "id": selected_id,
-            "canonical_name": "Example App",
-            "normalized_name": "example app",
+            "canonical_name": "Human Review App",
+            "normalized_name": "human review app",
             "identity_key": "domain:v1:example-candidate.test",
             "canonical_domain": "example-candidate.test",
             "website_url": "https://example-candidate.test/",
@@ -391,14 +395,16 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "application_variants": [],
             },
         }
-        investigation_id, run_id = self.create_run(candidate=first)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Human Review App", candidate=first
+        )
         with admin_connection() as connection:
             connection.execute(
                 """
                 INSERT INTO private.oauth_applications
                     (id,canonical_name,normalized_name,identity_key,canonical_domain,
                      website_url,aliases,metadata)
-                VALUES (%s,'Example App','example app','domain:v1:example-other.test',
+                VALUES (%s,'Human Review App','human review app','domain:v1:example-other.test',
                         'example-other.test','https://example-other.test/','[]'::jsonb,%s::jsonb)
                 """,
                 (
