@@ -168,7 +168,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         repository = WorkerLeaseRepository(
             self.worker_database_url,
             worker_id,
-            lease_duration_seconds=60,
+            lease_duration_seconds=3600,
         )
         lease = repository.claim_next()
         self.assertIsNotNone(lease)
