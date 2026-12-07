@@ -206,7 +206,7 @@ class DocumentationDiscoveryPostgresTests(unittest.IsolatedAsyncioTestCase):
             ).fetchone()
             sources = connection.execute(
                 """
-                SELECT source_url,source_authority,retrieval_status,content_hash,content_excerpt,metadata
+                SELECT id,source_url,source_authority,retrieval_status,content_hash,content_excerpt,metadata
                 FROM private.oauth_guide_sources
                 WHERE investigation_id=%s AND run_id=%s ORDER BY source_url
                 """,
@@ -230,14 +230,21 @@ class DocumentationDiscoveryPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output["coverage"]["provider_configuration"], "found")
         self.assertEqual(output["coverage"]["approval_and_verification"], "found")
         self.assertEqual(len(sources), 5)
-        self.assertTrue(all(row[1] == "official" for row in sources))
-        self.assertTrue(all(row[2] == "retrieved" for row in sources))
-        self.assertTrue(all(row[3] for row in sources))
+        self.assertTrue(all(row[2] == "official" for row in sources))
+        self.assertTrue(all(row[3] == "retrieved" for row in sources))
         self.assertTrue(all(row[4] for row in sources))
-        self.assertTrue(all(row[5]["document_category"] for row in sources))
+        self.assertTrue(all(row[5] for row in sources))
+        self.assertTrue(all(row[6]["document_category"] for row in sources))
+        persisted_ids = {str(row[0]) for row in sources}
+        output_ids = {item["source_id"] for item in output["sources"]}
+        self.assertEqual(output_ids, persisted_ids)
         event_types = [row[0] for row in events]
         self.assertEqual(event_types.count("source.discovered"), 5)
         self.assertEqual(event_types.count("source.retrieved"), 5)
+        discovered_keys = {
+            row[1]["source_key"] for row in events if row[0] == "source.discovered"
+        }
+        self.assertEqual(discovered_keys, persisted_ids)
         self.assertIn("stage.started", event_types)
         self.assertIn("stage.completed", event_types)
 
