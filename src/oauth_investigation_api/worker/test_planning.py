@@ -142,6 +142,11 @@ def _safety_boundaries() -> list[dict[str, Any]]:
             "reason": "Only read-only public-page inspection is agent-executable in this prototype.",
         },
         {
+            "action": "View, copy or record a provider client-secret value",
+            "disposition": "prohibited",
+            "reason": "The prototype may verify that credentials are configured, but must never reveal, copy or persist secret values.",
+        },
+        {
             "action": "Complete real OAuth consent or authorize a real user connection",
             "disposition": "prohibited",
             "reason": "The prototype does not perform real OAuth authorization or use real user tokens.",
@@ -257,7 +262,11 @@ def build_test_plan(
                     test_type="provider_configuration_review",
                     test_name=f"Human review of provider setting: {claim['claim_key']}",
                     objective=f"Confirm whether the developer's provider-side configuration reflects the documented {category.replace('_', ' ')} requirement.",
-                    action="A human reviews the relevant provider-console setting without saving or changing anything; the agent must not access private account pages.",
+                    action=(
+                        "A human checks whether client credentials are configured without revealing, copying or recording any client-secret value."
+                        if claim_type == "client_credentials"
+                        else "A human reviews the relevant provider-console setting without saving or changing anything; the agent must not access private account pages."
+                    ),
                     execution_owner="human",
                     execution_mode="human_read_only_review",
                     safety_classification="human_only",
@@ -391,16 +400,17 @@ class TestPlanningStage:
         plans, coverage, limitations = build_test_plan(
             claims, application_name=snapshot["canonical_name"]
         )
+        if snapshot.get("unvalidated_claim_count", 0):
+            limitations.append(
+                f"{snapshot['unvalidated_claim_count']} Stage 4 claim(s) were excluded because persisted claim or source references did not reconcile."
+            )
         if not claims:
             limitations.append(
                 "No validated Stage 4 claims were available; planned items are follow-ups for missing requirements, not evidence that a provider requirement is absent."
             )
         output = {
             "contract_version": OUTPUT_CONTRACT,
-            "planning_status": "partial" if limitations or any(
-                item["plan"]["safety_classification"] in {"human_only", "not_verifiable"}
-                for item in plans
-            ) else "completed",
+            "planning_status": "partial" if limitations else "completed",
             "application": {
                 "application_id": str(snapshot["application_id"]),
                 "canonical_name": snapshot["canonical_name"],
@@ -534,9 +544,13 @@ class TestPlanningStage:
                 (lease.run_id,),
             ).fetchone()
             evidence_stage_id = UUID(str(evidence[0])) if evidence else None
-            evidence_output = _json_object(evidence[1]) if evidence else {}
             input_error = None
             claims: list[dict[str, Any]] = []
+            try:
+                evidence_output = _json_object(evidence[1]) if evidence else {}
+            except TestPlanningError:
+                evidence_output = {}
+                input_error = "evidence_extraction_output_invalid"
             if not evidence:
                 input_error = "evidence_extraction_output_missing"
             elif evidence_output.get("contract_version") != "evidence_extraction.output.v1":
@@ -553,10 +567,18 @@ class TestPlanningStage:
                 ):
                     input_error = "evidence_extraction_application_mismatch"
 
-            output_claims = evidence_output.get("claims", []) if isinstance(evidence_output, dict) else []
+            output_claims = evidence_output.get("claims") if isinstance(evidence_output, dict) else None
             if not isinstance(output_claims, list):
                 input_error = input_error or "evidence_extraction_claims_invalid"
                 output_claims = []
+            stage4_sources = evidence_output.get("sources") if isinstance(evidence_output, dict) else None
+            if not isinstance(stage4_sources, list):
+                input_error = input_error or "evidence_extraction_sources_invalid"
+                stage4_sources = []
+            stage4_source_ids = {
+                item.get("source_id") for item in stage4_sources
+                if isinstance(item, dict) and isinstance(item.get("source_id"), str)
+            }
 
             if evidence_stage_id is not None and output_claims and input_error is None:
                 db_claims = connection.execute(
@@ -572,18 +594,25 @@ class TestPlanningStage:
                 db_by_id = {str(item[0]): item for item in db_claims}
                 source_rows = connection.execute(
                     """
-                    SELECT id,source_url,content_hash,source_authority,retrieval_status
-                    FROM private.oauth_guide_sources
-                    WHERE investigation_id=%s AND run_id=%s
+                    SELECT gs.id,gs.source_url,gs.content_hash,gs.source_authority,
+                           gs.retrieval_status,s.stage_name,gs.content_excerpt
+                    FROM private.oauth_guide_sources gs
+                    JOIN private.oauth_investigation_stage_runs s
+                      ON s.id=gs.stage_run_id AND s.run_id=gs.run_id
+                    WHERE gs.investigation_id=%s AND gs.run_id=%s
                     """,
                     (investigation_id, lease.run_id),
                 ).fetchall()
                 sources_by_id = {str(item[0]): item for item in source_rows}
+                seen_claim_ids: set[str] = set()
                 for item in output_claims:
                     if not isinstance(item, dict):
                         continue
                     claim_id = item.get("claim_id")
-                    db_item = db_by_id.get(claim_id) if isinstance(claim_id, str) else None
+                    if not isinstance(claim_id, str) or claim_id in seen_claim_ids:
+                        continue
+                    seen_claim_ids.add(claim_id)
+                    db_item = db_by_id.get(claim_id)
                     if db_item is None:
                         continue
                     _, claim_key, claim_text, evidence_level, confidence, verification, db_refs, db_meta = db_item
@@ -616,12 +645,14 @@ class TestPlanningStage:
                         if source_row is None:
                             valid = False
                             break
-                        _, source_url, content_hash, authority, retrieval_status = source_row
+                        _, source_url, content_hash, authority, retrieval_status, source_stage, excerpt = source_row
                         if (
-                            ref.get("source_url") != source_url
+                            ref["source_id"] not in stage4_source_ids
+                            or ref.get("source_url") != source_url
                             or ref.get("content_hash") != content_hash
                             or authority != "official"
                             or retrieval_status != "retrieved"
+                            or source_stage != "documentation_discovery"
                         ):
                             valid = False
                             break
@@ -633,6 +664,7 @@ class TestPlanningStage:
                             "quote": str(ref.get("quote") or ""),
                             "location": str(ref.get("location") or ""),
                             "support_type": str(ref.get("support_type") or ""),
+                            "excerpt_truncated": isinstance(excerpt, str) and len(excerpt) >= 4000,
                         })
                     if valid:
                         claims.append({
@@ -664,6 +696,7 @@ class TestPlanningStage:
                 "trace_id": trace_id,
                 "evidence_stage_run_id": evidence_stage_id,
                 "input_error": input_error,
+                "unvalidated_claim_count": max(0, len(output_claims) - len(claims)),
             }
             if existing and existing[3] is not None:
                 return (
