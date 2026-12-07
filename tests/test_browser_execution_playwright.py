@@ -1,6 +1,7 @@
 """Controlled Chromium integration test; all network responses are locally fulfilled."""
 from __future__ import annotations
 
+import os
 import unittest
 
 from oauth_investigation_api.worker.browser_execution import PlaywrightBrowserExecutor
@@ -49,6 +50,10 @@ class FakePinnedFetcher:
         )
 
 
+@unittest.skipUnless(
+    os.environ.get("RUN_PLAYWRIGHT_BROWSER_TESTS") == "1",
+    "Real Chromium integration is run by the dedicated browser workflow.",
+)
 class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
     async def test_browser_renders_approved_page_and_blocks_external_or_write_requests(self):
         fetcher = FakePinnedFetcher()
