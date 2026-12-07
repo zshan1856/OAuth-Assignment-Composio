@@ -1,10 +1,8 @@
 """Disposable PostgreSQL persistence test for Stage 6 Browser Execution."""
 from __future__ import annotations
 
-import json
 import os
 import unittest
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import psycopg
