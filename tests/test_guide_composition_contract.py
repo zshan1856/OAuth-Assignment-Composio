@@ -130,6 +130,8 @@ class ManagedOAuthMappingTests(unittest.TestCase):
     def stage(self, lookup_status, *, status="completed", schemes=None, matched=None, provider_setup=None):
         from oauth_investigation_api.worker.guide_composition_contract import UpstreamStage
         has_toolkit = (lookup_status == "supported") if matched is None else matched
+        if provider_setup is None and lookup_status == "supported":
+            provider_setup = False
         return UpstreamStage.model_validate({
             "stage_name": "managed_oauth_lookup",
             "stage_run_id": str(uuid4()),
