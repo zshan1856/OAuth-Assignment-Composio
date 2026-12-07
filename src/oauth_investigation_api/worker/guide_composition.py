@@ -153,7 +153,7 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             isinstance(item, dict) and item.get("status") == "failed"
             for item in assertions
         )
-        executed = test.status in {"completed", "failed", "skipped"}
+        executed = test.status in {"completed", "failed"}
         if executed:
             result_status = "passed" if test.status == "completed" and passed else (
                 "failed" if failed or test.status == "failed" else "inconclusive"
@@ -333,9 +333,10 @@ async def compose_guide(
         guide = assemble_guide_document(draft, backend_fields)
     except Exception:
         raise GuideCompositionError("guide_validation_failed") from None
+    review_required = any(stage.status in {"needs_review", "blocked"} for stage in snapshot.stages) or managed_auth["lookup_status"] in {"partial", "error"}
     return {
         "contract_version": OUTPUT_CONTRACT,
-        "composition_status": "completed",
+        "composition_status": "needs_review" if review_required else "completed",
         "guide_json": guide,
         "generation": {
             "provider": "injected_composer",
@@ -365,6 +366,10 @@ def persist_stage7_draft(
         raise TypeError("A worker repository and current lease are required.")
     if output.get("contract_version") != OUTPUT_CONTRACT or not isinstance(output.get("guide_json"), dict):
         raise GuideCompositionError("stage_output_invalid")
+    stage_status = output.get("composition_status")
+    if stage_status not in {"completed", "needs_review"}:
+        raise GuideCompositionError("stage_output_status_invalid")
+    event_type = "stage.completed" if stage_status == "completed" else "stage.needs_review"
     completed_at = _utc_now()
     with repository.fenced_transaction(lease) as connection:
         row = connection.execute(
@@ -380,7 +385,7 @@ def persist_stage7_draft(
         event = {
             "event_id": str(UUID(int=0)),
             "event_version": "1.0",
-            "event_type": "stage.completed",
+            "event_type": event_type,
             "event_timestamp": _timestamp(completed_at),
             "run_id": str(lease.run_id),
             "trace_id": str(trace_id),
@@ -395,14 +400,14 @@ def persist_stage7_draft(
             "payload": {
                 "stage_name": STAGE_NAME,
                 "attempt_number": attempt_number,
-                "stage_status": "completed",
+                "stage_status": stage_status,
                 "started_at": _timestamp(started_at),
                 "completed_at": _timestamp(completed_at),
                 "duration_ms": duration_ms,
             },
             "artifact_refs": [],
             "error": None,
-            "metadata": {"idempotency_key": f"stage-completed:{stage_run_id}"},
+            "metadata": {"idempotency_key": f"stage-{stage_status}:{stage_run_id}"},
         }
         from uuid import uuid4
         event["event_id"] = str(uuid4())
@@ -411,10 +416,10 @@ def persist_stage7_draft(
             """
             UPDATE private.oauth_investigation_stage_runs
             SET output_json=%s::jsonb,updated_at=clock_timestamp()
-            WHERE id=%s AND run_id=%s AND stage_name=%s AND status='completed'
+            WHERE id=%s AND run_id=%s AND stage_name=%s AND status=%s
             """,
             (
                 json.dumps(output, ensure_ascii=False, separators=(",", ":")),
-                stage_run_id, lease.run_id, STAGE_NAME,
+                stage_run_id, lease.run_id, STAGE_NAME, stage_status,
             ),
         )
