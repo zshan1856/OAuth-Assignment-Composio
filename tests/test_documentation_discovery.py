@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from oauth_investigation_api.worker.documentation_discovery import (
+    MAX_PARSED_ANCHORS,
     MAX_SOURCE_PAGES,
     DocumentationDiscoveryStage,
     _category_for,
@@ -13,7 +14,12 @@ from oauth_investigation_api.worker.documentation_discovery import (
     _parse_documentation,
 )
 from oauth_investigation_api.worker.lease import WorkerLease
-from oauth_investigation_api.worker.safe_http import SourceFetchBudget, WorkerFetchResult
+from oauth_investigation_api.worker.safe_http import (
+    SourceFetchBudget,
+    WorkerFetchError,
+    WorkerFetchResult,
+    _normalize_redirect_target,
+)
 
 ROOT = "https://developers.example.test/oauth"
 HTML = b"""<!doctype html><html><head>
@@ -30,10 +36,10 @@ HTML = b"""<!doctype html><html><head>
 </body></html>"""
 
 
-def response(url: str, body: bytes = HTML) -> WorkerFetchResult:
+def response(url: str, body: bytes = HTML, final_url: str | None = None) -> WorkerFetchResult:
     return WorkerFetchResult(
         requested_url=url,
-        final_url=url,
+        final_url=final_url or url,
         status_code=200,
         headers={"content-type": "text/html; charset=utf-8"},
         body=body,
@@ -49,6 +55,27 @@ class DocumentationDiscoveryParsingTests(unittest.TestCase):
         self.assertEqual(page.canonical_url, ROOT)
         self.assertIn((" /oauth/setup".strip(), "OAuth setup"), page.links)
         self.assertIn("Developer documentation", page.body_text)
+
+    def test_relevant_links_after_navigation_links_are_still_considered(self):
+        navigation = "".join(
+            f'<a href="/navigation/{index}">Home {index}</a>'
+            for index in range(MAX_DISCOVERED_LINKS + 10)
+        )
+        html = (
+            b'<html><head><title>Docs</title></head><body>'
+            + navigation.encode()
+            + b'<a href="oauth/setup">OAuth setup</a></body></html>'
+        )
+        page = _parse_documentation(html)
+        self.assertLessEqual(len(page.links), MAX_PARSED_ANCHORS)
+        links = _discover_links(
+            page,
+            "https://developers.example.test/reference/v2/",
+            "developers.example.test",
+        )
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].url, "https://developers.example.test/reference/v2/oauth/setup")
+        self.assertEqual(links[0].category, "oauth_setup")
 
     def test_document_categories_are_deterministic(self):
         self.assertEqual(_category_for("https://docs.example/oauth/setup"), "oauth_setup")
@@ -67,6 +94,24 @@ class DocumentationDiscoveryParsingTests(unittest.TestCase):
         )
         self.assertIsNone(_normalise_candidate_url("javascript:alert(1)", ROOT, "developers.example.test"))
         self.assertIsNone(_normalise_candidate_url("http://developers.example.test/oauth", ROOT, "developers.example.test"))
+
+    def test_redirect_host_allowlist_is_checked_before_next_hop(self):
+        allowed = frozenset({"developers.example.test"})
+        self.assertEqual(
+            _normalize_redirect_target(
+                ROOT,
+                "/reference/v2",
+                allowed,
+            ),
+            "https://developers.example.test/reference/v2",
+        )
+        with self.assertRaises(WorkerFetchError) as raised:
+            _normalize_redirect_target(
+                ROOT,
+                "https://attacker.example.test/collect",
+                allowed,
+            )
+        self.assertEqual(raised.exception.reason_code, "redirect_host_not_allowed")
 
     def test_link_discovery_prioritises_oauth_and_ignores_external_hosts(self):
         page = _parse_documentation(HTML)
@@ -88,18 +133,22 @@ class _FakeFetcher:
     def __init__(self):
         self.urls: list[str] = []
         self.budgets = []
+        self.redirect_allowlists = []
+        self.root_final_url = None
 
-    async def __call__(self, url: str, *, budget):
+    async def __call__(self, url: str, *, budget, allowed_redirect_hosts=None):
         self.urls.append(url)
         self.budgets.append(budget)
-        return response(url)
+        self.redirect_allowlists.append(allowed_redirect_hosts)
+        final_url = self.root_final_url if len(self.urls) == 1 else None
+        return response(url, final_url=final_url)
 
 
 
 class DocumentationDiscoveryRedirectTests(unittest.IsolatedAsyncioTestCase):
     async def test_cross_host_redirect_is_rejected_as_untrusted_source(self):
         class RedirectFetcher:
-            async def __call__(self, url, *, budget):
+            async def __call__(self, url, *, budget, allowed_redirect_hosts=None):
                 return WorkerFetchResult(
                     requested_url=url,
                     final_url="https://attacker.example.test/oauth",
@@ -159,6 +208,10 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.source_count, 5)
         self.assertEqual(len(fetcher.urls), min(MAX_SOURCE_PAGES, 5))
         self.assertEqual(len({id(item) for item in fetcher.budgets}), 1)
+        self.assertTrue(all(
+            item == frozenset({"developers.example.test"})
+            for item in fetcher.redirect_allowlists
+        ))
         self.assertEqual(persisted["blocked"], False)
         self.assertEqual(persisted["output"]["contract_version"], "documentation_discovery.output.v1")
         self.assertEqual(persisted["output"]["coverage"]["oauth_setup"], "found")
@@ -178,7 +231,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             lease_capability="b" * 64,
         )
 
-        async def fail(_url, *, budget):
+        async def fail(_url, *, budget, allowed_redirect_hosts=None):
             from oauth_investigation_api.worker.safe_http import WorkerFetchError
             raise WorkerFetchError("dns_no_addresses")
 
