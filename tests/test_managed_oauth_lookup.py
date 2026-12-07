@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -13,6 +15,7 @@ from oauth_investigation_api.worker.managed_oauth_lookup import (
     ComposioManagedOAuthClient,
     ComposioManagedOAuthLookupStage,
     ManagedOAuthLookupError,
+    _fetch_composio_json,
     _managed_config_summaries,
     _select_candidate,
 )
@@ -187,6 +190,16 @@ class ComposioManagedOAuthClientTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(raised.exception.reason_code, "toolkit_detail_identity_mismatch")
 
+    async def test_detail_name_mismatch_is_unavailable(self):
+        fetcher = FakeFetcher(
+            detail_body=detail("github", "GitHub Enterprise", "https://github.com")
+        )
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await ComposioManagedOAuthClient("test-key", fetcher=fetcher).lookup(
+                "GitHub", "github.com"
+            )
+        self.assertEqual(raised.exception.reason_code, "toolkit_detail_name_mismatch")
+
     async def test_invalid_managed_scheme_shape_is_unavailable(self):
         fetcher = FakeFetcher(detail_body={
             "slug": "github", "name": "GitHub", "meta": {"app_url": "https://github.com"},
@@ -259,3 +272,132 @@ class ManagedOAuthLookupStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted["output"]["lookup_status"], "unavailable")
         self.assertEqual(persisted["output"]["limitations"], ["api_key_missing"])
         self.assertEqual(persisted["output"]["directory"]["documentation_url"], MANAGED_OAUTH_DIRECTORY_URL)
+
+
+class _FakeResolver:
+    def __init__(self):
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+class _FakeConnector:
+    def __init__(self, **kwargs):
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+class _FakeContent:
+    def __init__(self, body):
+        self.body = body
+
+    async def iter_chunked(self, size):
+        for offset in range(0, len(self.body), size):
+            yield self.body[offset:offset + size]
+
+
+class _FakeResponse:
+    def __init__(self, status=200, headers=None, body=b'{"items":[]}'):
+        self.status = status
+        self.headers = headers or {"content-type": "application/json"}
+        self.content = _FakeContent(body)
+
+
+class _FakeRequest:
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+
+    async def __aenter__(self):
+        if self.error:
+            raise self.error
+        return self.response
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class _FakeSession:
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    def get(self, url, *, allow_redirects):
+        if allow_redirects is not False:
+            raise AssertionError("Composio API redirects must be disabled.")
+        return _FakeRequest(self.response, self.error)
+
+
+class ComposioTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def _fetch_with(self, response=None, error=None, url=None):
+        resolver = _FakeResolver()
+        connector = _FakeConnector()
+        session = _FakeSession(response, error)
+        with (
+            patch("oauth_investigation_api.worker.managed_oauth_lookup.PinnedPublicResolver",
+                  return_value=resolver),
+            patch("oauth_investigation_api.worker.managed_oauth_lookup.aiohttp.TCPConnector",
+                  return_value=connector),
+            patch("oauth_investigation_api.worker.managed_oauth_lookup.aiohttp.ClientSession",
+                  return_value=session),
+        ):
+            result = await _fetch_composio_json(
+                url or f"{COMPOSIO_API_BASE}/toolkits?search=GitHub",
+                api_key="test-key",
+            )
+        self.assertTrue(resolver.closed)
+        self.assertTrue(connector.closed)
+        return result
+
+    async def test_redirect_is_rejected(self):
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await self._fetch_with(_FakeResponse(status=302, headers={"location": "https://attacker.example"}))
+        self.assertEqual(raised.exception.reason_code, "unexpected_redirect")
+
+    async def test_non_json_content_type_is_rejected(self):
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await self._fetch_with(_FakeResponse(headers={"content-type": "text/html"}))
+        self.assertEqual(raised.exception.reason_code, "unexpected_content_type")
+
+    async def test_oversized_declared_response_is_rejected(self):
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await self._fetch_with(_FakeResponse(headers={
+                "content-type": "application/json", "content-length": str(1024 * 1024 + 1)
+            }))
+        self.assertEqual(raised.exception.reason_code, "response_too_large")
+
+    async def test_oversized_streamed_response_is_rejected(self):
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await self._fetch_with(_FakeResponse(body=b"x" * (1024 * 1024 + 1)))
+        self.assertEqual(raised.exception.reason_code, "response_too_large")
+
+    async def test_authentication_and_rate_limit_errors_are_distinguished(self):
+        for status, expected in ((401, "authentication_failed"), (403, "authentication_failed"),
+                                 (429, "rate_limited")):
+            with self.subTest(status=status):
+                with self.assertRaises(ManagedOAuthLookupError) as raised:
+                    await self._fetch_with(_FakeResponse(status=status))
+                self.assertEqual(raised.exception.reason_code, expected)
+
+    async def test_timeout_is_reported_as_network_unavailable(self):
+        with self.assertRaises(ManagedOAuthLookupError) as raised:
+            await self._fetch_with(error=asyncio.TimeoutError())
+        self.assertEqual(raised.exception.reason_code, "network_unavailable")
+
+    async def test_unapproved_destination_is_rejected_before_transport(self):
+        with patch("oauth_investigation_api.worker.managed_oauth_lookup.PinnedPublicResolver") as resolver:
+            with self.assertRaises(ManagedOAuthLookupError) as raised:
+                await _fetch_composio_json(
+                    "https://attacker.example/api/v3.1/toolkits", api_key="test-key"
+                )
+        self.assertEqual(raised.exception.reason_code, "composio_destination_rejected")
+        resolver.assert_not_called()
