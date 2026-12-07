@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import aiohttp
 import dns.exception
 import dns.resolver
 
@@ -151,6 +152,35 @@ class WorkerPinnedResolverTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_aiohttp_connector_consumes_numeric_pin_without_second_dns_lookup(self):
+        factory = FakeDnsFactory([
+            {"A": ["8.8.8.8"], "AAAA": ["2606:4700:4700::1111"]}
+        ])
+        resolver = PinnedPublicResolver(resolver_factory=factory)
+        connector = aiohttp.TCPConnector(
+            resolver=resolver,
+            use_dns_cache=False,
+            force_close=True,
+            ssl=True,
+        )
+        try:
+            resolved = await connector._resolve_host("example.com", 443)
+            self.assertEqual(
+                [item["host"] for item in resolved],
+                ["8.8.8.8", "2606:4700:4700::1111"],
+            )
+            self.assertTrue(all(item["hostname"] == "example.com" for item in resolved))
+            self.assertFalse(connector.use_dns_cache)
+            self.assertTrue(connector._force_close)
+            self.assertEqual(len(factory.instances), 1)
+            self.assertEqual(
+                [call[1] for call in factory.instances[0].calls],
+                ["A", "AAAA"],
+            )
+        finally:
+            await connector.close()
+            await resolver.close()
+
     async def test_resolver_rechecks_dns_on_every_connection_request(self):
         factory = FakeDnsFactory([
             {"A": ["8.8.8.8"], "AAAA": []},
@@ -197,10 +227,6 @@ class WorkerPinnedResolverTests(unittest.IsolatedAsyncioTestCase):
             await resolver.resolve("example.com")
 
     async def test_dns_failure_in_either_family_rejects(self):
-        factory = FakeDnsFactory([
-            {"A": ["8.8.8.8"], "AAAA": []}
-        ])
-        factory.instances = []
         resolver = PinnedPublicResolver(
             resolver_factory=lambda **kwargs: FakeDnsResolver(
                 {"A": ["8.8.8.8"]},
@@ -285,7 +311,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(connector.use_dns_cache)
         self.assertTrue(connector._force_close)
         self.assertFalse(session.kwargs["trust_env"])
-        self.assertIsInstance(session.kwargs["cookie_jar"], __import__("aiohttp").DummyCookieJar)
+        self.assertIsInstance(session.kwargs["cookie_jar"], aiohttp.DummyCookieJar)
         self.assertFalse(session.kwargs["auto_decompress"])
         self.assertEqual(session.requests[0][1], False)
         self.assertEqual(result.body, b"hello")
@@ -320,6 +346,26 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(factory.instances), 2)
         self.assertEqual(factory.instances[0].calls[0][0], "example.com.")
         self.assertEqual(factory.instances[1].calls[0][0], "redirect.example.")
+
+    async def test_redirect_dns_rebinding_to_private_address_is_blocked(self):
+        factory = FakeDnsFactory([
+            {"A": ["8.8.8.8"], "AAAA": []},
+            {"A": ["10.0.0.8"], "AAAA": []},
+        ])
+        responses = [
+            FakeResponse(302, {"Location": "https://example.com/next"}),
+            FakeResponse(200, {}, [b"must-not-be-read"]),
+        ]
+        patcher, captured = self._patch_session(responses, factory)
+        with patcher:
+            with self.assertRaises(WorkerFetchError) as caught:
+                await fetch_https_url(
+                    "https://example.com/start",
+                    resolver_factory=factory,
+                )
+        self.assertEqual(caught.exception.reason_code, "non_public_address")
+        self.assertEqual(len(captured["session"].requests), 2)
+        self.assertEqual(len(factory.instances), 2)
 
     async def test_https_downgrade_redirect_is_rejected_before_next_connection(self):
         factory = FakeDnsFactory([{"A": ["8.8.8.8"], "AAAA": []}])
