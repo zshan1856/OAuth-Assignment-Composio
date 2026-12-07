@@ -162,10 +162,18 @@ async def preflight_public_hostname(
 
     normalized_hostname = _normalize_dns_hostname(hostname)
     absolute_hostname = f"{normalized_hostname}."
-    active_resolver = resolver or dns.asyncresolver.Resolver(configure=True)
 
     try:
-        ipv4, ipv6 = await asyncio.wait_for(
+        active_resolver = (
+            resolver
+            if resolver is not None
+            else dns.asyncresolver.Resolver(configure=True)
+        )
+    except (dns.exception.DNSException, OSError):
+        raise Api1DnsPreflightError("dns_resolution_failed") from None
+
+    try:
+        results = await asyncio.wait_for(
             asyncio.gather(
                 _resolve_family(
                     active_resolver,
@@ -179,12 +187,24 @@ async def preflight_public_hostname(
                     "AAAA",
                     query_lifetime_seconds,
                 ),
+                return_exceptions=True,
             ),
             timeout=overall_timeout_seconds,
         )
     except asyncio.TimeoutError:
         raise Api1DnsPreflightError("dns_resolution_timeout") from None
 
+    # Wait for both bounded queries to settle, then fail closed if either
+    # family failed. return_exceptions=True prevents an orphaned sibling query.
+    for result in results:
+        if isinstance(result, BaseException):
+            if isinstance(result, Api1DnsPreflightError):
+                raise result
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            raise Api1DnsPreflightError("dns_resolution_failed") from None
+
+    ipv4, ipv6 = results
     answers = (*ipv4, *ipv6)
     if not answers:
         raise Api1DnsPreflightError("dns_no_addresses")
