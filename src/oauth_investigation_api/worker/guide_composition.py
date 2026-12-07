@@ -340,7 +340,8 @@ async def compose_guide(
         "composition_status": "needs_review" if review_required else "completed",
         "guide_json": guide,
         "generation": {
-            "provider": "injected_composer",
+            "provider": getattr(composer, "provider_name", "injected_composer"),
+            "model": getattr(composer, "model", None),
             "structured_output": "composer_only_schema",
             "schema_version": "oauth-guide-1.0",
         },
