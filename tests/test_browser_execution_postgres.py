@@ -14,7 +14,7 @@ from oauth_investigation_api.worker.browser_execution import (
 )
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from oauth_investigation_api.worker.test_planning import TestPlanningStage
-from test_test_planning_postgres import TestPlanningPostgresTests
+import test_test_planning_postgres as planning_fixture
 
 
 class FakeBrowserExecutor:
@@ -64,8 +64,8 @@ class BrowserExecutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         required = ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")
         if not all(os.environ.get(name) for name in required):
             raise unittest.SkipTest("Disposable PostgreSQL CI environment is not configured.")
-        TestPlanningPostgresTests.setUpClass()
-        cls.worker_database_url = TestPlanningPostgresTests.worker_database_url
+        planning_fixture.TestPlanningPostgresTests.setUpClass()
+        cls.worker_database_url = planning_fixture.TestPlanningPostgresTests.worker_database_url
 
     @staticmethod
     def admin_connection():
@@ -78,7 +78,7 @@ class BrowserExecutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         ))
 
     async def test_persists_browser_results_and_leaves_human_plans_planned(self):
-        fixture = TestPlanningPostgresTests()
+        fixture = planning_fixture.TestPlanningPostgresTests()
         investigation_id, run_id, _ = fixture.create_run()
         repository = WorkerLeaseRepository(
             self.worker_database_url,
