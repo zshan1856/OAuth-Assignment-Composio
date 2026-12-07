@@ -250,16 +250,29 @@ class ApplicationResolutionStage:
 
         snapshot = await asyncio.to_thread(self._read_snapshot, lease)
         submitted_url = snapshot["submitted_url"]
+        review_response = snapshot.get("review_response")
+        review_summary = (
+            review_response.get("resolution_summary")
+            if isinstance(review_response, dict) else None
+        )
+        fetch_target = submitted_url
+        if not fetch_target and isinstance(review_summary, str):
+            try:
+                review_classification = classify_application_input(review_summary)
+                if review_classification.kind == "url":
+                    fetch_target = review_classification.normalized_url
+            except ValueError:
+                fetch_target = None
         fetch_observation: dict[str, Any] | None = None
-        if submitted_url:
+        if fetch_target:
             try:
                 fetched = await self.fetcher(
-                    submitted_url,
+                    fetch_target,
                     budget=SourceFetchBudget(),
                 )
                 final_host = urlsplit(fetched.final_url).hostname or ""
                 fetch_observation = {
-                    "requested_url": submitted_url,
+                    "requested_url": fetch_target,
                     "final_url": fetched.final_url,
                     "final_host": final_host,
                     "http_status": fetched.status_code,
@@ -269,7 +282,7 @@ class ApplicationResolutionStage:
                 }
             except (WorkerFetchError, ValueError):
                 fetch_observation = {
-                    "requested_url": submitted_url,
+                    "requested_url": fetch_target,
                     "reachable": False,
                     "verification_status": "not_verified",
                 }
@@ -277,6 +290,7 @@ class ApplicationResolutionStage:
         verifier_context = {
             **snapshot,
             "fetch_observation": fetch_observation,
+            "review_response": review_response,
         }
         verified_identity = None
         if self.identity_verifier is not None:
@@ -351,6 +365,24 @@ class ApplicationResolutionStage:
                         "metadata": _json_object(row[9]),
                     }
                 )
+            review_state_row = connection.execute(
+                """
+                SELECT review_state
+                FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name=%s
+                ORDER BY attempt_number DESC
+                LIMIT 1
+                """,
+                (lease.run_id, STAGE_NAME),
+            ).fetchone()
+            review_response = None
+            if review_state_row is not None:
+                review_state = _json_object(review_state_row[0])
+                for review in review_state.get("reviews", []):
+                    if review.get("review_type") == "application_identity" and review.get("status") == "completed":
+                        response = review.get("response")
+                        if isinstance(response, dict):
+                            review_response = response
             trace_row = connection.execute(
                 """
                 SELECT trace_id
@@ -374,6 +406,7 @@ class ApplicationResolutionStage:
                 "normalized_name": normalized_name,
                 "candidate_applications": candidate_records,
                 "trace_id": UUID(str(trace_row[0])),
+                "review_response": review_response,
             }
 
     def _persist_resolution(
@@ -578,32 +611,72 @@ class ApplicationResolutionStage:
                     and candidate["canonical_domain"] == decision.canonical_domain
                     and candidate["identity_key"] == decision.identity_key
                 ):
+                    try:
+                        _validate_evidence_records(metadata.get("identity_evidence", []))
+                    except ValueError:
+                        continue
                     verified_existing.append(candidate)
+
+            # A completed API 9 response is a user choice, not identity proof.
+            # It narrows the candidate set, after which stored official evidence
+            # is re-read and revalidated under this lease before any link is made.
+            review_response = snapshot.get("review_response")
+            submitted_choices = (
+                review_response.get("submitted_inputs", {})
+                if isinstance(review_response, dict) else {}
+            )
+            selected_choice = (
+                submitted_choices.get("application_choice")
+                if isinstance(submitted_choices, dict) else None
+            )
+            candidate_selection_valid = True
+            candidates_for_resolution = candidates
+            if selected_choice == "none_of_these":
+                candidates_for_resolution = []
+            elif selected_choice is not None:
+                selected = [
+                    item for item in candidates
+                    if str(item["id"]) == selected_choice
+                ]
+                if len(selected) == 1:
+                    candidates_for_resolution = selected
+                else:
+                    candidate_selection_valid = False
 
             application_id: UUID | None = None
             identity_evidence: list[dict[str, Any]] = []
             resolution_method: str | None = None
             resolution_reason: str
 
-            if len(candidates) == 1 and len(verified_existing) == 1:
-                candidate = verified_existing[0]
+            selected_verified = [
+                item for item in verified_existing
+                if item in candidates_for_resolution
+            ]
+            if not candidate_selection_valid:
+                resolution_reason = "conflicting_identity_evidence"
+            elif len(candidates_for_resolution) == 1 and len(selected_verified) == 1:
+                candidate = selected_verified[0]
                 if snapshot["current_application_id"] not in (None, candidate["id"]):
                     resolution_reason = "conflicting_identity_evidence"
                 else:
                     application_id = candidate["id"]
-                    resolution_method = "verified_domain_match"
-                    resolution_reason = "existing_application_reused"
-                    identity_evidence = list(
-                        candidate["metadata"].get("identity_evidence", [])
+                    resolution_method = (
+                        "human_confirmed_verified_domain"
+                        if selected_choice is not None else "verified_domain_match"
                     )
-            elif len(candidates) == 0 and verified_identity is not None:
+                    resolution_reason = "existing_application_reused"
+                    identity_evidence = list(candidate["metadata"]["identity_evidence"])
+            elif len(candidates_for_resolution) == 0 and verified_identity is not None:
                 application_id, identity_evidence, resolution_reason = self._create_or_reuse_verified(
                     connection,
                     verified_identity,
                 )
                 if application_id is not None:
-                    resolution_method = "verified_domain_new_application"
-            elif len(candidates) > 1:
+                    resolution_method = (
+                        "verified_domain_match"
+                        if "reused" in resolution_reason else "verified_domain_new_application"
+                    )
+            elif len(candidates_for_resolution) > 1:
                 resolution_reason = "ambiguous_application"
             elif verified_identity is not None:
                 # A trusted new identity conflicts with an existing name/alias
@@ -780,8 +853,6 @@ class ApplicationResolutionStage:
                 "resolution_reason": resolution_reason,
                 "review_id": str(review_id),
             }
-            if fetch_observation is not None:
-                output["fetch_observation"] = fetch_observation
             connection.execute(
                 """
                 UPDATE private.oauth_investigation_stage_runs
