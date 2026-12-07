@@ -249,7 +249,7 @@ class RuntimeFoundationTests(unittest.TestCase):
     def test_database_probe_is_bounded_and_executes_only_select_one(self):
         class FakeCursor:
             def fetchone(self):
-                return (1,)
+                return ("oauth_api",)
 
         class FakeConnection:
             def __enter__(self):
@@ -277,10 +277,32 @@ class RuntimeFoundationTests(unittest.TestCase):
                 connect=fake_connect,
             )
         )
-        self.assertEqual(calls["sql"], "SELECT 1")
+        self.assertEqual(calls["sql"], "SELECT session_user")
         self.assertEqual(calls["kwargs"]["connect_timeout"], 3)
         self.assertEqual(calls["kwargs"]["options"], "-c statement_timeout=2000")
         self.assertTrue(calls["kwargs"]["autocommit"])
+
+    def test_database_probe_rejects_non_oauth_api_login(self):
+        class FakeCursor:
+            def fetchone(self):
+                return ("postgres",)
+
+        class FakeConnection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def execute(self, sql):
+                return FakeCursor()
+
+        self.assertFalse(
+            check_database_connection(
+                "postgresql://wrong-role",
+                connect=lambda *args, **kwargs: FakeConnection(),
+            )
+        )
 
 
 if __name__ == "__main__":
