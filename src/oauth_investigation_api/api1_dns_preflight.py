@@ -8,6 +8,7 @@ The worker must independently resolve, validate, and pin every outbound hop.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +24,8 @@ import dns.resolver
 
 DNS_QUERY_LIFETIME_SECONDS = 2.0
 DNS_PREFLIGHT_TIMEOUT_SECONDS = 2.5
+
+
 class Api1DnsPreflightError(ValueError):
     """Sanitized, stable internal classification for API 1 DNS policy failures."""
 
@@ -91,7 +94,10 @@ async def preflight_public_hostname(
     if query_lifetime_seconds <= 0 or overall_timeout_seconds <= 0:
         raise ValueError("DNS timeout values must be positive")
 
-    normalized_hostname = _normalize_dns_hostname(hostname)
+    try:
+        normalized_hostname = _normalize_dns_hostname(hostname)
+    except ValueError:
+        raise Api1DnsPreflightError("invalid_hostname") from None
     absolute_hostname = f"{normalized_hostname}."
 
     try:
