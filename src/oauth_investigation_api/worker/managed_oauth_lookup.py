@@ -19,7 +19,14 @@ from uuid import UUID, uuid4
 
 import aiohttp
 
-from .application_resolution import _append_event, _timestamp
+from .application_resolution import (
+    IDENTITY_POLICY,
+    _append_event,
+    _identity_evidence_from_metadata,
+    _timestamp,
+    _validate_evidence_records,
+)
+from ..identity_resolution import resolve_official_domain
 from .lease import WorkerLease, WorkerLeaseRepository
 from .safe_http import PinnedPublicResolver, WorkerFetchError
 
@@ -333,6 +340,11 @@ class ComposioManagedOAuthClient:
         if detail.get("slug") != slug:
             raise ManagedOAuthLookupError("toolkit_detail_identity_mismatch")
         detail_name = detail.get("name")
+        if (
+            not isinstance(detail_name, str)
+            or _normalise_name(detail_name) != _normalise_name(canonical_name)
+        ):
+            raise ManagedOAuthLookupError("toolkit_detail_name_mismatch")
         meta = detail.get("meta")
         app_url = meta.get("app_url") if isinstance(meta, dict) else None
         if _normalise_host(app_url) != canonical_domain:
@@ -530,12 +542,26 @@ class ComposioManagedOAuthLookupStage:
                     app_metadata = json.loads(app_metadata) if isinstance(app_metadata, str) else {}
                 except json.JSONDecodeError:
                     app_metadata = {}
+            evidence_records = app_metadata.get("identity_evidence")
             if (
-                app_metadata.get("identity_policy_version") != "domain.v1"
-                or not isinstance(app_metadata.get("identity_evidence"), list)
-                or not app_metadata["identity_evidence"]
+                app_metadata.get("identity_policy_version") != IDENTITY_POLICY
+                or not isinstance(evidence_records, list)
+                or not evidence_records
             ):
                 raise ManagedOAuthLookupError("verified_application_identity_missing")
+            try:
+                validated_records = _validate_evidence_records(evidence_records)
+                identity_decision = resolve_official_domain(
+                    _identity_evidence_from_metadata(validated_records)
+                )
+            except (TypeError, ValueError):
+                raise ManagedOAuthLookupError("verified_application_identity_invalid") from None
+            if (
+                identity_decision.status != "resolved"
+                or identity_decision.canonical_domain != canonical_domain
+                or identity_decision.identity_key != f"domain:v1:{canonical_domain}"
+            ):
+                raise ManagedOAuthLookupError("verified_application_identity_mismatch")
             trace = connection.execute(
                 """
                 SELECT trace_id FROM private.oauth_investigation_events
