@@ -37,7 +37,6 @@ MANAGED_OAUTH_DIRECTORY_URL = "https://docs.composio.dev/toolkits/managed-auth"
 MAX_SEARCH_RESULTS = 100
 MAX_RESPONSE_BYTES = 1 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 12.0
-MAX_TOOLKIT_SLUG_LENGTH = 128
 _SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
 _PRODUCER = {
     "producer_type": "deterministic_service",
@@ -93,7 +92,7 @@ def _normalise_host(value: Any) -> str | None:
         return None
     try:
         parsed = urlsplit(value.strip() if "://" in value else f"https://{value.strip()}")
-        if parsed.scheme != "https" or not parsed.hostname:
+        if parsed.scheme != "https" or not parsed.hostname or parsed.port not in (None, 443):
             return None
         if parsed.username is not None or parsed.password is not None:
             return None
