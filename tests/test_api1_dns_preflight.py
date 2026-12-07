@@ -196,6 +196,17 @@ class Api1DnsPreflightTests(unittest.IsolatedAsyncioTestCase):
                     await preflight_public_hostname(hostname, resolver=resolver)
                 self.assertEqual(resolver.calls, [])
 
+    async def test_rejects_resolver_configuration_failure(self):
+        from unittest.mock import patch
+
+        with patch(
+            "dns.asyncresolver.Resolver",
+            side_effect=dns.resolver.NoResolverConfiguration(),
+        ):
+            with self.assertRaises(Api1DnsPreflightError) as raised:
+                await preflight_public_hostname("example.com")
+        self.assertEqual(raised.exception.reason_code, "dns_resolution_failed")
+
     async def test_rejects_non_positive_timeouts(self):
         resolver = FakeResolver({"A": ["8.8.8.8"], "AAAA": []})
         with self.assertRaises(ValueError):
