@@ -34,12 +34,12 @@ The toolkit search endpoint returns a project-accessible catalogue, not a promis
 
 ## 3. Deterministic matching and outcomes
 
-A toolkit is considered a potential identity match only when at least one of these deterministic signals is present:
+A toolkit candidate is accepted for detail lookup only when both deterministic signals match:
 
 - Exact normalized toolkit display name.
 - Exact HTTPS `meta.app_url` hostname equal to the already verified canonical domain.
 
-A unique exact-domain match is required to proceed to the detail lookup. A name-only match, multiple exact-domain candidates, conflicting same-name candidates, a truncated result set or missing identity metadata produces `ambiguous`. Similar names alone never produce `supported`.
+Both must match the same single candidate. A domain-only match is insufficient because distinct products can share a corporate domain. A name-only match, multiple exact matches, conflicting same-name/domain candidates, a truncated result set or missing identity metadata produces `ambiguous`. Similar names or a shared corporate domain alone never produce `supported`.
 
 The terminal lookup statuses are:
 
