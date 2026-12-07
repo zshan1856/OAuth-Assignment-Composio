@@ -24,14 +24,14 @@ The implementation reuses `fetch_https_url` and one `SourceFetchBudget` for the 
 Current bounds:
 
 - One verified developer documentation entry page.
-- At most 24 relevant links considered from that page.
+- At most 2,000 HTML anchors are retained for bounded parsing; relevance filtering is applied before selecting at most 24 candidate links.
 - At most 8 total pages fetched, including the entry page.
 - Existing 60-second maximum shared fetch budget.
 - Existing 15-second per-request timeout, 10 MiB response limit and redirect limit enforced by the transport.
 - HTML parsing is limited to the first 2 MiB of a response.
 - Stored visible-text excerpt is limited to 4,000 characters per page.
 
-Only HTTPS links whose hostname exactly matches the verified developer-documentation hostname are followed. The final URL after redirects must remain on that same hostname; off-host redirects are rejected. Off-host links, non-HTTPS links, user-info URLs and unsafe URL schemes are excluded. This conservative rule avoids treating an unverified third-party link as an official source. A separately hosted source can be supported later only if its official relationship is established by an approved evidence path.
+Only HTTPS links whose hostname exactly matches the verified developer-documentation hostname are followed. The transport enforces the same-host allowlist before following each redirect, so an off-host destination is rejected before any request is made to it. Relative links are resolved against the final response URL after same-host redirects. Off-host links, non-HTTPS links, user-info URLs and unsafe URL schemes are excluded. This conservative rule avoids treating an unverified third-party link as an official source. A separately hosted source can be supported later only if its official relationship is established by an approved evidence path.
 
 The stage does not use a search provider or introduce search infrastructure.
 
