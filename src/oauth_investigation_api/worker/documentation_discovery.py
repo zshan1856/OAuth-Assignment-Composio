@@ -505,7 +505,7 @@ class DocumentationDiscoveryStage:
                 """,
                 (lease.run_id, STAGE_NAME),
             ).fetchone()
-            if existing and existing[2] == "completed":
+            if existing and existing[4] is not None:
                 return (
                     {
                         "application_id": UUID(str(application_id)),
@@ -703,7 +703,7 @@ class DocumentationDiscoveryStage:
                 (json.dumps(output, ensure_ascii=False, separators=(",", ":")), stage_run_id, lease.run_id),
             )
             completed_at = _utc_now()
-            duration_ms = max(0, int((time.monotonic() - started_at.timestamp()) * 1000))
+            duration_ms = max(0, int((_utc_now() - started_at).total_seconds() * 1000))
             if blocked:
                 _append_event(
                     connection, lease,
