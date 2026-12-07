@@ -62,7 +62,7 @@ def _snapshot() -> GuideCompositionInput:
         id=uuid4(), investigation_id=investigation_id, run_id=run_id,
         stage_run_id=stage_ids["test_planning"], test_name="Check redirect URI guidance",
         test_type="documentation_verification", status="planned",
-        test_plan={"description":"Check public redirect URI instructions."},
+        test_plan={"description":"Check public redirect URI instructions.","source_claim_ids":[str(claim_id)]},
         execution_result={}, assertions=[], artifacts=[], browser_metadata={},
     )
     outputs = {
@@ -92,7 +92,7 @@ def _snapshot() -> GuideCompositionInput:
             "evidence_extraction":{"stage_run_id":str(stage_ids["evidence_extraction"]),"contract_version":"evidence_extraction.output.v1"},
             "tests":[{
                 "test_run_id":str(test.id),"test_name":test.test_name,"test_type":test.test_type,
-                "plan":test.test_plan,"source_claim_ids":[str(claim_id)],
+                "plan":test.test_plan,
             }],
         },
         "browser_execution": {
