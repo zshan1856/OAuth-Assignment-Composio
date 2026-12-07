@@ -21,12 +21,7 @@ import aiohttp
 
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
-from .safe_http import (
-    DNS_RESOLUTION_DEADLINE_SECONDS,
-    PER_REQUEST_TIMEOUT_SECONDS,
-    PinnedPublicResolver,
-    WorkerFetchError,
-)
+from .safe_http import PinnedPublicResolver, WorkerFetchError
 
 STAGE_NAME = "managed_oauth_lookup"
 INPUT_CONTRACT = "managed_oauth_lookup.input.v1"
