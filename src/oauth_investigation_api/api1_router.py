@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Header, Request
+import psycopg
 from starlette.concurrency import run_in_threadpool
 
 from .api1_dns_preflight import Api1DnsPreflightError, preflight_public_hostname
@@ -56,9 +57,19 @@ async def create_investigation(
         )
 
     repository = Api1Repository(settings.database_url)
-    return await run_in_threadpool(
-        repository.create_investigation,
-        body,
-        idempotency_key,
-        package_version=request.app.state.package_version,
-    )
+    try:
+        return await run_in_threadpool(
+            repository.create_investigation,
+            body,
+            idempotency_key,
+            package_version=request.app.state.package_version,
+        )
+    except psycopg.OperationalError:
+        # Known connection/dependency failures are safe 503s. Other database
+        # errors remain sanitized internal_error responses via the app handler.
+        raise ApiError(
+            status_code=SERVICE_UNAVAILABLE.status_code,
+            code=SERVICE_UNAVAILABLE.code,
+            message=SERVICE_UNAVAILABLE.message,
+            retryable=True,
+        ) from None
