@@ -109,7 +109,7 @@ class ManagedOAuthLookupPostgresTests(unittest.IsolatedAsyncioTestCase):
             "source_authority": "official",
             "verification_status": "verified",
             "supports": "canonical_domain",
-            "observed_value": "github.com",
+            "observed_value": domain,
             "relationship": "official_product_domain",
             "retrieved_at": "2026-12-07T10:00:00Z",
             "content_hash": None,
