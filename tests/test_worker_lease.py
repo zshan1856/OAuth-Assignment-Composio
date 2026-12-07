@@ -1,7 +1,7 @@
 """Worker lease repository tests; database calls are mocked."""
 from datetime import datetime, timedelta, timezone
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from uuid import uuid4
 
 from oauth_investigation_api.worker.lease import (
@@ -27,7 +27,7 @@ class WorkerLeaseRepositoryTests(unittest.TestCase):
         )
 
     def connection(self, row):
-        connection = Mock()
+        connection = MagicMock()
         connection.__enter__ = Mock(return_value=connection)
         connection.__exit__ = Mock(return_value=False)
         connection.execute.return_value.fetchone.return_value = row
