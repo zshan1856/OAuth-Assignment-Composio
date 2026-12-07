@@ -41,7 +41,8 @@ MAX_RESOURCE_BYTES = 1024 * 1024
 MAX_PAGE_TEXT_CHARS = 60_000
 MAX_URL_LENGTH = 2048
 PAGE_NAVIGATION_TIMEOUT_MS = 15_000
-BROWSER_TEST_FETCH_BUDGET_SECONDS = 60.0
+BROWSER_TEST_FETCH_BUDGET_SECONDS = 30.0
+BROWSER_TEST_WALL_SECONDS = 45.0
 SENSITIVE_QUERY_KEYS = {
     "access_token", "refresh_token", "id_token", "token", "code",
     "client_secret", "secret", "password", "api_key", "apikey",
@@ -576,12 +577,35 @@ class BrowserExecutionStage:
                             self._mark_test_started, lease, snapshot, stage_run_id, item
                         )
                         try:
-                            browser_result = await executor.execute_test(
-                                item,
-                                allowed_hosts=item["_allowed_hosts"],
-                                budget=budget,
+                            async with asyncio.timeout(BROWSER_TEST_WALL_SECONDS):
+                                browser_result = await executor.execute_test(
+                                    item,
+                                    allowed_hosts=item["_allowed_hosts"],
+                                    budget=budget,
+                                )
+                        except TimeoutError:
+                            browser_result = BrowserTestResult(
+                                status="failed",
+                                execution_result={
+                                    "contract_version": "browser_test_result.v1",
+                                    "outcome": "browser_test_wall_clock_timeout",
+                                    "failure_reason": "browser_test_wall_clock_timeout",
+                                    "source_results": [],
+                                },
+                                assertions=[{
+                                    "assertion": "controlled_browser_execution",
+                                    "status": "failed",
+                                    "expected": "The approved public pages are inspected within the per-test wall-clock limit.",
+                                    "actual": "browser_test_wall_clock_timeout",
+                                }],
+                                artifacts=[],
+                                browser_metadata={
+                                    "engine": "chromium",
+                                    "network_transport": "dns_pinned_safe_https_fetcher",
+                                    "failure_reason": "browser_test_wall_clock_timeout",
+                                },
                             )
-                        except (BrowserExecutionError, WorkerFetchError, PlaywrightError, TimeoutError):
+                        except (BrowserExecutionError, WorkerFetchError, PlaywrightError):
                             browser_result = BrowserTestResult(
                                 status="failed",
                                 execution_result={
