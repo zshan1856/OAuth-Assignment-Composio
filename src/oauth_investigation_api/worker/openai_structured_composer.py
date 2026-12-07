@@ -45,35 +45,30 @@ def _strict_schema_node(node: Any) -> Any:
     if not isinstance(node, dict):
         return node
 
-    result = {
-        key: _strict_schema_node(value)
-        for key, value in node.items()
-        if key in _ALLOWED_SCHEMA_KEYS
-    }
+    result: dict[str, Any] = {}
+    for key, value in node.items():
+        if key not in _ALLOWED_SCHEMA_KEYS:
+            continue
+        if key in {"properties", "$defs"}:
+            if not isinstance(value, dict):
+                raise OpenAIStructuredGenerationError("composer_schema_invalid")
+            # These are name-to-schema maps, not JSON Schema keyword maps.
+            result[key] = {
+                name: _strict_schema_node(child) for name, child in value.items()
+            }
+        else:
+            result[key] = _strict_schema_node(value)
 
-    if result.get("type") == "object":
+    if result.get("type") == "object" or "properties" in result:
         properties = result.get("properties")
         if not isinstance(properties, dict) or not properties:
             # Arbitrary key/value maps cannot be represented safely in strict
             # Structured Outputs. Fail before making a billable network call.
             raise OpenAIStructuredGenerationError("unsupported_object_schema")
-        result["properties"] = {
-            key: _strict_schema_node(value) for key, value in properties.items()
-        }
-        result["required"] = list(properties.keys())
-        result["additionalProperties"] = False
-    elif "properties" in result:
-        properties = result["properties"]
-        if not isinstance(properties, dict) or not properties:
-            raise OpenAIStructuredGenerationError("unsupported_object_schema")
-        result["properties"] = {
-            key: _strict_schema_node(value) for key, value in properties.items()
-        }
         result["required"] = list(properties.keys())
         result["additionalProperties"] = False
 
     return result
-
 
 def build_openai_strict_schema(composer_schema: dict[str, Any]) -> dict[str, Any]:
     """Return a strict provider-compatible copy without changing the baseline."""
