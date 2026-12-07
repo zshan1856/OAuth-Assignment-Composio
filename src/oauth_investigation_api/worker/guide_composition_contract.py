@@ -202,7 +202,9 @@ def _quote_is_present(quote: str, excerpt: str) -> bool:
 def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
     """Map the actual Stage 3 contract to the frozen Guide JSON vocabulary.
 
-    This mapping is intentionally conservative: ambiguity never becomes a
+    Stage 3 uses "unsupported" for two different cases: no identity-matched
+    toolkit, or a matched toolkit without OAuth2. The presence of a validated
+    toolkit object distinguishes those cases. Ambiguity never becomes a
     positive or negative compatibility claim.
     """
     if stage.stage_name != "managed_oauth_lookup":
@@ -222,35 +224,39 @@ def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
         }
 
     raw_status = output.get("lookup_status")
-    if stage.status in {"blocked", "failed"}:
-        lookup_status = "error"
-    elif raw_status == "supported":
-        lookup_status = "found"
-    elif raw_status == "unsupported":
-        lookup_status = "not_found"
-    elif raw_status == "ambiguous":
-        lookup_status = "partial"
-    else:
-        lookup_status = "error"
-
     toolkit = output.get("toolkit")
-    toolkit = toolkit if isinstance(toolkit, dict) else {}
-    schemes = toolkit.get("managed_auth_schemes")
+    toolkit = toolkit if isinstance(toolkit, dict) else None
+    schemes = toolkit.get("managed_auth_schemes") if toolkit else []
     schemes = schemes if isinstance(schemes, list) else []
     oauth2 = any(isinstance(value, str) and value.lower() == "oauth2" for value in schemes)
 
+    if stage.status in {"blocked", "failed"}:
+        lookup_status = "error"
+    elif raw_status == "ambiguous":
+        lookup_status = "partial"
+    elif raw_status == "unsupported" and toolkit is None:
+        lookup_status = "not_found"
+    elif raw_status in {"supported", "unsupported"} and toolkit is not None:
+        lookup_status = "found"
+    else:
+        lookup_status = "error"
+
     if lookup_status == "found" and oauth2:
         availability = "available"
-        custom_required = "not_required"
-        auth_scheme = "oauth2"
+    elif lookup_status == "found":
+        availability = "unavailable"
     elif lookup_status == "not_found":
         availability = "unavailable"
-        custom_required = "required"
-        auth_scheme = None
     else:
         availability = "unknown"
+
+    provider_setup = output.get("provider_side_oauth_setup_required")
+    if provider_setup is True:
+        custom_required = "required"
+    elif provider_setup is False:
+        custom_required = "not_required"
+    else:
         custom_required = "unknown"
-        auth_scheme = "oauth2" if oauth2 else None
 
     limitations = output.get("limitations")
     if not isinstance(limitations, list) or any(not isinstance(item, str) for item in limitations):
@@ -261,9 +267,9 @@ def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
     return {
         "lookup_status": lookup_status,
         "availability": availability,
-        "toolkit_slug": toolkit.get("slug") if isinstance(toolkit.get("slug"), str) else None,
-        "toolkit_name": toolkit.get("name") if isinstance(toolkit.get("name"), str) else None,
-        "auth_scheme": auth_scheme,
+        "toolkit_slug": toolkit.get("slug") if toolkit and isinstance(toolkit.get("slug"), str) else None,
+        "toolkit_name": toolkit.get("name") if toolkit and isinstance(toolkit.get("name"), str) else None,
+        "auth_scheme": "oauth2" if oauth2 else None,
         "custom_oauth_app_required": custom_required,
         "scenario_compatibility": "unknown",
         "configuration_reference": None,
