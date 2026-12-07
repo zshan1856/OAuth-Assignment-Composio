@@ -387,7 +387,7 @@ def apply_frozen_guide_schema_rules(schema: dict[str, Any]) -> dict[str, Any]:
     result = copy.deepcopy(schema)
     properties = result.get("properties")
     required = result.get("required")
-    if not isinstance(properties, dict) or tuple(properties) != GUIDE_ROOT_PROPERTIES:
+    if not isinstance(properties, dict) or set(properties) != set(GUIDE_ROOT_PROPERTIES) or len(properties) != len(GUIDE_ROOT_PROPERTIES):
         raise ValueError("Guide JSON Schema root properties do not match frozen v1.0 contract")
     if not isinstance(required, list) or set(required) != set(GUIDE_ROOT_PROPERTIES) or len(required) != len(GUIDE_ROOT_PROPERTIES):
         raise ValueError("Guide JSON Schema required properties do not match frozen v1.0 contract")
