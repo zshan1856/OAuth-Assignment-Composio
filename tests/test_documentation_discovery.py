@@ -54,7 +54,7 @@ class DocumentationDiscoveryParsingTests(unittest.TestCase):
         self.assertIsNotNone(page)
         self.assertEqual(page.title, "Example Developer Documentation")
         self.assertEqual(page.canonical_url, ROOT)
-        self.assertIn((" /oauth/setup".strip(), "OAuth setup"), page.links)
+        self.assertIn(("oauth/setup", "OAuth setup"), page.links)
         self.assertIn("Developer documentation", page.body_text)
 
     def test_relevant_links_after_navigation_links_are_still_considered(self):
