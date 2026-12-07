@@ -38,7 +38,7 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 ## Boundaries
 
 - No schema, migration, table, function, API endpoint, route, or framework additions.
-- No change to the frozen Guide JSON contract or the Phase 2.1/2.7.2 contracts.
+- No change to the frozen Guide JSON contract or the Phase 2.7.1/2.7.2 contracts.
 - No worker registration or queue activation.
 - No live Supabase writes, deployment, WeWeb change, live OpenAI call, or publication.
 - The OpenAI adapter is available for explicit dependency injection and mocked validation only. Runtime activation and credential-backed validation require separate authorization.
