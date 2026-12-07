@@ -7,6 +7,7 @@ from oauth_investigation_api.worker.browser_execution import (
     BrowserExecutionError,
     _agent_plan_is_eligible,
     _normalise_visible_text,
+    _plan_claim_sources_valid,
     _safe_browser_url,
     _validate_plan_sources,
 )
@@ -100,6 +101,23 @@ class BrowserExecutionPolicyTests(unittest.TestCase):
         }
         valid, _ = _validate_plan_sources(item, invalid_rows)
         self.assertFalse(valid)
+
+    def test_plan_claim_ids_must_own_the_cited_source_quotes(self):
+        item = self.agent_plan()
+        claim_sources = {
+            "claim-1": [{
+                "source_id": "source-1",
+                "source_url": "https://docs.example/oauth",
+                "content_hash": "a" * 64,
+                "quote": "Use OAuth 2.0 authorization code flow.",
+            }]
+        }
+        self.assertTrue(_plan_claim_sources_valid(item, claim_sources))
+        self.assertFalse(_plan_claim_sources_valid(item, {}))
+
+        tampered = self.agent_plan()
+        tampered["plan"]["source_refs"][0]["quote"] = "An unrelated statement."
+        self.assertFalse(_plan_claim_sources_valid(tampered, claim_sources))
 
     def test_whitespace_normalisation_for_rendered_text(self):
         self.assertEqual(
