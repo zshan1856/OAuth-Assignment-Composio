@@ -175,18 +175,23 @@ def _select_candidate(
         if match != "no_match":
             matches.append((match, item))
 
-    exact = [(method, item) for method, item in matches if method in {"exact_name_and_domain", "exact_domain"}]
+    exact_identity = [
+        item for method, item in matches if method == "exact_name_and_domain"
+    ]
+    domain_only = [item for method, item in matches if method == "exact_domain"]
     name_only = [item for method, item in matches if method == "name_only"]
-    if len(exact) == 1 and not truncated and not name_only:
-        return "matched", exact[0][1], exact[0][0]
-    if len(exact) > 1 or exact and (truncated or name_only):
-        return "ambiguous", None, "multiple_or_conflicting_identity_matches"
-    if name_only:
-        return "ambiguous", None, "name_match_without_verified_domain_match"
-    if matches:
-        return "ambiguous", None, "insufficient_identity_evidence"
-    if truncated:
-        return "ambiguous", None, "search_results_truncated"
+    if len(exact_identity) == 1 and not truncated and not domain_only and not name_only:
+        return "matched", exact_identity[0], "exact_name_and_domain"
+    if exact_identity or domain_only or name_only or truncated:
+        if exact_identity and len(exact_identity) > 1:
+            reason = "multiple_exact_identity_matches"
+        elif domain_only:
+            reason = "domain_match_without_exact_name_match"
+        elif name_only:
+            reason = "name_match_without_verified_domain_match"
+        else:
+            reason = "search_results_truncated"
+        return "ambiguous", None, reason
     return "unsupported", None, "no_identity_matched_toolkit"
 
 
