@@ -565,54 +565,56 @@ class BrowserExecutionStage:
         results: list[dict[str, Any]] = list(snapshot.get("prior_results", []))
         budget = SourceFetchBudget(total_seconds=STAGE_BROWSER_BUDGET_SECONDS)
         try:
-            async with self.executor_factory(fetcher=self.fetcher) as executor:
-                for item in selected:
-                    started_event_id_for_test = await asyncio.to_thread(
-                        self._mark_test_started, lease, snapshot, stage_run_id, item
-                    )
-                    try:
-                        browser_result = await executor.execute_test(
-                            item,
-                            allowed_hosts=item["_allowed_hosts"],
-                            budget=budget,
+            if selected:
+                async with self.executor_factory(fetcher=self.fetcher) as executor:
+                    for item in selected:
+                        started_event_id_for_test = await asyncio.to_thread(
+                            self._mark_test_started, lease, snapshot, stage_run_id, item
                         )
-                    except (BrowserExecutionError, WorkerFetchError, PlaywrightError, TimeoutError):
-                        browser_result = BrowserTestResult(
-                            status="failed",
-                            execution_result={
-                                "contract_version": "browser_test_result.v1",
-                                "outcome": "browser_execution_failed",
-                                "failure_reason": "controlled_browser_or_transport_failure",
-                                "source_results": [],
-                            },
-                            assertions=[{
-                                "assertion": "controlled_browser_execution",
-                                "status": "failed",
-                                "expected": "The approved public page can be inspected in a controlled browser.",
-                                "actual": "browser_execution_failed",
-                            }],
-                            artifacts=[],
-                            browser_metadata={
-                                "engine": "chromium",
-                                "network_transport": "dns_pinned_safe_https_fetcher",
-                                "failure_reason": "controlled_browser_or_transport_failure",
-                            },
+                        try:
+                            browser_result = await executor.execute_test(
+                                item,
+                                allowed_hosts=item["_allowed_hosts"],
+                                budget=budget,
+                            )
+                        except (BrowserExecutionError, WorkerFetchError, PlaywrightError, TimeoutError):
+                            browser_result = BrowserTestResult(
+                                status="failed",
+                                execution_result={
+                                    "contract_version": "browser_test_result.v1",
+                                    "outcome": "browser_execution_failed",
+                                    "failure_reason": "controlled_browser_or_transport_failure",
+                                    "source_results": [],
+                                },
+                                assertions=[{
+                                    "assertion": "controlled_browser_execution",
+                                    "status": "failed",
+                                    "expected": "The approved public page can be inspected in a controlled browser.",
+                                    "actual": "browser_execution_failed",
+                                }],
+                                artifacts=[],
+                                browser_metadata={
+                                    "engine": "chromium",
+                                    "network_transport": "dns_pinned_safe_https_fetcher",
+                                    "failure_reason": "controlled_browser_or_transport_failure",
+                                },
+                            )
+                        await asyncio.to_thread(
+                            self._persist_test_result,
+                            lease, snapshot, stage_run_id, item,
+                            started_event_id_for_test, browser_result,
                         )
-                    await asyncio.to_thread(
-                        self._persist_test_result,
-                        lease, snapshot, stage_run_id, item,
-                        started_event_id_for_test, browser_result,
-                    )
-                    results.append({
-                        "test_run_id": item["test_run_id"],
-                        "test_type": item["test_type"],
-                        "test_name": item["test_name"],
-                        "status": browser_result.status,
-                        "execution_result": browser_result.execution_result,
-                        "assertions": browser_result.assertions,
-                        "artifacts": browser_result.artifacts,
-                        "browser_metadata": browser_result.browser_metadata,
-                    })
+                        results.append({
+                            "test_run_id": item["test_run_id"],
+                            "test_type": item["test_type"],
+                            "test_name": item["test_name"],
+                            "status": browser_result.status,
+                            "execution_result": browser_result.execution_result,
+                            "assertions": browser_result.assertions,
+                            "artifacts": browser_result.artifacts,
+                            "browser_metadata": browser_result.browser_metadata,
+                        })
+    
         except BrowserExecutionError as exc:
             output = self._partial_output(
                 snapshot, results, plans, unexecuted_due_to_cap,
