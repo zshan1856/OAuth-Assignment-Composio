@@ -45,7 +45,8 @@ STAGE_BROWSER_BUDGET_SECONDS = 60.0
 SENSITIVE_QUERY_KEYS = {
     "access_token", "refresh_token", "id_token", "token", "code",
     "client_secret", "secret", "password", "api_key", "apikey",
-    "authorization", "signature", "sig",
+    "authorization", "signature", "sig", "key", "access_key",
+    "state", "nonce", "assertion", "jwt",
 }
 ALLOWED_AGENT_TEST_TYPES = {"documentation_verification", "evidence_reconciliation"}
 PRODUCER = {
@@ -159,7 +160,7 @@ def _safe_browser_url(value: str, allowed_hosts: set[str] | frozenset[str]) -> s
             raise ValueError
         if host not in allowed_hosts:
             raise BrowserExecutionError("browser_destination_not_approved")
-        if any(key.casefold() in SENSITIVE_QUERY_KEYS for key, _ in parse_qsl(parsed.query, keep_blank_values=True)):
+        if any(key.strip().casefold() in SENSITIVE_QUERY_KEYS for key, _ in parse_qsl(parsed.query, keep_blank_values=True)):
             raise BrowserExecutionError("browser_url_contains_sensitive_query")
         # Fragments are client-side only and must not affect the transport URL.
         return value.split("#", 1)[0]
