@@ -12,7 +12,6 @@ import json
 import os
 import re
 import socket
-from hashlib import sha256
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
@@ -27,7 +26,6 @@ INPUT_CONTRACT = "evidence_extraction.input.v1"
 OUTPUT_CONTRACT = "evidence_extraction.output.v1"
 DEFAULT_EVIDENCE_MODEL = "gpt-6.2-astra"
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
-OPENAI_API_HOST = "api.openai.com"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_INPUT_BYTES = 128 * 1024
 REQUEST_TIMEOUT_SECONDS = 45.0
@@ -796,19 +794,21 @@ class EvidenceExtractionStage:
                 """,
                 (lease.run_id,),
             ).fetchone()
+            discovery_stage_id = UUID(str(discovery[0])) if discovery is not None else None
             if discovery is None:
-                raise EvidenceExtractionError("documentation_discovery_output_missing")
-            discovery_stage_id = UUID(str(discovery[0]))
-            discovery_output = _json_object(discovery[1])
-            if discovery_output.get("contract_version") != "documentation_discovery.output.v1":
-                raise EvidenceExtractionError("documentation_discovery_contract_invalid")
-            if discovery_output.get("discovery_status") not in {"completed", "partial"}:
-                raise EvidenceExtractionError("documentation_discovery_not_usable")
+                discovery_output = {}
+            else:
+                discovery_output = _json_object(discovery[1])
+                if discovery_output.get("contract_version") != "documentation_discovery.output.v1":
+                    raise EvidenceExtractionError("documentation_discovery_contract_invalid")
+                if discovery_output.get("discovery_status") not in {"completed", "partial", "blocked"}:
+                    raise EvidenceExtractionError("documentation_discovery_not_usable")
+            discovered_sources = discovery_output.get("sources", [])
             discovered_ids = {
                 item.get("source_id")
-                for item in discovery_output.get("sources", [])
+                for item in discovered_sources
                 if isinstance(item, dict) and isinstance(item.get("source_id"), str)
-            }
+            } if isinstance(discovered_sources, list) else set()
 
             rows = connection.execute(
                 """
@@ -819,7 +819,7 @@ class EvidenceExtractionStage:
                 ORDER BY gs.created_at,gs.id
                 """,
                 (investigation_id, lease.run_id, discovery_stage_id),
-            ).fetchall()
+            ).fetchall() if discovery_stage_id is not None else []
             usable: list[EvidenceSource] = []
             unusable_count = 0
             for source_row in rows:
@@ -899,7 +899,9 @@ class EvidenceExtractionStage:
                     "application_id": str(application_id),
                     "canonical_name": canonical_name,
                     "canonical_domain": canonical_domain,
-                    "documentation_discovery_stage_run_id": str(discovery_stage_id),
+                    "documentation_discovery_stage_run_id": (
+                        str(discovery_stage_id) if discovery_stage_id is not None else None
+                    ),
                     "source_ids": [str(source.source_id) for source in usable],
                     "source_content_hashes": {
                         str(source.source_id): source.content_hash for source in usable
