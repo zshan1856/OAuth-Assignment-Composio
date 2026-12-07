@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import unittest
+from types import SimpleNamespace
 from uuid import uuid4
 
 import psycopg
@@ -17,6 +18,7 @@ from psycopg.conninfo import make_conninfo
 
 from oauth_investigation_api.worker.application_resolution import (
     ApplicationResolutionStage,
+    ApplicationResolutionStaleReviewError,
     VerifiedApplicationIdentity,
 )
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
@@ -179,18 +181,20 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         app_id = uuid4()
         candidate = {
             "id": app_id,
-            "canonical_name": "Example App",
-            "normalized_name": "example app",
-            "identity_key": "domain:v1:example.com",
-            "canonical_domain": "example.com",
-            "website_url": "https://example.com/",
+            "canonical_name": "Verified Existing App",
+            "normalized_name": "verified existing app",
+            "identity_key": "domain:v1:verified-existing.test",
+            "canonical_domain": "verified-existing.test",
+            "website_url": "https://verified-existing.test/",
             "metadata": {
                 "identity_policy_version": "domain.v1",
-                "identity_evidence": official_evidence(),
+                "identity_evidence": official_evidence("verified-existing.test"),
                 "application_variants": [],
             },
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Verified Existing App", candidate=candidate
+        )
         repository, lease = self.claim(run_id)
         stage = ApplicationResolutionStage(
             repository,
@@ -228,7 +232,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage_row[0], "completed")
         self.assertEqual(stage_row[1]["contract_version"], "application_resolution.input.v1")
         self.assertEqual(stage_row[2]["contract_version"], "application_resolution.output.v1")
-        self.assertEqual(stage_row[2]["identity_key"], "domain:v1:example.com")
+        self.assertEqual(stage_row[2]["identity_key"], "domain:v1:verified-existing.test")
         self.assertEqual(
             [row[1] for row in events],
             ["investigation.created", "investigation.started", "stage.started", "stage.completed"],
@@ -240,14 +244,16 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         app_id = uuid4()
         candidate = {
             "id": app_id,
-            "canonical_name": "Example App",
-            "normalized_name": "example app",
+            "canonical_name": "Unverified Candidate App",
+            "normalized_name": "unverified candidate app",
             "identity_key": "name:example-app",
             "canonical_domain": None,
             "website_url": None,
             "metadata": {},
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Unverified Candidate App", candidate=candidate
+        )
         repository, lease = self.claim(run_id)
         stage = ApplicationResolutionStage(
             repository,
@@ -344,6 +350,264 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app[3]["identity_policy_version"], "domain.v1")
         self.assertEqual(linked, result.application_id)
         self.assertEqual(count, 1)
+
+
+    def complete_review(self, investigation_id, review_id, choice, summary, *, idem):
+        response = {
+            "resolution": "selected_option",
+            "decision": choice,
+            "submitted_inputs": {"application_choice": choice},
+            "resolution_summary": summary,
+        }
+        with admin_connection() as connection:
+            connection.execute("SET SESSION AUTHORIZATION oauth_api")
+            row = connection.execute(
+                """
+                SELECT api_response
+                FROM private.oauth_respond_to_review(
+                    %s,%s,'complete',%s::jsonb,%s,%s
+                )
+                """,
+                (
+                    investigation_id,
+                    review_id,
+                    json.dumps(response),
+                    idem,
+                    ("a" if idem.endswith("a") else "b") * 64,
+                ),
+            ).fetchone()
+            connection.execute("RESET SESSION AUTHORIZATION")
+        return row[0]
+
+    async def test_human_candidate_selection_revalidates_official_evidence_and_is_idempotent(self):
+        selected_id = uuid4()
+        other_id = uuid4()
+        first = {
+            "id": selected_id,
+            "canonical_name": "Human Review App",
+            "normalized_name": "human review app",
+            "identity_key": "domain:v1:example-candidate.test",
+            "canonical_domain": "example-candidate.test",
+            "website_url": "https://example-candidate.test/",
+            "metadata": {
+                "identity_policy_version": "domain.v1",
+                "identity_evidence": official_evidence("example-candidate.test"),
+                "application_variants": [],
+            },
+        }
+        investigation_id, run_id = self.create_run(
+            submitted_input="Human Review App", candidate=first
+        )
+        with admin_connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO private.oauth_applications
+                    (id,canonical_name,normalized_name,identity_key,canonical_domain,
+                     website_url,aliases,metadata)
+                VALUES (%s,'Human Review App','human review app','domain:v1:example-other.test',
+                        'example-other.test','https://example-other.test/','[]'::jsonb,%s::jsonb)
+                """,
+                (
+                    other_id,
+                    json.dumps({
+                        "identity_policy_version": "domain.v1",
+                        "identity_evidence": official_evidence("example-other.test"),
+                        "application_variants": [],
+                    }),
+                ),
+            )
+
+        repository, first_lease = self.claim(run_id)
+        stage = ApplicationResolutionStage(
+            repository,
+            fetcher=lambda *args, **kwargs: self.fail("No website URL was submitted."),
+        )
+        first_result = await stage.execute(first_lease)
+        self.assertEqual(first_result.status, "needs_review")
+        self.assertIsNotNone(first_result.review_id)
+
+        with admin_connection() as connection:
+            state = connection.execute(
+                """
+                SELECT review_state FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='application_resolution'
+                ORDER BY attempt_number DESC LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()[0]
+        self.assertEqual(state["reviews"][0]["status"], "pending")
+
+        # API 9 must reject a stale/foreign option before consuming the review.
+        foreign_choice = str(uuid4())
+        with self.assertRaises(psycopg.Error) as invalid_choice_error:
+            with admin_connection() as connection:
+                connection.execute("SET SESSION AUTHORIZATION oauth_api")
+                connection.execute(
+                    """
+                    SELECT * FROM private.oauth_respond_to_review(
+                        %s,%s,'complete',
+                        %s::jsonb,'foreign-choice-key',%s
+                    )
+                    """,
+                    (
+                        investigation_id,
+                        first_result.review_id,
+                        json.dumps({
+                            "resolution": "selected_option",
+                            "decision": foreign_choice,
+                            "submitted_inputs": {"application_choice": foreign_choice},
+                            "resolution_summary": "A stale candidate choice.",
+                        }),
+                        "c" * 64,
+                    ),
+                )
+        self.assertEqual(invalid_choice_error.exception.sqlstate, "22023")
+        with admin_connection() as connection:
+            still_pending = connection.execute(
+                """
+                SELECT review_state->'reviews'->0->>'status'
+                FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='application_resolution'
+                ORDER BY attempt_number DESC LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()[0]
+        self.assertEqual(still_pending, "pending")
+
+        self.complete_review(
+            investigation_id,
+            first_result.review_id,
+            str(selected_id),
+            "I mean the verified Example App at example-candidate.test.",
+            idem="candidate-selection-a",
+        )
+        resumed_repository, resumed_lease = self.claim(run_id)
+        resumed_stage = ApplicationResolutionStage(
+            resumed_repository,
+            fetcher=lambda *args, **kwargs: self.fail("No website URL was submitted."),
+        )
+        result = await resumed_stage.execute(resumed_lease)
+        self.assertEqual(result.status, "resolved")
+        self.assertEqual(result.application_id, selected_id)
+        self.assertEqual(result.reason, "existing_application_reused")
+
+        # A repeated stage invocation returns the immutable result without adding
+        # another attempt, link, or lifecycle event.
+        repeated = await resumed_stage.execute(resumed_lease)
+        self.assertEqual(repeated.application_id, selected_id)
+        with admin_connection() as connection:
+            linked = connection.execute(
+                "SELECT application_id FROM private.oauth_investigations WHERE id=%s",
+                (investigation_id,),
+            ).fetchone()[0]
+            attempts = connection.execute(
+                """
+                SELECT count(*) FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='application_resolution'
+                """,
+                (run_id,),
+            ).fetchone()[0]
+            completed_events = connection.execute(
+                """
+                SELECT count(*) FROM private.oauth_investigation_events
+                WHERE run_id=%s AND event_type='stage.completed'
+                """,
+                (run_id,),
+            ).fetchone()[0]
+        self.assertEqual(linked, selected_id)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(completed_events, 1)
+
+    async def test_none_of_these_url_is_fetched_but_never_trusted_and_stale_snapshot_is_rejected(self):
+        investigation_id, run_id = self.create_run(submitted_input="New Product")
+        repository, lease = self.claim(run_id)
+        initial = ApplicationResolutionStage(
+            repository,
+            fetcher=lambda *args, **kwargs: self.fail("No URL before human review."),
+        )
+        review = await initial.execute(lease)
+        self.assertEqual(review.status, "needs_review")
+
+        self.complete_review(
+            investigation_id,
+            review.review_id,
+            "none_of_these",
+            "https://new-product.example/",
+            idem="none-of-these-a",
+        )
+        resumed_repository, resumed_lease = self.claim(run_id)
+        requested = "https://new-product.example/"
+
+        async def mutate_review_then_fetch(url, *, budget):
+            self.assertEqual(url, requested)
+            with admin_connection() as connection:
+                connection.execute(
+                    """
+                    UPDATE private.oauth_investigation_stage_runs
+                    SET review_state=review_state || '{"ci_race_marker":true}'::jsonb
+                    WHERE run_id=%s AND stage_name='application_resolution'
+                      AND attempt_number=1
+                    """,
+                    (run_id,),
+                )
+            return SimpleNamespace(
+                final_url=requested,
+                status_code=200,
+                headers={"content-type": "text/html"},
+            )
+
+        racing_stage = ApplicationResolutionStage(
+            resumed_repository,
+            fetcher=mutate_review_then_fetch,
+        )
+        with self.assertRaises(ApplicationResolutionStaleReviewError):
+            await racing_stage.execute(resumed_lease)
+
+        # Retry with the current persisted snapshot. Reachability is recorded as
+        # unverified evidence and cannot create or link a canonical application.
+        fetched_urls = []
+
+        async def reachable_fetch(url, *, budget):
+            fetched_urls.append(url)
+            return SimpleNamespace(
+                final_url=requested,
+                status_code=200,
+                headers={"content-type": "text/html"},
+            )
+
+        retry_stage = ApplicationResolutionStage(
+            resumed_repository,
+            fetcher=reachable_fetch,
+        )
+        result = await retry_stage.execute(resumed_lease)
+        self.assertEqual(result.status, "needs_review")
+        self.assertEqual(fetched_urls, [requested])
+
+        with admin_connection() as connection:
+            linked = connection.execute(
+                "SELECT application_id FROM private.oauth_investigations WHERE id=%s",
+                (investigation_id,),
+            ).fetchone()[0]
+            output = connection.execute(
+                """
+                SELECT output_json FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='application_resolution'
+                ORDER BY attempt_number DESC LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()[0]
+            created = connection.execute(
+                """
+                SELECT count(*) FROM private.oauth_applications
+                WHERE identity_key='domain:v1:new-product.example'
+                """
+            ).fetchone()[0]
+        self.assertIsNone(linked)
+        self.assertEqual(created, 0)
+        self.assertEqual(output["resolution_status"], "needs_review")
+        self.assertEqual(output["identity_evidence"][0]["source_url"], requested)
+        self.assertEqual(output["identity_evidence"][0]["verification_status"], "not_verified")
+        self.assertIn("does not establish official ownership", output["identity_evidence"][0]["notes"])
 
 
 if __name__ == "__main__":

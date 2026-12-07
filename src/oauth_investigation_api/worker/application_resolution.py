@@ -42,6 +42,10 @@ class ApplicationResolutionError(RuntimeError):
     """A stable internal failure in the Application Resolution stage."""
 
 
+class ApplicationResolutionStaleReviewError(ApplicationResolutionError):
+    """The persisted review changed after the worker read its response snapshot."""
+
+
 @dataclass(frozen=True)
 class VerifiedApplicationIdentity:
     """Output contract for a trusted deterministic official-identity verifier.
@@ -367,7 +371,7 @@ class ApplicationResolutionStage:
                 )
             review_state_row = connection.execute(
                 """
-                SELECT review_state
+                SELECT id, review_state
                 FROM private.oauth_investigation_stage_runs
                 WHERE run_id=%s AND stage_name=%s
                 ORDER BY attempt_number DESC
@@ -375,11 +379,40 @@ class ApplicationResolutionStage:
                 """,
                 (lease.run_id, STAGE_NAME),
             ).fetchone()
+            review_stage_run_id = None
+            review_state_snapshot = None
             review_response = None
+            review_id = None
+            review_allowed_choices: list[str] = []
             if review_state_row is not None:
-                review_state = _json_object(review_state_row[0])
-                for review in review_state.get("reviews", []):
-                    if review.get("review_type") == "application_identity" and review.get("status") == "completed":
+                review_stage_run_id = UUID(str(review_state_row[0]))
+                review_state_snapshot = _json_object(review_state_row[1])
+                reviews = [
+                    item for item in review_state_snapshot.get("reviews", [])
+                    if isinstance(item, dict)
+                    and item.get("review_type") == "application_identity"
+                ]
+                if reviews:
+                    review = reviews[-1]
+                    review_id = review.get("review_id")
+                    required_input = review.get("required_input", {})
+                    definitions = (
+                        required_input.get("inputs", [])
+                        if isinstance(required_input, dict) else []
+                    )
+                    for definition in definitions:
+                        if (
+                            isinstance(definition, dict)
+                            and definition.get("input_key") == "application_choice"
+                            and definition.get("input_type") == "single_select"
+                        ):
+                            review_allowed_choices = [
+                                option.get("value")
+                                for option in definition.get("options", [])
+                                if isinstance(option, dict)
+                                and isinstance(option.get("value"), str)
+                            ]
+                    if review.get("status") == "completed":
                         response = review.get("response")
                         if isinstance(response, dict):
                             review_response = response
@@ -406,6 +439,10 @@ class ApplicationResolutionStage:
                 "normalized_name": normalized_name,
                 "candidate_applications": candidate_records,
                 "trace_id": UUID(str(trace_row[0])),
+                "review_stage_run_id": review_stage_run_id,
+                "review_state_snapshot": review_state_snapshot,
+                "review_id": review_id,
+                "review_allowed_choices": review_allowed_choices,
                 "review_response": review_response,
             }
 
@@ -472,6 +509,33 @@ class ApplicationResolutionStage:
                 """,
                 (lease.run_id, STAGE_NAME),
             ).fetchone()
+
+            # The review response and its option catalogue are read before any
+            # outbound fetch. Re-lock and compare the exact persisted JSONB
+            # snapshot before using that response to link an application.
+            if snapshot.get("review_stage_run_id") is not None:
+                current_review_row = connection.execute(
+                    """
+                    SELECT review_state
+                    FROM private.oauth_investigation_stage_runs
+                    WHERE id=%s AND run_id=%s
+                    FOR UPDATE
+                    """,
+                    (snapshot["review_stage_run_id"], lease.run_id),
+                ).fetchone()
+                if current_review_row is None:
+                    raise ApplicationResolutionStaleReviewError(
+                        "The application identity review disappeared before persistence."
+                    )
+                current_review_state = _json_object(current_review_row[0])
+                if current_review_state != snapshot.get("review_state_snapshot"):
+                    raise ApplicationResolutionStaleReviewError(
+                        "The application identity review changed while the worker was evaluating it."
+                    )
+            elif snapshot.get("review_state_snapshot") is not None:
+                raise ApplicationResolutionStaleReviewError(
+                    "The application identity review snapshot is incomplete."
+                )
 
             if stage_row is not None and stage_row[2] is None and stage_row[3] is not None:
                 stage_run_id = UUID(str(stage_row[0]))
@@ -631,7 +695,14 @@ class ApplicationResolutionStage:
                 submitted_choices.get("application_choice")
                 if isinstance(submitted_choices, dict) else None
             )
-            candidate_selection_valid = True
+            allowed_choices = snapshot.get("review_allowed_choices", [])
+            candidate_selection_valid = (
+                selected_choice is None
+                or (
+                    isinstance(allowed_choices, list)
+                    and selected_choice in allowed_choices
+                )
+            )
             candidates_for_resolution = candidates
             if selected_choice == "none_of_these":
                 candidates_for_resolution = []
@@ -835,26 +906,39 @@ class ApplicationResolutionStage:
                         {
                             "evidence_id": "user-submitted-url",
                             "evidence_type": "user_supplied_input",
-                            "source_url": snapshot["submitted_url"] or "",
-                            "source_title": "User-supplied application URL",
+                            "source_url": (
+                                snapshot["submitted_url"]
+                                or (fetch_observation or {}).get("requested_url", "")
+                            ),
+                            "source_title": "User-supplied application website",
                             "source_authority": "unknown",
                             "verification_status": "not_verified",
                             "supports": "candidate_discovery_only",
                             "observed_value": (
-                                urlsplit(snapshot["submitted_url"]).hostname
-                                if snapshot["submitted_url"] else snapshot["submitted_input"]
+                                urlsplit(
+                                    snapshot["submitted_url"]
+                                    or (fetch_observation or {}).get("requested_url", "")
+                                ).hostname
+                                if (
+                                    snapshot["submitted_url"]
+                                    or (fetch_observation or {}).get("requested_url")
+                                )
+                                else snapshot["submitted_input"]
                             ),
                             "relationship": "user_submitted_candidate",
                             "retrieved_at": _timestamp(_utc_now()),
                             "content_hash": None,
                             "notes": (
-                                "Reachability does not establish official ownership."
+                                "The URL was reachable, but reachability does not establish official ownership."
                                 if fetch_observation and fetch_observation.get("reachable")
                                 else "User input is a candidate only; independent official evidence is absent."
                             ),
                         }
                     ]
-                    if snapshot["submitted_url"] else []
+                    if (
+                        snapshot["submitted_url"]
+                        or (fetch_observation or {}).get("requested_url")
+                    ) else []
                 ),
                 "resolution_reason": resolution_reason,
                 "review_id": str(review_id),
