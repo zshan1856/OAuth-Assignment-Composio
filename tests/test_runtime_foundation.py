@@ -190,11 +190,17 @@ class RuntimeFoundationTests(unittest.TestCase):
             with self.assertRaises(WorkerConfigurationError):
                 WorkerSettings.from_environment()
 
-        with patch.dict(os.environ, {"WORKER_DATABASE_URL": "postgresql://worker-only"}, clear=True):
-            self.assertEqual(
-                WorkerSettings.from_environment().database_url,
-                "postgresql://worker-only",
-            )
+        with patch.dict(
+            os.environ,
+            {
+                "WORKER_DATABASE_URL": "postgresql://worker-only",
+                "WORKER_ID": "runtime-foundation-test-worker",
+            },
+            clear=True,
+        ):
+            settings = WorkerSettings.from_environment()
+            self.assertEqual(settings.database_url, "postgresql://worker-only")
+            self.assertEqual(settings.worker_id, "runtime-foundation-test-worker")
 
     def test_worker_lifecycle_cancels_loop_on_shutdown(self):
         async def exercise():

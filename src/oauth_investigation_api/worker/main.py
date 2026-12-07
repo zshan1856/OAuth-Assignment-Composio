@@ -1,7 +1,8 @@
 """Worker command entry point.
 
-The process deliberately refuses to idle or claim work until the lease-fenced
-queue consumer is implemented in a later slice.
+Queue consumption is deliberately fail-closed until a real run handler is
+registered. A queue claim without stage execution and fenced persistence would
+strand a run in the running state until lease expiry.
 """
 
 import sys
@@ -17,7 +18,8 @@ def main() -> int:
         return 2
 
     sys.stderr.write(
-        "Worker execution is not implemented yet; refusing to start an idle worker.\n"
+        "Worker queue consumer is not enabled: no investigation run handler is registered. "
+        "Refusing to claim work.\n"
     )
     return 2
 
