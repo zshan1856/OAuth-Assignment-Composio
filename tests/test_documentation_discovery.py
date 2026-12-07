@@ -96,6 +96,7 @@ class _FakeFetcher:
 
 
 
+class DocumentationDiscoveryRedirectTests(unittest.IsolatedAsyncioTestCase):
     async def test_cross_host_redirect_is_rejected_as_untrusted_source(self):
         class RedirectFetcher:
             async def __call__(self, url, *, budget):
