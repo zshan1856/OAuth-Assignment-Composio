@@ -110,6 +110,7 @@ class TestPlanningPolicyTests(unittest.TestCase):
         prohibited = [item for item in boundaries if item["disposition"] == "prohibited"]
         self.assertGreaterEqual(len(prohibited), 4)
         self.assertTrue(any("OAuth consent" in item["action"] for item in prohibited))
+        self.assertTrue(any("client-secret" in item["action"] for item in prohibited))
         self.assertTrue(any(item["disposition"] == "human_only" for item in boundaries))
 
     def test_conflicting_claim_is_never_marked_as_verified(self):
