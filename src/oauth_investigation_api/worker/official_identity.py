@@ -265,6 +265,11 @@ def _candidate_home_urls(sources: Iterable[SearchSource]) -> list[str]:
             continue
         if _is_shared_or_directory_host(host) or host in seen:
             continue
+        # A documentation/API subdomain is a source candidate, not the product
+        # homepage when the search result also identifies a normal host.
+        first_label = host.split(".", 1)[0]
+        if first_label in {"api", "docs", "developer", "developers", "dev", "support", "help", "platform"}:
+            continue
         # Search results are candidate discovery only. Fetch the origin root,
         # not a result URL with tracking parameters or arbitrary deep path.
         seen.add(host)
@@ -337,6 +342,7 @@ class OpenAIResponsesWebSearch:
                 }
             ],
             "tool_choice": "required",
+            "store": False,
             "include": ["web_search_call.action.sources"],
             "input": (
                 "Find candidate official application homepages and developer/API "
