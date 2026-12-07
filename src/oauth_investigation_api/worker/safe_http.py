@@ -237,7 +237,8 @@ async def fetch_https_url(
     Automatic redirects, environment proxies, cookies, caller-supplied
     credentials, DNS caching, connection reuse and response decompression are
     disabled. Each redirect is normalized and independently resolved by the
-    custom connector resolver before its new TCP connection.
+    custom connector resolver before its new TCP connection. The caller must
+    reuse one SourceFetchBudget for all URLs in the same source-fetch stage.
     """
     if (
         per_request_timeout_seconds <= 0
@@ -265,8 +266,6 @@ async def fetch_https_url(
     )
     timeout = aiohttp.ClientTimeout(total=None)
     redirects_followed = 0
-    loop = asyncio.get_running_loop()
-
     try:
         async with aiohttp.ClientSession(
             connector=connector,
