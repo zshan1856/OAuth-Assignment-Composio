@@ -1,6 +1,6 @@
 # API 1.4 — API 1 Route Integration
 
-Status: **Implementation added; CI validation pending.**
+Status: **Implementation added; PostgreSQL 17 CI validation passed (Run #114).**
 
 ## Route
 
@@ -55,4 +55,4 @@ Status: **Implementation added; CI validation pending.**
 
 ## Validation scope
 
-Tests use synthetic request bodies, mocked DNS, and a fake repository/connection. Existing PostgreSQL 17 CI migration and SQL smoke tests remain in force. No shared Supabase connection, live DNS request, outbound HTTP fetch, provider call, Railway change, secret change, deployment, or merge is performed by this increment.
+Tests use synthetic request bodies and mocked DNS. Repository behavior is tested both with fake connections and against the disposable PostgreSQL 17 CI service using the `oauth_api` role. GitHub Actions Run #114 passed all 66 Python tests, including the real PostgreSQL API 1 create/event/idempotency integration test; the migration, security, SQL smoke, concurrency, rollback, and baseline-restoration steps also passed. No shared Supabase connection, live DNS request, outbound HTTP fetch, provider call, Railway change, secret change, deployment, or merge is performed by this increment.
