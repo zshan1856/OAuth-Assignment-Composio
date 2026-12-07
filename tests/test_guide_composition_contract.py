@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from pydantic import ValidationError
+
+from oauth_investigation_api.worker.guide_composition_contract import (
+    GuideCompositionInput,
+)
+
+
+class GuideCompositionInputContractTests(unittest.TestCase):
+    def snapshot(self):
+        app_id = uuid4()
+        run_id = uuid4()
+        evidence_stage_id = uuid4()
+        planning_stage_id = uuid4()
+        browser_stage_id = uuid4()
+        discovery_stage_id = uuid4()
+        managed_stage_id = uuid4()
+        resolution_stage_id = uuid4()
+        source_id = uuid4()
+        claim_id = uuid4()
+        test_id = uuid4()
+        excerpt = "Use the OAuth 2.0 authorization code flow."
+        stages = [
+            {"stage_name": "application_resolution", "stage_run_id": str(resolution_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
+            {"stage_name": "documentation_discovery", "stage_run_id": str(discovery_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
+            {"stage_name": "managed_oauth_lookup", "stage_run_id": str(managed_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
+            {"stage_name": "evidence_extraction", "stage_run_id": str(evidence_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}}},
+            {"stage_name": "test_planning", "stage_run_id": str(planning_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "evidence_extraction": {"stage_run_id": str(evidence_stage_id), "contract_version": "evidence_extraction.output.v1"}}},
+            {"stage_name": "browser_execution", "stage_run_id": str(browser_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "test_planning": {"stage_run_id": str(planning_stage_id), "contract_version": "test_planning.output.v1"}}},
+        ]
+        return {
+            "investigation_id": str(uuid4()),
+            "run_id": str(run_id),
+            "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"},
+            "scenario_input": {},
+            "stages": stages,
+            "sources": [{
+                "id": str(source_id), "stage_name": "documentation_discovery",
+                "source_url": "https://developer.example.com/oauth", "canonical_url": None,
+                "title": "OAuth docs", "source_authority": "official",
+                "retrieval_status": "retrieved", "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "content_hash": "a" * 64, "content_excerpt": excerpt, "metadata": {},
+            }],
+            "claims": [{
+                "id": str(claim_id), "claim_key": "oauth_flow.authorization_code",
+                "claim_text": excerpt, "evidence_level": "official_documentation",
+                "confidence": "high", "verification": "verified",
+                "source_refs": [{
+                    "source_id": str(source_id), "source_url": "https://developer.example.com/oauth",
+                    "source_title": "OAuth docs", "content_hash": "a" * 64,
+                    "quote": excerpt, "location": "OAuth setup", "support_type": "direct",
+                }],
+                "test_run_id": None, "observed_at": None, "metadata": {},
+            }],
+            "tests": [{
+                "id": str(test_id), "stage_run_id": str(planning_stage_id),
+                "test_name": "Check docs", "test_type": "documentation_verification",
+                "status": "completed", "test_plan": {"execution_owner": "agent"},
+                "execution_result": {"outcome": "passed"}, "assertions": [],
+                "artifacts": [], "browser_metadata": {}, "started_at": None, "completed_at": None,
+            }],
+        }
+
+    def test_valid_snapshot_reconciles(self):
+        result = GuideCompositionInput.model_validate(self.snapshot())
+        self.assertEqual(len(result.claims), 1)
+        self.assertEqual(len(result.tests), 1)
+
+    def test_missing_upstream_stage_rejected(self):
+        value = self.snapshot()
+        value["stages"] = value["stages"][:-1]
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_claim_cannot_reference_unknown_source(self):
+        value = self.snapshot()
+        value["claims"][0]["source_refs"][0]["source_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_claim_source_url_must_match_normalized_source(self):
+        value = self.snapshot()
+        value["claims"][0]["source_refs"][0]["source_url"] = "https://evil.example/"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_claim_quote_must_exist_in_persisted_excerpt(self):
+        value = self.snapshot()
+        value["claims"][0]["source_refs"][0]["quote"] = "Not in the excerpt"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_claim_cannot_cite_non_official_or_unretrieved_source(self):
+        value = self.snapshot()
+        value["sources"][0]["source_authority"] = "community"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_claim_test_run_reference_must_exist(self):
+        value = self.snapshot()
+        value["claims"][0]["test_run_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_browser_execution_must_reference_selected_planning_stage(self):
+        value = self.snapshot()
+        value["stages"][5]["output_json"]["test_planning"]["stage_run_id"] = str(uuid4())
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_stage_application_identity_must_match(self):
+        value = self.snapshot()
+        value["stages"][3]["output_json"]["application"]["canonical_domain"] = "other.example"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_unknown_fields_are_rejected_in_input_contract(self):
+        value = self.snapshot()
+        value["unexpected"] = True
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+
+if __name__ == "__main__":
+    unittest.main()
