@@ -188,6 +188,43 @@ def _agent_plan_is_eligible(item: dict[str, Any]) -> bool:
     )
 
 
+def _plan_claim_sources_valid(
+    item: dict[str, Any],
+    claim_source_rows: dict[str, list[dict[str, Any]]],
+) -> bool:
+    plan = item.get("plan")
+    if not isinstance(plan, dict):
+        return False
+    claim_ids = plan.get("source_claim_ids")
+    refs = plan.get("source_refs")
+    if not isinstance(claim_ids, list) or not claim_ids or not isinstance(refs, list) or not refs:
+        return False
+    persisted_refs: list[dict[str, Any]] = []
+    for claim_id in claim_ids:
+        if not isinstance(claim_id, str) or claim_id not in claim_source_rows:
+            return False
+        persisted_refs.extend(claim_source_rows[claim_id])
+    persisted_signatures = {
+        (
+            ref.get("source_id"),
+            ref.get("source_url"),
+            ref.get("content_hash"),
+            ref.get("quote"),
+        )
+        for ref in persisted_refs if isinstance(ref, dict)
+    }
+    return all(
+        isinstance(ref, dict)
+        and (
+            ref.get("source_id"),
+            ref.get("source_url"),
+            ref.get("content_hash"),
+            ref.get("quote"),
+        ) in persisted_signatures
+        for ref in refs
+    )
+
+
 def _validate_plan_sources(
     item: dict[str, Any],
     source_rows: dict[str, tuple[Any, ...]],
@@ -694,6 +731,20 @@ class BrowserExecutionStage:
                 (investigation_id, lease.run_id),
             ).fetchall()
             source_rows = {str(source[0]): source for source in source_rows_raw}
+            claim_rows = connection.execute(
+                """
+                SELECT id,source_refs
+                FROM private.oauth_evidence_claims
+                WHERE investigation_id=%s AND run_id=%s
+                """,
+                (investigation_id, lease.run_id),
+            ).fetchall()
+            claim_source_rows: dict[str, list[dict[str, Any]]] = {}
+            for claim_row in claim_rows:
+                try:
+                    claim_source_rows[str(claim_row[0])] = _json_array(claim_row[1])
+                except BrowserExecutionError:
+                    continue
             valid_plans: list[dict[str, Any]] = []
             invalid_agent_plan_count = 0
             for item in planning_tests:
@@ -731,7 +782,7 @@ class BrowserExecutionStage:
                     invalid_agent_plan_count += 1
                     continue
                 sources_valid, allowed_hosts = _validate_plan_sources(item, source_rows)
-                if not sources_valid:
+                if not sources_valid or not _plan_claim_sources_valid(item, claim_source_rows):
                     invalid_agent_plan_count += 1
                     continue
                 valid_plans.append({
@@ -768,6 +819,7 @@ class BrowserExecutionStage:
                     ).fetchone()
                     if started is None:
                         invalid_agent_plan_count += 1
+                        item["_persisted_status"] = "invalid"
                         continue
                     item["_existing_test_started_event_id"] = str(started[0])
 
@@ -939,7 +991,11 @@ class BrowserExecutionStage:
             )
         if failed:
             limitations.append(f"{failed} browser test(s) did not verify every cited quotation.")
-        execution_status = "completed" if not limitations else "partial"
+        execution_status = (
+            "blocked" if blocked_reason and not results
+            else "partial" if limitations
+            else "completed"
+        )
         return {
             "contract_version": OUTPUT_CONTRACT,
             "execution_status": execution_status,
