@@ -368,9 +368,11 @@ def persist_stage7_draft(
     if output.get("contract_version") != OUTPUT_CONTRACT or not isinstance(output.get("guide_json"), dict):
         raise GuideCompositionError("stage_output_invalid")
     stage_status = output.get("composition_status")
-    if stage_status not in {"completed", "needs_review"}:
-        raise GuideCompositionError("stage_output_status_invalid")
-    event_type = "stage.completed" if stage_status == "completed" else "stage.needs_review"
+    if stage_status != "completed":
+        # A needs_review terminal event must be causally linked to a persisted
+        # review.required event. Stage 7 does not create review records in this phase.
+        raise GuideCompositionError("stage_review_lifecycle_not_supported")
+    event_type = "stage.completed"
     completed_at = _utc_now()
     with repository.fenced_transaction(lease) as connection:
         row = connection.execute(
