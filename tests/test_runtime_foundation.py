@@ -246,7 +246,7 @@ class RuntimeFoundationTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
-    def test_database_probe_is_bounded_and_executes_only_select_one(self):
+    def test_database_probe_is_bounded_and_checks_authenticated_role(self):
         class FakeCursor:
             def fetchone(self):
                 return ("oauth_api",)
