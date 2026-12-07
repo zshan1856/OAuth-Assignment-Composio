@@ -336,7 +336,11 @@ class DocumentationDiscoveryStage:
             root_page = self._parse_retrieved(root, budget=None)
             if root_page is not None:
                 links = _discover_links(root_page, root.url, trusted_host)
+                seen_urls = {root.url}
                 for link in links:
+                    if link.url in seen_urls:
+                        continue
+                    seen_urls.add(link.url)
                     if len(sources) >= MAX_SOURCE_PAGES:
                         break
                     if budget.remaining() <= 0:
