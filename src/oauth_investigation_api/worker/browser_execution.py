@@ -765,6 +765,17 @@ class BrowserExecutionStage:
                     except (TypeError, ValueError):
                         input_error = "test_planning_evidence_reference_invalid"
 
+            if input_error is None and evidence_stage_id is not None:
+                evidence_stage_row = connection.execute(
+                    """
+                    SELECT id FROM private.oauth_investigation_stage_runs
+                    WHERE id=%s AND run_id=%s AND stage_name='evidence_extraction'
+                    """,
+                    (evidence_stage_id, lease.run_id),
+                ).fetchone()
+                if evidence_stage_row is None:
+                    input_error = "test_planning_evidence_stage_not_found"
+
             planning_tests = planning_output.get("tests", []) if isinstance(planning_output, dict) else []
             if not isinstance(planning_tests, list):
                 input_error = input_error or "test_planning_tests_invalid"
