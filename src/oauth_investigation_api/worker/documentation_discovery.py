@@ -14,13 +14,12 @@ from hashlib import sha256
 from html.parser import HTMLParser
 import json
 import re
-import time
 from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
 from uuid import UUID, uuid4
 
 from ..api1_input_classification import classify_application_input
-from .application_resolution import _append_event, _event, _timestamp, lease_worker_id
+from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
 from .safe_http import SourceFetchBudget, WorkerFetchError, fetch_https_url
 
@@ -244,6 +243,36 @@ def _json_object(value: Any) -> dict[str, Any]:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _stage_stage_event(
+    *,
+    lease: WorkerLease,
+    trace_id: UUID,
+    event_type: str,
+    payload: dict[str, Any],
+    idempotency_key: str,
+    stage_run_id: UUID | None = None,
+    parent_event_id: UUID | None = None,
+    timestamp: datetime | None = None,
+) -> dict[str, Any]:
+    occurred_at = timestamp or _utc_now()
+    return {
+        "event_id": str(uuid4()),
+        "event_version": "1.0",
+        "event_type": event_type,
+        "event_timestamp": _timestamp(occurred_at),
+        "run_id": str(lease.run_id),
+        "trace_id": str(trace_id),
+        "stage_run_id": str(stage_run_id) if stage_run_id else None,
+        "parent_event_id": str(parent_event_id) if parent_event_id else None,
+        "sequence_number": 1,
+        "producer": dict(PRODUCER),
+        "payload": payload,
+        "artifact_refs": [],
+        "error": None,
+        "metadata": {"idempotency_key": idempotency_key},
+    }
 
 
 class DocumentationDiscoveryStage:
@@ -615,6 +644,7 @@ class DocumentationDiscoveryStage:
             ).fetchone()
             if stage is None:
                 raise DocumentationDiscoveryError("The documentation stage row disappeared before persistence.")
+            source_id_by_url: dict[str, str] = {}
             for source in sources:
                 metadata = {
                     "contract_version": OUTPUT_CONTRACT,
@@ -628,23 +658,27 @@ class DocumentationDiscoveryStage:
                         else "not_available"
                     ),
                 }
-                connection.execute(
+                inserted_source = connection.execute(
                     """
                     INSERT INTO private.oauth_guide_sources
-                        (id,investigation_id,run_id,stage_run_id,source_url,canonical_url,
+                        (investigation_id,run_id,stage_run_id,source_url,canonical_url,
                          title,source_authority,retrieval_status,http_status,retrieved_at,
                          content_hash,content_excerpt,metadata)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,'official',%s,%s,%s,%s,%s,%s::jsonb)
+                    VALUES (%s,%s,%s,%s,%s,%s,'official',%s,%s,%s,%s,%s,%s::jsonb)
+                    RETURNING id
                     """,
                     (
-                        source.source_id, snapshot["investigation_id"], lease.run_id,
-                        stage_run_id, source.url, source.canonical_url, source.title,
+                        snapshot["investigation_id"], lease.run_id, stage_run_id,
+                        source.url, source.canonical_url, source.title,
                         source.retrieval_status, source.http_status, source.retrieved_at,
                         source.content_hash, source.excerpt,
                         json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
                     ),
-                )
-                source_key = str(source.source_id)
+                ).fetchone()
+                if inserted_source is None:
+                    raise DocumentationDiscoveryError("A discovered source could not be persisted.")
+                source_key = str(inserted_source[0])
+                source_id_by_url[source.url] = source_key
                 _append_event(
                     connection, lease,
                     _event(
@@ -657,7 +691,7 @@ class DocumentationDiscoveryStage:
                             "authority": "official",
                             "relevance": source.relevance,
                         },
-                        idempotency_key=f"documentation-source-discovered:{source.source_id}",
+                        idempotency_key=f"documentation-source-discovered:{source_key}",
                     ),
                 )
                 if source.retrieval_status in {"retrieved", "partially_retrieved"}:
@@ -674,7 +708,7 @@ class DocumentationDiscoveryStage:
                                 "http_status": source.http_status or 0,
                                 "content_type": source.content_type or "unknown",
                             },
-                            idempotency_key=f"documentation-source-retrieved:{source.source_id}",
+                            idempotency_key=f"documentation-source-retrieved:{source_key}",
                         ),
                     )
                 else:
@@ -690,9 +724,13 @@ class DocumentationDiscoveryStage:
                                 "url": source.url,
                                 "retrieval_status": source.retrieval_status,
                             },
-                            idempotency_key=f"documentation-source-{source.retrieval_status}:{source.source_id}",
+                            idempotency_key=f"documentation-source-{source.retrieval_status}:{source_key}",
                         ),
                     )
+
+            for output_source in output.get("sources", []):
+                if isinstance(output_source, dict):
+                    output_source["source_id"] = source_id_by_url.get(output_source.get("url"))
 
             connection.execute(
                 """
