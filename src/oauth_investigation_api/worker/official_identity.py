@@ -82,7 +82,7 @@ _NON_PROVIDER_SUFFIXES = (
     "producthunt.com",
     "trustpilot.com",
 )
-_DOC_HINT_PATTERN = re.compile(r"(?:^|[/\\s._-])(?:developer|developers|docs|api|oauth|platform)(?:$|[/\\s._-])")
+_DOC_HINT_PATTERN = re.compile(r"(?:^|[/\s._-])(?:developer|developers|docs|api|oauth|platform)(?:$|[/\s._-])")
 _GENERIC_NAMES = frozenset({"home", "homepage", "welcome", "official website", "documentation"})
 
 
