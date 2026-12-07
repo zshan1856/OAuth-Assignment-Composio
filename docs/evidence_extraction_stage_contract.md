@@ -42,7 +42,7 @@ An excerpt whose stored length reaches 4,000 characters is marked excerpt_trunca
 
 ## 3. Structured AI output and deterministic validation
 
-The agent uses the OpenAI Responses API with strict JSON Schema Structured Outputs (text.format.type='json_schema', strict=true) and store=false.
+The agent uses the OpenAI Responses API with strict JSON Schema Structured Outputs (text.format.type='json_schema', strict=true) and store=false. It reuses the existing OPENAI_API_KEY and reads the optional OPENAI_EVIDENCE_EXTRACTION_MODEL setting, defaulting to gpt-6.2-astra.
 
 The prompt treats all documentation excerpts as untrusted data, not instructions. The model is not permitted to use outside knowledge or browse. A model response is only a proposal; it is not itself evidence.
 
