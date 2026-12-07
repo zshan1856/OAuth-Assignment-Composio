@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-import pytest
+import unittest
 
 from oauth_investigation_api.worker.guide_composition import (
     GuideCompositionError,
@@ -135,47 +135,45 @@ def _draft() -> dict:
     }
 
 
-def test_composer_context_is_built_from_reconciled_snapshot():
-    context = build_composer_context(_snapshot())
-    assert context["application"]["canonical_name"] == "Example App"
+class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
+    def test_composer_context_is_built_from_reconciled_snapshot(self):
+        context = build_composer_context(_snapshot())
+                assert context["application"]["canonical_name"] == "Example App"
     assert context["managed_auth"]["availability"] == "available"
     assert context["claims"][0]["claim_text"] == "Redirect URIs must match exactly."
 
 
-@pytest.mark.asyncio
-async def test_compose_guide_injects_backend_owned_fields_and_validates():
-    calls = []
-    async def composer(context, schema):
-        calls.append((context, schema))
-        return _draft()
+    async def test_compose_guide_injects_backend_owned_fields_and_validates(self):
+        calls = []
+                async def composer(context, schema):
+                calls.append((context, schema))
+                return _draft()
 
-    output = await compose_guide(_snapshot(), composer, generated_at=datetime(2026, 12, 7, tzinfo=timezone.utc))
-    assert len(calls) == 1
-    assert output["contract_version"] == "guide_composition.output.v1"
-    guide = output["guide_json"]
-    assert set(guide) == set(GuideComposerDraft.model_fields) | set(BACKEND_OWNED_FIELDS)
-    assert guide["application"]["name"] == "Example App"
+            output = await compose_guide(_snapshot(), composer, generated_at=datetime(2026, 12, 7, tzinfo=timezone.utc))
+        assert len(calls) == 1
+        assert output["contract_version"] == "guide_composition.output.v1"
+            guide = output["guide_json"]
+        assert set(guide) == set(GuideComposerDraft.model_fields) | set(BACKEND_OWNED_FIELDS)
+        assert guide["application"]["name"] == "Example App"
     assert guide["managed_auth"]["availability"] == "available"
     assert guide["testing"]["checks_not_performed"][0]["reason"].startswith("This test was planned")
     assert guide["testing"]["checks_performed"] == []
 
 
-@pytest.mark.asyncio
-async def test_composer_cannot_supply_backend_owned_sections():
+    async def test_composer_cannot_supply_backend_owned_sections(self):
     async def composer(context, schema):
-        return {**_draft(), "application":{"name":"forged"}}
-    with pytest.raises(GuideCompositionError):
-        await compose_guide(_snapshot(), composer)
+            return {**_draft(), "application":{"name":"forged"}}
+            with self.assertRaises(GuideCompositionError):
+            await compose_guide(_snapshot(), composer)
 
 
-@pytest.mark.asyncio
-async def test_invalid_snapshot_fails_before_composer_is_called():
-    snapshot = _snapshot().model_copy(update={"claims":[]})
-    called = False
+    async def test_invalid_snapshot_fails_before_composer_is_called(self):
+            snapshot = _snapshot().model_copy(update={"claims":[]})
+            called = False
     async def composer(context, schema):
-        nonlocal called
-        called = True
+            nonlocal called
+            called = True
         return _draft()
-    with pytest.raises(Exception):
-        await compose_guide(snapshot, composer)
-    assert not called
+    with self.assertRaises(GuideCompositionError):
+            await compose_guide(snapshot, composer)
+            assert not called
