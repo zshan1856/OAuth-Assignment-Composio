@@ -157,6 +157,8 @@ class OpenAIStructuredComposer:
     OPENAI_GUIDE_MODEL. No credentials are logged or included in exceptions.
     """
 
+    provider_name = "openai"
+
     def __init__(
         self,
         *,
