@@ -571,6 +571,7 @@ class BrowserExecutionStage:
             if selected:
                 async with self.executor_factory(fetcher=self.fetcher) as executor:
                     for item in selected:
+                        await asyncio.to_thread(self.repository.renew, lease)
                         started_event_id_for_test = await asyncio.to_thread(
                             self._mark_test_started, lease, snapshot, stage_run_id, item
                         )
@@ -882,12 +883,24 @@ class BrowserExecutionStage:
                     and item["plan"].get("execution_owner") == "agent"
                 ),
             }
+            retry_pending = False
             if existing and existing[3] is not None:
-                return (
-                    snapshot, UUID(str(existing[0])), int(existing[1]), existing[2],
-                    UUID(int=0), _json_object(existing[3]), valid_plans,
+                existing_output = _json_object(existing[3])
+                existing_summary = existing_output.get("summary", {})
+                pending_agent = (
+                    int(existing_summary.get("pending_agent_test_count", 0))
+                    if isinstance(existing_summary, dict) else 0
                 )
-            if existing and existing[2] is not None:
+                retry_pending = (
+                    existing_output.get("execution_status") in {"partial", "blocked"}
+                    and pending_agent > 0
+                )
+                if not retry_pending:
+                    return (
+                        snapshot, UUID(str(existing[0])), int(existing[1]), existing[2],
+                        UUID(int=0), existing_output, valid_plans,
+                    )
+            if existing and existing[2] is not None and not retry_pending:
                 stage_run_id = UUID(str(existing[0]))
                 attempt_number = int(existing[1])
                 started_at = existing[2]
