@@ -18,7 +18,7 @@
 ## Explicitly not implemented
 
 - No investigation API routes other than API 11.
-- No database repository layer, migrations, SQL writes, queue claims or lease renewals.
+- API 1 has its own atomic create repository and transactional writes; the remaining investigation APIs, queue claims and lease renewals are not implemented in this slice. No shared Supabase migration has been applied.
 - No actual worker queue consumer or nine-stage orchestration.
 - No provider/Composio integration, URL fetching, DNS pinning, Playwright or artifact resolver.
 - API 1 write connections enforce the approved 2-second lock timeout, 5-second statement timeout and 10-second transaction timeout. API 11 retains its separate 2-second statement timeout.
