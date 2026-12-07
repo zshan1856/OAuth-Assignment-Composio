@@ -150,6 +150,7 @@ class ManagedOAuthMappingTests(unittest.TestCase):
         if provider_setup is None and lookup_status == "supported":
             provider_setup = False
         return UpstreamStage.model_validate({
+            "run_id": str(uuid4()),
             "stage_name": "managed_oauth_lookup",
             "stage_run_id": str(uuid4()),
             "attempt_number": 1,
@@ -210,7 +211,7 @@ class ManagedOAuthMappingTests(unittest.TestCase):
     def test_wrong_stage_rejected(self):
         from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth, UpstreamStage
         stage = UpstreamStage.model_validate({
-            "stage_name": "test_planning", "stage_run_id": str(uuid4()),
+            "run_id": str(uuid4()), "stage_name": "test_planning", "stage_run_id": str(uuid4()),
             "attempt_number": 1, "status": "completed", "output_json": {},
         })
         with self.assertRaises(ValueError):
@@ -219,7 +220,7 @@ class ManagedOAuthMappingTests(unittest.TestCase):
     def test_unknown_contract_version_fails_closed(self):
         from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth, UpstreamStage
         stage = UpstreamStage.model_validate({
-            "stage_name": "managed_oauth_lookup", "stage_run_id": str(uuid4()),
+            "run_id": str(uuid4()), "stage_name": "managed_oauth_lookup", "stage_run_id": str(uuid4()),
             "attempt_number": 1, "status": "completed",
             "output_json": {"contract_version": "unexpected"},
         })
