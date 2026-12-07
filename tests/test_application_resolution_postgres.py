@@ -432,7 +432,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["reviews"][0]["status"], "pending")
 
         # API 9 must reject a stale/foreign option before consuming the review.
-        with self.assertRaises(psycopg.Error):
+        with self.assertRaises(psycopg.Error) as invalid_choice_error:
             with admin_connection() as connection:
                 connection.execute("SET SESSION AUTHORIZATION oauth_api")
                 connection.execute(
@@ -454,6 +454,18 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                         "c" * 64,
                     ),
                 )
+        self.assertEqual(invalid_choice_error.exception.sqlstate, "22023")
+        with admin_connection() as connection:
+            still_pending = connection.execute(
+                """
+                SELECT review_state->'reviews'->0->>'status'
+                FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='application_resolution'
+                ORDER BY attempt_number DESC LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()[0]
+        self.assertEqual(still_pending, "pending")
 
         self.complete_review(
             investigation_id,
