@@ -141,7 +141,8 @@ class _DocumentationParser(HTMLParser):
             self._skip_content -= 1
         elif tag == "a" and self._in_anchor:
             label = " ".join(" ".join(self._anchor_text).split())[:300]
-            self.links.append((self._anchor_href, label))
+            if len(self.links) < MAX_PARSED_ANCHORS:
+                self.links.append((self._anchor_href, label))
             self._in_anchor = False
             self._anchor_href = ""
             self._anchor_text = []
