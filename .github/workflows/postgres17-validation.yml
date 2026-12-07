@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 defaults:
   run:
     shell: bash
@@ -84,7 +88,18 @@ jobs:
       - name: Run concurrent API 10 resume validation
         run: bash tests/concurrency/api10_resume_race.sh 2>&1 | tee artifacts/api10-resume-race.log
       - name: Run Python contract and idempotency tests
-        run: python -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee artifacts/python-tests.log
+        timeout-minutes: 7
+        run: |
+          timeout --signal=TERM --kill-after=10s 5m python - 2>&1 <<'PY' | tee artifacts/python-tests.log
+          import faulthandler
+          import sys
+          import unittest
+
+          faulthandler.dump_traceback_later(60, repeat=True)
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_*.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if result.wasSuccessful() else 1)
+          PY
       - name: Execute API 9 review validation rollback candidate
         run: psql -v ON_ERROR_STOP=1 -f db/rollback/006_oauth_assignment_api9_review_validation_rollback.sql 2>&1 | tee artifacts/api9-review-validation-rollback.log
       - name: Execute API 1 generated-ID grant rollback candidate
