@@ -513,7 +513,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             investigation_id,
             review.review_id,
             "none_of_these",
-            "Official website: https://new-product.example/",
+            "https://new-product.example/",
             idem="none-of-these-a",
         )
         resumed_repository, resumed_lease = self.claim(run_id)
