@@ -130,10 +130,36 @@ def snapshot() -> GuideCompositionInput:
 
 def draft() -> dict:
     return {
-        "overview": {"summary": "Configure OAuth using the provider's documented process."},
-        "estimates": {}, "prerequisites": [], "oauth_configuration": {},
-        "setup_steps": [], "approval": {}, "blockers": [],
-        "agent_vs_human": {}, "limitations": [],
+        "overview": {
+            "summary": "Configure OAuth using the provider's documented process.",
+            "difficulty": "unknown",
+            "difficulty_reasons": [],
+        },
+        "estimates": {
+            "setup_effort": {
+                "minimum_hours": None, "maximum_hours": None,
+                "basis": "not_verified", "assumptions": [],
+            },
+            "approval_wait": {
+                "minimum_days": None, "maximum_days": None,
+                "status": "unknown", "basis": "not_verified", "notes": [],
+            },
+        },
+        "prerequisites": [],
+        "oauth_configuration": {
+            "supported_flows": [], "redirect_uri_requirements": [],
+            "required_scopes": [], "optional_scopes": [], "credentials_required": [],
+        },
+        "setup_steps": [],
+        "approval": {
+            "required": None, "status": "unknown", "review_stages": [],
+            "requirements": [], "possible_rejection_reasons": [], "recovery_actions": [],
+        },
+        "blockers": [],
+        "agent_vs_human": {
+            "agent_can_do": [], "agent_can_assist": [], "human_required": [],
+        },
+        "limitations": [],
     }
 
 
