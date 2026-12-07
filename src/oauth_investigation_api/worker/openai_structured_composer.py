@@ -132,9 +132,14 @@ async def _aiohttp_request(
             declared_length = response.headers.get("Content-Length")
             if declared_length and int(declared_length) > max_response_bytes:
                 raise OpenAIStructuredGenerationError("provider_response_too_large")
-            raw = await response.read()
-            if len(raw) > max_response_bytes:
-                raise OpenAIStructuredGenerationError("provider_response_too_large")
+            chunks: list[bytes] = []
+            total_bytes = 0
+            async for chunk in response.content.iter_chunked(8192):
+                total_bytes += len(chunk)
+                if total_bytes > max_response_bytes:
+                    raise OpenAIStructuredGenerationError("provider_response_too_large")
+                chunks.append(chunk)
+            raw = b"".join(chunks)
             try:
                 body = json.loads(raw)
             except (UnicodeDecodeError, json.JSONDecodeError):
