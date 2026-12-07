@@ -48,8 +48,8 @@ class SourceFetchBudget:
     """Shared wall-clock budget for every URL fetched in one source-fetch stage."""
 
     def __init__(self, total_seconds: float = SOURCE_FETCH_BUDGET_SECONDS) -> None:
-        if total_seconds <= 0:
-            raise ValueError("Source-fetch budget must be positive.")
+        if total_seconds <= 0 or total_seconds > SOURCE_FETCH_BUDGET_SECONDS:
+            raise ValueError("Source-fetch budget must be between zero and the approved maximum.")
         self.total_seconds = total_seconds
         self._deadline: float | None = None
 
@@ -87,8 +87,13 @@ class PinnedPublicResolver(aiohttp.abc.AbstractResolver):
         query_lifetime_seconds: float = DNS_QUERY_LIFETIME_SECONDS,
         resolution_deadline_seconds: float = DNS_RESOLUTION_DEADLINE_SECONDS,
     ) -> None:
-        if query_lifetime_seconds <= 0 or resolution_deadline_seconds <= 0:
-            raise ValueError("DNS timeout values must be positive.")
+        if (
+            query_lifetime_seconds <= 0
+            or query_lifetime_seconds > DNS_QUERY_LIFETIME_SECONDS
+            or resolution_deadline_seconds <= 0
+            or resolution_deadline_seconds > DNS_RESOLUTION_DEADLINE_SECONDS
+        ):
+            raise ValueError("DNS timeout values exceed the approved bounds.")
         self._resolver_factory = resolver_factory
         self._query_lifetime_seconds = query_lifetime_seconds
         self._resolution_deadline_seconds = resolution_deadline_seconds
@@ -242,10 +247,13 @@ async def fetch_https_url(
     """
     if (
         per_request_timeout_seconds <= 0
+        or per_request_timeout_seconds > PER_REQUEST_TIMEOUT_SECONDS
         or max_response_bytes <= 0
+        or max_response_bytes > MAX_RESPONSE_BYTES
         or max_redirects < 0
+        or max_redirects > MAX_REDIRECTS
     ):
-        raise ValueError("Fetch limits must be positive and redirect count non-negative.")
+        raise ValueError("Fetch limits exceed the approved bounds.")
 
     if not isinstance(budget, SourceFetchBudget):
         raise ValueError("A shared SourceFetchBudget is required.")
