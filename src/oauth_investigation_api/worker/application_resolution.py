@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 import json
 import re
 import time
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
+import inspect
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -238,7 +239,10 @@ class ApplicationResolutionStage:
         self,
         repository: WorkerLeaseRepository,
         *,
-        identity_verifier: Callable[[dict[str, Any]], VerifiedApplicationIdentity | None] | None = None,
+        identity_verifier: Callable[
+            [dict[str, Any]],
+            VerifiedApplicationIdentity | Awaitable[VerifiedApplicationIdentity | None] | None,
+        ] | None = None,
         fetcher: Callable[..., Any] = fetch_https_url,
     ) -> None:
         self.repository = repository
@@ -303,7 +307,7 @@ class ApplicationResolutionStage:
         verified_identity = None
         if self.identity_verifier is not None:
             verified_identity = self.identity_verifier(verifier_context)
-            if asyncio.iscoroutine(verified_identity) or hasattr(verified_identity, "__await__"):
+            if inspect.isawaitable(verified_identity):
                 verified_identity = await verified_identity
             if verified_identity is not None and not isinstance(
                 verified_identity, VerifiedApplicationIdentity
