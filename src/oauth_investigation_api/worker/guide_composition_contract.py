@@ -197,3 +197,75 @@ class GuideCompositionInput(ContractModel):
 def _quote_is_present(quote: str, excerpt: str) -> bool:
     """Match the same whitespace-normalized quotation rule as Stage 4."""
     return " ".join(quote.split()) in " ".join(excerpt.split())
+
+
+def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
+    """Map the actual Stage 3 contract to the frozen Guide JSON vocabulary.
+
+    This mapping is intentionally conservative: ambiguity never becomes a
+    positive or negative compatibility claim.
+    """
+    if stage.stage_name != "managed_oauth_lookup":
+        raise ValueError("managed OAuth mapping requires the Stage 3 artifact")
+    output = stage.output_json
+    if output.get("contract_version") != "managed_oauth_lookup.output.v1":
+        return {
+            "lookup_status": "error",
+            "availability": "unknown",
+            "toolkit_slug": None,
+            "toolkit_name": None,
+            "auth_scheme": None,
+            "custom_oauth_app_required": "unknown",
+            "scenario_compatibility": "unknown",
+            "configuration_reference": None,
+            "limitations": ["Managed OAuth lookup output is missing or has an unsupported contract version."],
+        }
+
+    raw_status = output.get("lookup_status")
+    if stage.status in {"blocked", "failed"}:
+        lookup_status = "error"
+    elif raw_status == "supported":
+        lookup_status = "found"
+    elif raw_status == "unsupported":
+        lookup_status = "not_found"
+    elif raw_status == "ambiguous":
+        lookup_status = "partial"
+    else:
+        lookup_status = "error"
+
+    toolkit = output.get("toolkit")
+    toolkit = toolkit if isinstance(toolkit, dict) else {}
+    schemes = toolkit.get("managed_auth_schemes")
+    schemes = schemes if isinstance(schemes, list) else []
+    oauth2 = any(isinstance(value, str) and value.lower() == "oauth2" for value in schemes)
+
+    if lookup_status == "found" and oauth2:
+        availability = "available"
+        custom_required = "not_required"
+        auth_scheme = "oauth2"
+    elif lookup_status == "not_found":
+        availability = "unavailable"
+        custom_required = "required"
+        auth_scheme = None
+    else:
+        availability = "unknown"
+        custom_required = "unknown"
+        auth_scheme = "oauth2" if oauth2 else None
+
+    limitations = output.get("limitations")
+    if not isinstance(limitations, list) or any(not isinstance(item, str) for item in limitations):
+        limitations = ["Managed OAuth lookup returned malformed limitations."]
+    if lookup_status in {"partial", "error"} and not limitations:
+        limitations = ["Managed OAuth availability could not be conclusively established."]
+
+    return {
+        "lookup_status": lookup_status,
+        "availability": availability,
+        "toolkit_slug": toolkit.get("slug") if isinstance(toolkit.get("slug"), str) else None,
+        "toolkit_name": toolkit.get("name") if isinstance(toolkit.get("name"), str) else None,
+        "auth_scheme": auth_scheme,
+        "custom_oauth_app_required": custom_required,
+        "scenario_compatibility": "unknown",
+        "configuration_reference": None,
+        "limitations": limitations,
+    }
