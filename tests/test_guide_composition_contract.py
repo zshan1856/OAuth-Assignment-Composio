@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -233,6 +235,18 @@ class FrozenGuideSchemaRulesTests(unittest.TestCase):
             {"type": "object"},
         )
         self.assertNotIn("additionalProperties", result["properties"]["evidence_summary"]["items"])
+
+
+    def test_committed_frozen_schema_artifact_is_root_strict_only(self):
+        schema_path = Path(__file__).parents[1] / "docs" / "schemas" / "oauth-guide-1.0.schema.json"
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        result = apply_frozen_guide_schema_rules(schema)
+        self.assertEqual(len(result["properties"]), 18)
+        self.assertIs(result["additionalProperties"], False)
+        self.assertEqual(
+            result["properties"]["evidence_summary"]["items"]["properties"]["applicability"],
+            {"type": "object"},
+        )
 
     def test_missing_or_extra_root_property_rejected(self):
         schema = {
