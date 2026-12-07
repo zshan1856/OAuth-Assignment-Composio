@@ -23,6 +23,7 @@ VERIFIED_DOMAIN_RELATIONSHIPS = frozenset(
     {
         "official_product_domain",
         "official_canonical_host",
+        "officially_linked_developer_documentation",
     }
 )
 
