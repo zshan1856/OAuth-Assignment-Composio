@@ -290,6 +290,8 @@ class OpenAIStructuredComposer:
 
         if body.get("status") == "incomplete":
             raise OpenAIStructuredGenerationError("provider_output_incomplete")
+        if body.get("status") != "completed":
+            raise OpenAIStructuredGenerationError("provider_output_invalid")
         output = body.get("output")
         if not isinstance(output, list):
             raise OpenAIStructuredGenerationError("provider_output_missing")
