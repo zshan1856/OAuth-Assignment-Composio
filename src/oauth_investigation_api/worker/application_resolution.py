@@ -963,7 +963,7 @@ class ApplicationResolutionStage:
 
         existing = connection.execute(
             """
-            SELECT id,canonical_domain,identity_key,metadata
+            SELECT id,canonical_name,canonical_domain,identity_key,aliases,metadata
             FROM private.oauth_applications
             WHERE identity_key=%s
             FOR UPDATE
@@ -972,13 +972,28 @@ class ApplicationResolutionStage:
         ).fetchone()
         if existing is None:
             raise ApplicationResolutionError("Canonical identity uniqueness conflict could not be reloaded.")
-        existing_metadata = _json_object(existing[3])
+        existing_aliases = existing[4] if isinstance(existing[4], list) else []
+        same_product_name = (
+            normalize_application_name(existing[1]) == normalize_application_name(identity.canonical_name)
+            or any(
+                isinstance(alias, str)
+                and normalize_application_name(alias) == normalize_application_name(identity.canonical_name)
+                for alias in existing_aliases
+            )
+            or any(
+                isinstance(alias, str)
+                and normalize_application_name(alias) == normalize_application_name(existing[1])
+                for alias in identity.aliases
+            )
+        )
+        existing_metadata = _json_object(existing[5])
         existing_decision = resolve_official_domain(
             _identity_evidence_from_metadata(existing_metadata.get("identity_evidence"))
         )
         if (
-            existing[1] == decision.canonical_domain
-            and existing[2] == decision.identity_key
+            same_product_name
+            and existing[2] == decision.canonical_domain
+            and existing[3] == decision.identity_key
             and existing_metadata.get("identity_policy_version") == IDENTITY_POLICY
             and existing_decision.status == "resolved"
             and existing_decision.canonical_domain == decision.canonical_domain
