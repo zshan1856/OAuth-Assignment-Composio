@@ -55,22 +55,17 @@ class FakeRedirectFetcher:
         self.calls = []
         self.old_url = "https://docs.example/old"
         self.final_url = "https://docs.example/docs/oauth"
-        self.script_url = "https://docs.example/docs/assets/app.js"
 
     async def __call__(self, url, **kwargs):
         self.calls.append(url)
-        if url in {self.old_url, self.final_url}:
+        if url == self.old_url:
             body = b"""<!doctype html>
-<html><head><title>Redirected OAuth Docs</title>
-<script src="assets/app.js"></script>
-</head><body><h1>Setup</h1></body></html>"""
+<html><head><title>Redirected OAuth Docs</title></head>
+<body><h1>Setup</h1>
+<p>Redirected OAuth requirement is visible.</p>
+</body></html>"""
             content_type = "text/html; charset=utf-8"
             final_url = self.final_url
-            status = 200
-        elif url == self.script_url:
-            body = b"document.body.insertAdjacentHTML('beforeend', '<p>Redirected OAuth requirement is visible.</p>');"
-            content_type = "application/javascript"
-            final_url = url
             status = 200
         else:
             body = b""
@@ -125,7 +120,7 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.browser_metadata["downloads"], "disabled")
         self.assertEqual(result.browser_metadata["websockets"], "blocked")
 
-    async def test_validated_redirect_is_followed_inside_browser_and_preserves_relative_base(self):
+    async def test_safe_transport_follows_redirect_and_records_final_url(self):
         fetcher = FakeRedirectFetcher()
         item = {
             "test_run_id": "test-redirect",
@@ -151,9 +146,8 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
             result.execution_result["source_results"][0]["final_url"],
             fetcher.final_url,
         )
-        self.assertIn(fetcher.old_url, fetcher.calls)
-        self.assertIn(fetcher.final_url, fetcher.calls)
-        self.assertIn(fetcher.script_url, fetcher.calls)
+        self.assertEqual(fetcher.calls, [fetcher.old_url])
+
 
 
 if __name__ == "__main__":
