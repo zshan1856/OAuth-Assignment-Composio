@@ -14,6 +14,7 @@ import dns.resolver
 from oauth_investigation_api.worker.safe_http import (
     MAX_REDIRECTS,
     PinnedPublicResolver,
+    SourceFetchBudget,
     WorkerFetchError,
     fetch_https_url,
 )
@@ -321,6 +322,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         with patcher:
             result = await fetch_https_url(
                 "https://example.com/docs",
+                budget=SourceFetchBudget(),
                 resolver_factory=factory,
             )
 
@@ -381,6 +383,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/start",
+                    budget=SourceFetchBudget(),
                     resolver_factory=factory,
                 )
         self.assertEqual(caught.exception.reason_code, "non_public_address")
@@ -502,7 +505,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
                     "oauth_investigation_api.worker.safe_http.aiohttp.ClientSession"
                 ) as session:
                     with self.assertRaises(WorkerFetchError):
-                        await fetch_https_url(url)
+                        await fetch_https_url(url, budget=SourceFetchBudget())
                 session.assert_not_called()
 
     async def test_request_timeout_is_sanitized(self):
@@ -536,7 +539,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
                     "https://example.com/",
                     resolver_factory=factory,
                     per_request_timeout_seconds=0.005,
-                    source_fetch_budget_seconds=1,
+                    budget=SourceFetchBudget(total_seconds=1),
                 )
         self.assertEqual(caught.exception.reason_code, "request_timeout")
 
