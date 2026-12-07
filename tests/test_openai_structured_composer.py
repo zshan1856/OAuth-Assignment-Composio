@@ -153,6 +153,37 @@ class OpenAIStructuredComposerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.code, "provider_rate_limited")
         self.assertNotIn("secret-bearing", str(caught.exception))
 
+    async def test_incomplete_response_is_rejected(self):
+        async def request(*args):
+            return 200, {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [],
+            }
+
+        composer = OpenAIStructuredComposer(
+            api_key="test-secret", model="test-model", request=request
+        )
+        with self.assertRaises(OpenAIStructuredGenerationError) as caught:
+            await composer({"context": "safe"}, guide_composer_json_schema())
+        self.assertEqual(caught.exception.code, "provider_output_incomplete")
+
+    async def test_failed_response_is_not_treated_as_completed_output(self):
+        async def request(*args):
+            return 200, {
+                "status": "failed",
+                "error": {"message": "provider internal detail"},
+                "output": [],
+            }
+
+        composer = OpenAIStructuredComposer(
+            api_key="test-secret", model="test-model", request=request
+        )
+        with self.assertRaises(OpenAIStructuredGenerationError) as caught:
+            await composer({"context": "safe"}, guide_composer_json_schema())
+        self.assertEqual(caught.exception.code, "provider_output_invalid")
+        self.assertNotIn("provider internal detail", str(caught.exception))
+
     async def test_refusal_is_rejected(self):
         async def request(*args):
             return 200, {
