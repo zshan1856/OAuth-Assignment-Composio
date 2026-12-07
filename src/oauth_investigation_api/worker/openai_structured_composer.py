@@ -30,6 +30,13 @@ _ALLOWED_SCHEMA_KEYS = {
     "minLength", "maxLength", "pattern", "minItems", "maxItems",
 }
 
+# Formats accepted by the OpenAI Structured Outputs JSON Schema subset.
+# "uri" is intentionally handled as a plain string in the provider projection.
+_SUPPORTED_OPENAI_FORMATS = {
+    "date-time", "time", "date", "duration", "email", "hostname",
+    "ipv4", "ipv6", "uuid",
+}
+
 
 class OpenAIStructuredGenerationError(RuntimeError):
     """Stable, non-sensitive adapter failure code."""
@@ -47,6 +54,13 @@ def _strict_schema_node(node: Any) -> Any:
 
     result: dict[str, Any] = {}
     for key, value in node.items():
+        if key == "format" and value not in _SUPPORTED_OPENAI_FORMATS:
+            if value == "uri":
+                # Structured Outputs does not support JSON Schema's "uri"
+                # format. Keep the field as a string in the provider schema;
+                # the unchanged Guide/Pydantic contract validates the URL.
+                continue
+            raise OpenAIStructuredGenerationError("unsupported_schema_format")
         if key not in _ALLOWED_SCHEMA_KEYS:
             continue
         if key in {"properties", "$defs"}:
