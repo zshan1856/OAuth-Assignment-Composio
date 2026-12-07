@@ -187,6 +187,16 @@ class TestPlanningPostgresTests(unittest.IsolatedAsyncioTestCase):
                     "canonical_name": "Example App",
                     "canonical_domain": domain,
                 },
+                "sources": [{
+                    "source_id": str(source_id),
+                    "url": source_url,
+                    "title": "OAuth setup",
+                    "category": "oauth_setup",
+                    "authority": "official",
+                    "retrieval_status": "retrieved",
+                    "content_hash": "b" * 64,
+                    "excerpt_truncated": False,
+                }],
                 "claims": [{
                     "claim_id": str(claim_id),
                     "claim_key": "oauth_flow.authorization_code",
