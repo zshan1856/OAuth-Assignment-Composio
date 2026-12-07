@@ -8,7 +8,7 @@ The Phase 2.7.1 implementation is governed by the user-frozen Guide JSON Contrac
 
 `58ca81d15eb4996ba37824d683e3ddce8b1e84d658b7a4f65fdcb8e94828c2d9`
 
-The supplied artifact does not yet encode the final root-only `additionalProperties: false` decision. `apply_frozen_guide_schema_rules` applies that exact root-level correction after checking the ordered 18-property inventory and required list. It does not close nested objects. In particular, `evidence_summary[].applicability` must remain exactly an open `{"type":"object"}`.
+The supplied artifact did not yet encode the final root-only `additionalProperties: false` decision. The repository now contains the corrected, versioned artifact at `docs/schemas/oauth-guide-1.0.schema.json`. `apply_frozen_guide_schema_rules` also checks the 18-property inventory and required list and applies the root-only correction when needed. It does not close nested objects. In particular, `evidence_summary[].applicability` remains exactly an open `{"type":"object"}`.
 
 No other nested strictness is introduced by this phase.
 
