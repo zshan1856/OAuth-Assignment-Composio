@@ -8,7 +8,7 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 ## Data authority and reconciliation
 
-- `GuideCompositionInput` is the trusted, typed snapshot boundary from Phase 2.7.1.
+- `load_guide_composition_input` reads the run, application identity, scenario input, latest attempt for each of the six upstream stages, and normalized source/claim/test rows using the current worker lease in one short transaction. It uses only existing tables and performs no writes.\n- `GuideCompositionInput` is the trusted, typed snapshot boundary from Phase 2.7.1.
 - The six upstream stage artifacts and normalized source, evidence-claim, and test rows must reconcile before composition.
 - Normalized database rows are authoritative for source, claim, and test identities and persisted values. Stage outputs are used to verify ownership, provenance, and consistency, not to overwrite normalized records.
 - Stage 3 managed OAuth status is mapped deterministically through `map_managed_oauth`; ambiguity and failure remain unknown rather than being promoted to a positive or negative claim.
@@ -31,11 +31,11 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 
 ## Acceptance criteria
 
-1. A mismatched or incomplete Stage 1–6 snapshot is rejected before model generation.
-2. The composer receives only a bounded JSON-safe trusted context and the composer-only schema.
-3. Composer output cannot supply backend-owned root sections.
-4. Backend-owned sections derive only from the validated snapshot.
-5. Planned and executed test records are represented separately and accurately.
-6. The merged document validates against the frozen Guide JSON schema.
-7. Stage 7 persistence updates only the existing stage-run `output_json` under the current lease and appends the matching terminal lifecycle event.
-8. No guide version is published.
+1. The repository loader selects the latest attempt per upstream stage and rejects missing, non-terminal, malformed, or cross-run data.\n2. A mismatched or incomplete Stage 1–6 snapshot is rejected before model generation.
+3. The composer receives only a bounded JSON-safe trusted context and the composer-only schema.
+4. Composer output cannot supply backend-owned root sections.
+5. Backend-owned sections derive only from the validated snapshot.
+6. Planned and executed test records are represented separately and accurately.
+7. The merged document validates against the frozen Guide JSON schema.
+8. Stage 7 persistence updates only the existing stage-run `output_json` under the current lease and appends the matching terminal lifecycle event.
+9. No guide version is published.
