@@ -589,10 +589,9 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WorkerFetchError) as caught:
                 await fetch_https_url(
                     "https://example.com/",
-                    budget=SourceFetchBudget(),
+                    budget=SourceFetchBudget(total_seconds=1),
                     resolver_factory=factory,
                     per_request_timeout_seconds=0.005,
-                    budget=SourceFetchBudget(total_seconds=1),
                 )
         self.assertEqual(caught.exception.reason_code, "request_timeout")
 
