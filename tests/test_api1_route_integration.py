@@ -2,6 +2,8 @@
 
 import os
 import unittest
+
+import psycopg
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -143,6 +145,28 @@ class Api1RouteIntegrationTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 422)
         repository.assert_not_called()
+
+    def test_database_connection_failure_returns_sanitized_503(self):
+        class FailingRepository:
+            def create_investigation(self, *args, **kwargs):
+                raise psycopg.OperationalError("private-host and secret DSN")
+
+        with patch(
+            "oauth_investigation_api.api1_router.Api1Repository",
+            return_value=FailingRepository(),
+        ):
+            response = self.client.post(
+                "/api/v1/investigations",
+                headers={"Idempotency-Key": "request-005"},
+                json={"application_input": "Notion"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "service_unavailable")
+        self.assertTrue(response.json()["error"]["retryable"])
+        self.assertIsNone(response.json()["error"]["details"])
+        self.assertNotIn("private-host", response.text)
+        self.assertNotIn("secret DSN", response.text)
 
 
 if __name__ == "__main__":
