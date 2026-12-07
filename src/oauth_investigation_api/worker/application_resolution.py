@@ -37,6 +37,7 @@ PRODUCER = {
     "producer_version": "1.0",
 }
 _NAME_SPACE = re.compile(r"\s+")
+_AUTO_IDENTITY_VERIFIER = object()
 
 
 class ApplicationResolutionError(RuntimeError):
