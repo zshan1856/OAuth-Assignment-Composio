@@ -154,8 +154,9 @@ class Api1Repository:
                 "trace_id": str(trace_id),
                 "stage_run_id": None,
                 "parent_event_id": None,
-                # oauth_append_event allocates the authoritative sequence.
-                "sequence_number": 0,
+                # The function requires transport sentinel 1, then allocates
+                # the authoritative persisted per-run sequence itself.
+                "sequence_number": 1,
                 "producer": {
                     "producer_type": "deterministic_service",
                     "producer_name": "oauth-investigation-api",
