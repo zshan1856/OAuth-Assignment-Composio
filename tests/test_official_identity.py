@@ -7,6 +7,7 @@ import unittest
 from oauth_investigation_api.worker.official_identity import (
     OfficialIdentityVerifier,
     OpenAIResponsesWebSearch,
+    OpenAIWebSearchError,
     SearchSource,
     _extract_search_sources,
     _parse_html,
@@ -125,6 +126,18 @@ class SearchSourceExtractionTests(unittest.TestCase):
         </script></head></html>"""
         page = _parse_html(body)
         self.assertEqual(page.jsonld_names, ("Verified App",))
+
+
+class OpenAIResponsesWebSearchConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_api_key_fails_with_a_sanitized_error(self):
+        searcher = OpenAIResponsesWebSearch("")
+        with self.assertRaisesRegex(OpenAIWebSearchError, "OPENAI_API_KEY is not configured"):
+            await searcher.search("Slack")
+
+    async def test_empty_application_query_is_rejected(self):
+        searcher = OpenAIResponsesWebSearch("synthetic-test-key")
+        with self.assertRaises(ValueError):
+            await searcher.search("   ")
 
 
 class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
