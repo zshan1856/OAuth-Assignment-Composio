@@ -348,7 +348,7 @@ class DocumentationDiscoveryStage:
                     source = await self._retrieve(
                         link.url, category_hint=link.category, relevance=link.relevance,
                         discovery_method="verified_developer_documentation_link", budget=budget,
-                        fallback_title=link.label,
+                        trusted_host=trusted_host, fallback_title=link.label,
                     )
                     sources.append(source)
         except WorkerFetchError:
@@ -383,6 +383,7 @@ class DocumentationDiscoveryStage:
         relevance: str,
         discovery_method: str,
         budget: SourceFetchBudget,
+        trusted_host: str,
         fallback_title: str | None = None,
     ) -> _RetrievedSource:
         source_id = uuid4()
@@ -392,6 +393,19 @@ class DocumentationDiscoveryStage:
             return _RetrievedSource(
                 source_id, url, fallback_title or url, category_hint or "developer_overview",
                 relevance, "inaccessible", None, None, None, None, None, None, discovery_method,
+            )
+
+        try:
+            final_url = urlsplit(response.final_url)
+            final_host = (final_url.hostname or "").lower().rstrip(".")
+        except ValueError:
+            final_host = ""
+            final_url = urlsplit("https://invalid.invalid/")
+        if final_url.scheme != "https" or final_host != trusted_host:
+            return _RetrievedSource(
+                source_id, url, fallback_title or url, category_hint or "developer_overview",
+                relevance, "failed", response.status_code,
+                response.headers.get("content-type"), None, None, None, None, discovery_method,
             )
 
         content_type = response.headers.get("content-type")
