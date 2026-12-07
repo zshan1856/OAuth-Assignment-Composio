@@ -129,10 +129,12 @@ class IdentitySmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["identity"])
 
     async def test_invalid_searcher_result_is_rejected(self):
-        searcher = FakeSearcher([])
-        searcher.search = lambda _name: []
+        class InvalidSearcher:
+            async def search(self, _name):
+                return []
+
         with self.assertRaisesRegex(OpenAIWebSearchError, "invalid source collection"):
-            await run_identity_smoke("Smoke Test App", searcher=searcher)
+            await run_identity_smoke("Smoke Test App", searcher=InvalidSearcher())
 
 
 if __name__ == "__main__":
