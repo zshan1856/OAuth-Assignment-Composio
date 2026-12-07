@@ -14,7 +14,7 @@ import ipaddress
 import math
 import socket
 from typing import Any, Callable
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import aiohttp
 import dns.asyncresolver
@@ -31,6 +31,12 @@ PER_REQUEST_TIMEOUT_SECONDS = 15.0
 SOURCE_FETCH_BUDGET_SECONDS = 60.0
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 MAX_REDIRECTS = 5
+_SENSITIVE_REDIRECT_QUERY_KEYS = frozenset({
+    "access_token", "refresh_token", "id_token", "token", "code",
+    "client_secret", "secret", "password", "api_key", "apikey",
+    "authorization", "signature", "sig", "key", "access_key",
+    "state", "nonce", "assertion", "jwt",
+})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _SAFE_RESPONSE_HEADERS = frozenset(
     {"content-type", "content-length", "content-encoding", "last-modified", "etag"}
@@ -231,6 +237,8 @@ def _normalize_redirect_target(
     current_url: str,
     location: str,
     allowed_redirect_hosts: frozenset[str] | None,
+    *,
+    reject_sensitive_query: bool = False,
 ) -> str:
     """Normalize a redirect and enforce any caller-supplied host boundary before fetch."""
     try:
@@ -242,6 +250,11 @@ def _normalize_redirect_target(
         redirect_host = (urlsplit(normalized_target).hostname or "").lower().rstrip(".")
         if redirect_host not in allowed_redirect_hosts:
             raise WorkerFetchError("redirect_host_not_allowed")
+    if reject_sensitive_query and any(
+        key.strip().casefold() in _SENSITIVE_REDIRECT_QUERY_KEYS
+        for key, _ in parse_qsl(urlsplit(normalized_target).query, keep_blank_values=True)
+    ):
+        raise WorkerFetchError("redirect_sensitive_query_rejected")
     return normalized_target
 
 
@@ -262,13 +275,15 @@ async def fetch_https_url(
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     max_redirects: int = MAX_REDIRECTS,
     allowed_redirect_hosts: frozenset[str] | set[str] | None = None,
+    reject_sensitive_redirect_queries: bool = False,
 ) -> WorkerFetchResult:
     """Fetch an explicit HTTPS URL with a fresh validated pin for every hop.
 
     Automatic redirects, environment proxies, cookies, caller-supplied
     credentials, DNS caching, connection reuse and response decompression are
     disabled. Each redirect is normalized and independently resolved by the
-    custom connector resolver before its new TCP connection. The caller must
+    custom connector resolver before its new TCP connection. Callers may opt
+    into rejecting sensitive query keys on redirect targets. The caller must
     reuse one SourceFetchBudget for all URLs in the same source-fetch stage.
     """
     if (
@@ -279,6 +294,7 @@ async def fetch_https_url(
         or max_response_bytes > MAX_RESPONSE_BYTES
         or max_redirects < 0
         or max_redirects > MAX_REDIRECTS
+        or not isinstance(reject_sensitive_redirect_queries, bool)
     ):
         raise ValueError("Fetch limits exceed the approved bounds.")
 
@@ -348,7 +364,10 @@ async def fetch_https_url(
                                 # Normalize and enforce the optional host boundary before
                                 # the next request can contact the redirect destination.
                                 current_url = _normalize_redirect_target(
-                                    current_url, location, redirect_host_allowlist
+                                    current_url,
+                                    location,
+                                    redirect_host_allowlist,
+                                    reject_sensitive_query=reject_sensitive_redirect_queries,
                                 )
                                 redirects_followed += 1
                                 continue
