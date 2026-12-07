@@ -521,7 +521,7 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
             {"A": ["8.8.8.8"], "AAAA": []},
             {"A": ["1.1.1.1"], "AAAA": []},
         ])
-        budget = SourceFetchBudget(total_seconds=0.05)
+        budget = SourceFetchBudget(total_seconds=0.2)
 
         async def run_one(url, delay):
             class DelayedSession(FakeSession):
@@ -551,13 +551,13 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
                     url,
                     budget=budget,
                     resolver_factory=factory,
-                    per_request_timeout_seconds=0.2,
+                    per_request_timeout_seconds=0.5,
                 )
 
-        first = await run_one("https://first.example/", 0.015)
+        first = await run_one("https://first.example/", 0.02)
         self.assertEqual(first.body, b"ok")
         with self.assertRaises(WorkerFetchError) as caught:
-            await run_one("https://second.example/", 0.04)
+            await run_one("https://second.example/", 0.25)
         self.assertEqual(caught.exception.reason_code, "source_fetch_budget_exceeded")
 
     async def test_request_timeout_is_sanitized(self):
