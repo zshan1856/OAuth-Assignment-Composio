@@ -50,10 +50,6 @@ class FakePinnedFetcher:
         )
 
 
-@unittest.skipUnless(
-    os.environ.get("RUN_PLAYWRIGHT_BROWSER_TESTS") == "1",
-    "Real Chromium integration is run by the dedicated browser workflow.",
-)
 class FakeRedirectFetcher:
     def __init__(self):
         self.calls = []
@@ -91,6 +87,10 @@ class FakeRedirectFetcher:
         )
 
 
+@unittest.skipUnless(
+    os.environ.get("RUN_PLAYWRIGHT_BROWSER_TESTS") == "1",
+    "Real Chromium integration is enabled in the PostgreSQL 17 CI workflow.",
+)
 class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
     async def test_browser_renders_approved_page_and_blocks_external_or_write_requests(self):
         fetcher = FakePinnedFetcher()
@@ -125,7 +125,6 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.browser_metadata["downloads"], "disabled")
         self.assertEqual(result.browser_metadata["websockets"], "blocked")
 
-
     async def test_validated_redirect_is_followed_inside_browser_and_preserves_relative_base(self):
         fetcher = FakeRedirectFetcher()
         item = {
@@ -155,6 +154,7 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(fetcher.old_url, fetcher.calls)
         self.assertIn(fetcher.final_url, fetcher.calls)
         self.assertIn(fetcher.script_url, fetcher.calls)
+
 
 if __name__ == "__main__":
     unittest.main()
