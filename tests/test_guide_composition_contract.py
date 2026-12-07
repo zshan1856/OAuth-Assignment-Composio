@@ -36,7 +36,7 @@ class GuideCompositionInputContractTests(unittest.TestCase):
             {"run_id": str(run_id), "stage_name": "managed_oauth_lookup", "stage_run_id": str(managed_stage_id), "attempt_number": 1, "status": "completed", "output_json": {}},
             {"run_id": str(run_id), "stage_name": "evidence_extraction", "stage_run_id": str(evidence_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "evidence_extraction.output.v1", "extraction_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "claims": [{"claim_id": str(claim_id), "claim_key": "oauth_flow.authorization_code", "claim_text": excerpt, "evidence_level": "official_documentation", "confidence": "high", "verification": "verified", "source_refs": [{"source_id": str(source_id), "source_url": "https://developer.example.com/oauth", "source_title": "OAuth docs", "content_hash": "a" * 64, "quote": excerpt, "location": "OAuth setup", "support_type": "direct"}]}]}},
             {"run_id": str(run_id), "stage_name": "test_planning", "stage_run_id": str(planning_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "test_planning.output.v1", "planning_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "evidence_extraction": {"stage_run_id": str(evidence_stage_id), "contract_version": "evidence_extraction.output.v1"}, "tests": [{"test_run_id": str(test_id), "test_name": "Check docs", "test_type": "documentation_verification", "plan": {"execution_owner": "agent"}}]}},
-            {"run_id": str(run_id), "stage_name": "browser_execution", "stage_run_id": str(browser_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "browser_execution.output.v1", "execution_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "test_planning": {"stage_run_id": str(planning_stage_id), "contract_version": "test_planning.output.v1"}, "tests": [{"test_run_id": str(test_id), "status": "completed"}]}},
+            {"run_id": str(run_id), "stage_name": "browser_execution", "stage_run_id": str(browser_stage_id), "attempt_number": 1, "status": "completed", "output_json": {"contract_version": "browser_execution.output.v1", "execution_status": "completed", "application": {"application_id": str(app_id), "canonical_name": "Example", "canonical_domain": "example.com"}, "test_planning": {"stage_run_id": str(planning_stage_id), "contract_version": "test_planning.output.v1"}, "tests": [{"test_run_id": str(test_id), "test_name": "Check docs", "test_type": "documentation_verification", "status": "completed", "execution_result": {"outcome": "passed"}, "assertions": [], "artifacts": [], "browser_metadata": {}}]}},
         ]
         return {
             "investigation_id": str(investigation_id),
@@ -136,6 +136,24 @@ class GuideCompositionInputContractTests(unittest.TestCase):
     def test_claim_cannot_cite_non_official_or_unretrieved_source(self):
         value = self.snapshot()
         value["sources"][0]["source_authority"] = "community"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_test_stage_run_id_is_required(self):
+        value = self.snapshot()
+        value["tests"][0]["stage_run_id"] = None
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_browser_execution_payload_must_match_normalized_test_row(self):
+        value = self.snapshot()
+        value["stages"][5]["output_json"]["tests"][0]["execution_result"] = {"outcome": "tampered"}
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_browser_execution_assertions_must_match_normalized_test_row(self):
+        value = self.snapshot()
+        value["stages"][5]["output_json"]["tests"][0]["assertions"] = [{"status": "passed"}]
         with self.assertRaises(ValidationError):
             GuideCompositionInput.model_validate(value)
 
