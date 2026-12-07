@@ -4,7 +4,7 @@ Status: **Phase 2.3 implementation candidate**. This document specifies the impl
 
 ## 1. Responsibility
 
-The stage begins only after Application Resolution has linked an application with verified `domain.v1` identity evidence.
+The stage begins only after Application Resolution has linked an application with verified `domain.v1` identity evidence. Before any Composio request, it revalidates the persisted evidence records using the same deterministic domain-resolution policy and checks that the resolved domain and identity key match the canonical application row.
 
 It:
 
@@ -12,7 +12,7 @@ It:
 2. Searches Composio's authenticated v3.1 toolkit directory.
 3. Treats search results as candidates only; toolkit names and slugs are not identity proof.
 4. Selects a candidate only when both its normalized display name and its `meta.app_url` hostname exactly match the resolved application, with no conflicting candidate or truncated result set.
-5. Retrieves the selected toolkit by slug and rechecks the slug and official application URL.
+5. Retrieves the selected toolkit by slug and rechecks the slug, normalized display name and official application URL.
 6. Reads `composio_managed_auth_schemes` to determine whether `oauth2` is managed by Composio.
 7. Captures a redacted allowlist of managed-app configuration identifiers, modes, default flags and available scopes.
 8. Persists a versioned stage result, official source records and existing lifecycle events.
