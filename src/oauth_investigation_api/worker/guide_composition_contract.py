@@ -136,6 +136,14 @@ class GuideCompositionInput(ContractModel):
         if len(test_by_id) != len(self.tests):
             raise ValueError("duplicate test run id")
 
+        _reconcile_stage_claims(stages_by_name["evidence_extraction"].output_json, claim_by_id)
+        _reconcile_stage_tests(
+            stages_by_name["test_planning"].output_json,
+            stages_by_name["browser_execution"].output_json,
+            test_by_id,
+            claim_by_id,
+        )
+
         for claim in self.claims:
             if claim.test_run_id is not None and str(claim.test_run_id) not in test_by_id:
                 raise ValueError(f"claim {claim.id} references a missing test run")
@@ -275,3 +283,83 @@ def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
         "configuration_reference": None,
         "limitations": limitations,
     }
+
+
+
+def _reconcile_stage_claims(
+    evidence_output: dict[str, Any],
+    claims_by_id: dict[str, EvidenceClaimRecord],
+) -> None:
+    raw_claims = evidence_output.get("claims")
+    if not isinstance(raw_claims, list):
+        raise ValueError("evidence_extraction claims must be an array")
+    stage_claims: dict[str, dict[str, Any]] = {}
+    for item in raw_claims:
+        if not isinstance(item, dict) or not isinstance(item.get("claim_id"), str):
+            raise ValueError("evidence_extraction contains a malformed persisted claim")
+        claim_id = item["claim_id"]
+        if claim_id in stage_claims:
+            raise ValueError("evidence_extraction contains duplicate claim ids")
+        stage_claims[claim_id] = item
+    if set(stage_claims) != set(claims_by_id):
+        raise ValueError("evidence_extraction claims do not reconcile with normalized claim rows")
+    for claim_id, claim in claims_by_id.items():
+        item = stage_claims[claim_id]
+        if any(item.get(key) != getattr(claim, key) for key in (
+            "claim_key", "claim_text", "evidence_level", "confidence", "verification"
+        )):
+            raise ValueError(f"claim {claim_id} differs between stage output and normalized row")
+        refs = item.get("source_refs")
+        if not isinstance(refs, list) or len(refs) != len(claim.source_refs):
+            raise ValueError(f"claim {claim_id} source references do not reconcile")
+        for raw, persisted in zip(refs, claim.source_refs, strict=True):
+            for key in ("source_id", "source_url", "content_hash", "quote", "location", "support_type"):
+                expected = getattr(persisted, key)
+                if raw.get(key) != (str(expected) if key == "source_id" and expected is not None else expected):
+                    raise ValueError(f"claim {claim_id} source reference differs from normalized row")
+
+
+def _reconcile_stage_tests(
+    planning_output: dict[str, Any],
+    browser_output: dict[str, Any],
+    tests_by_id: dict[str, BrowserTestRecord],
+    claims_by_id: dict[str, EvidenceClaimRecord],
+) -> None:
+    raw_plans = planning_output.get("tests")
+    if not isinstance(raw_plans, list):
+        raise ValueError("test_planning tests must be an array")
+    plans: dict[str, dict[str, Any]] = {}
+    for item in raw_plans:
+        if not isinstance(item, dict) or not isinstance(item.get("test_run_id"), str):
+            raise ValueError("test_planning contains a malformed test plan")
+        key = item["test_run_id"]
+        if key in plans:
+            raise ValueError("test_planning contains duplicate test run ids")
+        plans[key] = item
+    if set(plans) != set(tests_by_id):
+        raise ValueError("test_planning plans do not reconcile with normalized test rows")
+    for key, test in tests_by_id.items():
+        item = plans[key]
+        if item.get("test_name") != test.test_name or item.get("test_type") != test.test_type or item.get("plan") != test.test_plan:
+            raise ValueError(f"test {key} differs between plan output and normalized row")
+        plan = item.get("plan")
+        if not isinstance(plan, dict):
+            raise ValueError(f"test {key} plan is not an object")
+        refs = plan.get("source_claim_ids", [])
+        if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in claims_by_id for ref in refs):
+            raise ValueError(f"test {key} references an unknown evidence claim")
+
+    raw_results = browser_output.get("tests")
+    if not isinstance(raw_results, list):
+        raise ValueError("browser_execution tests must be an array")
+    seen: set[str] = set()
+    for item in raw_results:
+        if not isinstance(item, dict) or not isinstance(item.get("test_run_id"), str):
+            raise ValueError("browser_execution contains a malformed test result")
+        key = item["test_run_id"]
+        if key in seen:
+            raise ValueError("browser_execution contains duplicate test results")
+        seen.add(key)
+        test = tests_by_id.get(key)
+        if test is None or item.get("status") != test.status:
+            raise ValueError(f"browser_execution result {key} does not reconcile with normalized test row")
