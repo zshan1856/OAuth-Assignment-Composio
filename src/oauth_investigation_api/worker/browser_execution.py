@@ -689,6 +689,7 @@ class BrowserExecutionStage:
             planning_stage_id = UUID(str(planning[0])) if planning else None
             input_error = None
             planning_output: dict[str, Any] = {}
+            evidence_stage_id: UUID | None = None
             if not planning:
                 input_error = "test_planning_output_missing"
             else:
@@ -709,17 +710,20 @@ class BrowserExecutionStage:
                 ):
                     input_error = "test_planning_application_mismatch"
                 evidence_ref = planning_output.get("evidence_extraction")
-                evidence_stage_id = (
+                raw_evidence_stage_id = (
                     evidence_ref.get("stage_run_id")
                     if isinstance(evidence_ref, dict) else None
                 )
                 if input_error is None and (
-                    not isinstance(evidence_stage_id, str)
+                    not isinstance(raw_evidence_stage_id, str)
                     or evidence_ref.get("contract_version") != "evidence_extraction.output.v1"
                 ):
                     input_error = "test_planning_evidence_reference_invalid"
-                else:
-                    evidence_stage_id = None if not isinstance(evidence_stage_id, str) else evidence_stage_id
+                elif input_error is None:
+                    try:
+                        evidence_stage_id = UUID(raw_evidence_stage_id)
+                    except (TypeError, ValueError):
+                        input_error = "test_planning_evidence_reference_invalid"
 
             planning_tests = planning_output.get("tests", []) if isinstance(planning_output, dict) else []
             if not isinstance(planning_tests, list):
@@ -754,7 +758,7 @@ class BrowserExecutionStage:
                 FROM private.oauth_evidence_claims
                 WHERE investigation_id=%s AND run_id=%s AND stage_run_id=%s
                 """,
-                (investigation_id, lease.run_id, UUID(evidence_stage_id) if evidence_stage_id else UUID(int=0)),
+                (investigation_id, lease.run_id, evidence_stage_id or UUID(int=0)),
             ).fetchall()
             claim_source_rows: dict[str, list[dict[str, Any]]] = {}
             for claim_row in claim_rows:
@@ -904,7 +908,7 @@ class BrowserExecutionStage:
                     "canonical_name": canonical_name,
                     "canonical_domain": canonical_domain,
                     "test_planning_stage_run_id": str(planning_stage_id) if planning_stage_id else None,
-                    "evidence_extraction_stage_run_id": evidence_stage_id,
+                    "evidence_extraction_stage_run_id": str(evidence_stage_id) if evidence_stage_id else None,
                     "agent_test_ids": [item["test_run_id"] for item in valid_plans],
                     "human_tests_remain_human_only": True,
                     "execution_policy": {
