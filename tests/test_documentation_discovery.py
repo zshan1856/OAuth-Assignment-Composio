@@ -192,6 +192,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             "canonical_name": "Example",
             "canonical_domain": "example.test",
             "developer_url": ROOT,
+            "developer_url_verified": True,
             "investigation_id": lease.investigation_id,
             "execution_mode": "initial",
             "trace_id": uuid4(),
