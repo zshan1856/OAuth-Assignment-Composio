@@ -27,8 +27,7 @@ from pydantic.fields import FieldInfo
 
 
 SCHEMA_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "docs"
+    Path(__file__).resolve().parents[1]
     / "schemas"
     / "oauth-guide-1.0.schema.json"
 )
