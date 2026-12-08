@@ -202,7 +202,7 @@ class Api9Repository:
                 options=options,
             ) as connection:
                 if self._capability_hash is not None:
-                set_capability_context(connection, self._capability_hash, "workspace")
+                    set_capability_context(connection, self._capability_hash, "workspace")
                 role = connection.execute("SELECT session_user").fetchone()
                 if role != ("oauth_api",):
                     raise ReviewForbiddenError
