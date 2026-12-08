@@ -22,6 +22,10 @@ from ..api1_input_classification import classify_application_input
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
 from .safe_http import SourceFetchBudget, WorkerFetchError, fetch_https_url
+from .specialized_agent_contracts import (
+    validate_agent_envelope,
+    validate_documentation_assessment,
+)
 
 STAGE_NAME = "documentation_discovery"
 INPUT_CONTRACT = "documentation_discovery.input.v1"
@@ -348,10 +352,12 @@ class DocumentationDiscoveryStage:
         *,
         fetcher: Any = fetch_https_url,
         fetch_budget_seconds: float = 60.0,
+        agent_client: Any | None = None,
     ) -> None:
         self.repository = repository
         self.fetcher = fetcher
         self.fetch_budget_seconds = fetch_budget_seconds
+        self.agent_client = agent_client
 
     async def __call__(self, lease: WorkerLease) -> DocumentationDiscoveryExecution:
         return await self.execute(lease)
@@ -440,6 +446,58 @@ class DocumentationDiscoveryStage:
                 sources.append(self._failed_root(developer_url, "inaccessible"))
 
         output = self._build_output(snapshot, sources)
+        output["agent_assessment"] = {
+            "status": "not_configured",
+            "limitations": ["documentation_discovery_agent_not_configured"],
+        }
+        if self.agent_client is not None:
+            source_context = [
+                {
+                    "source_id": str(item.source_id),
+                    "url": item.url,
+                    "title": item.title,
+                    "category": item.category,
+                    "retrieval_status": item.retrieval_status,
+                    "excerpt": item.excerpt or "",
+                }
+                for item in sources
+            ]
+            try:
+                raw_agent = await self.agent_client("documentation_discovery", {
+                    "contract_version": "documentation_discovery.agent_input.v1",
+                    "application": {
+                        "name": snapshot["canonical_name"],
+                        "domain": snapshot["canonical_domain"],
+                    },
+                    "sources": source_context,
+                    "allowed_coverage_gaps": list(_COVERAGE_CATEGORIES),
+                })
+                envelope = validate_agent_envelope(
+                    raw_agent,
+                    contract_version="agent.output.v1",
+                    agent_name="documentation_discovery",
+                )
+                assessment = {
+                    "status": envelope.status,
+                    "limitations": list(envelope.limitations),
+                    "review_questions": list(envelope.review_questions),
+                }
+                if envelope.status in {"completed", "partial", "needs_review"}:
+                    proposal = validate_documentation_assessment(
+                        envelope.result,
+                        source_ids={item["source_id"] for item in source_context},
+                        allowed_gaps=set(_COVERAGE_CATEGORIES),
+                    )
+                    assessment["proposal"] = proposal.model_dump(mode="json")
+                output["agent_assessment"] = assessment
+            except Exception:
+                # Discovery remains bounded and deterministic; a failed advisory
+                # assessment cannot trigger additional crawling or source trust.
+                output["agent_assessment"] = {
+                    "status": "unavailable",
+                    "limitations": ["documentation_discovery_agent_output_invalid_or_unavailable"],
+                }
+
         await asyncio.to_thread(
             self._persist_result, lease, snapshot, stage_run_id, attempt_number,
             started_at, started_event_id, sources, output, blocked=False,
