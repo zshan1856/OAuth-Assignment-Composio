@@ -55,8 +55,12 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f db/migrations/003_oauth_assignment_phase1i6_1_3.sql 2>&1 | tee artifacts/migration-apply.log
       - name: Apply API 10 explicit resume migration
         run: psql -v ON_ERROR_STOP=1 -f db/migrations/004_oauth_assignment_api10_resume.sql 2>&1 | tee artifacts/api10-resume-migration.log
+      - name: Apply API 1 generated-ID grant migration
+        run: psql -v ON_ERROR_STOP=1 -f db/migrations/005_oauth_assignment_api1_generated_ids.sql 2>&1 | tee artifacts/api1-generated-id-migration.log
       - name: Assert migrated schema and security baseline
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/assert_migration.sql 2>&1 | tee artifacts/migration-assertions.log
+      - name: Run API 1 application identity database smoke tests
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/api1_application_identity_smoke.sql 2>&1 | tee artifacts/api1-application-identity-smoke.log
       - name: Run API 10 explicit resume database smoke tests
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/api10_resume_smoke.sql 2>&1 | tee artifacts/api10-resume-smoke.log
       - name: Run PostgreSQL function runtime smoke tests
@@ -67,6 +71,8 @@ jobs:
         run: bash tests/concurrency/api10_resume_race.sh 2>&1 | tee artifacts/api10-resume-race.log
       - name: Run Python contract and idempotency tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee artifacts/python-tests.log
+      - name: Execute API 1 generated-ID grant rollback candidate
+        run: psql -v ON_ERROR_STOP=1 -f db/rollback/005_oauth_assignment_api1_generated_ids_rollback.sql 2>&1 | tee artifacts/api1-generated-id-rollback.log
       - name: Execute API 10 resume rollback candidate
         run: psql -v ON_ERROR_STOP=1 -f db/rollback/004_oauth_assignment_api10_resume_rollback.sql 2>&1 | tee artifacts/api10-resume-rollback.log
       - name: Execute explicit Migration 003 rollback candidate
