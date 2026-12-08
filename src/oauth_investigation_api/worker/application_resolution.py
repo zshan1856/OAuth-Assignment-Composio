@@ -23,6 +23,10 @@ from ..identity_resolution import (
     resolve_official_domain,
 )
 from .lease import WorkerLease, WorkerLeaseRepository
+from .specialized_agent_contracts import (
+    validate_agent_envelope,
+    validate_application_resolution_proposal,
+)
 from .safe_http import SourceFetchBudget, WorkerFetchError, fetch_https_url
 
 
@@ -236,10 +240,12 @@ class ApplicationResolutionStage:
         *,
         identity_verifier: Callable[[dict[str, Any]], VerifiedApplicationIdentity | None] | None = None,
         fetcher: Callable[..., Any] = fetch_https_url,
+        agent_client: Callable[[str, dict[str, Any]], Any] | None = None,
     ) -> None:
         self.repository = repository
         self.identity_verifier = identity_verifier
         self.fetcher = fetcher
+        self.agent_client = agent_client
 
     async def __call__(self, lease: WorkerLease) -> None:
         await self.execute(lease)
@@ -263,6 +269,45 @@ class ApplicationResolutionStage:
                     fetch_target = review_classification.normalized_url
             except ValueError:
                 fetch_target = None
+        agent_assessment: dict[str, Any] = {
+            "status": "not_configured",
+            "limitations": ["application_resolver_agent_not_configured"],
+        }
+        if self.agent_client is not None:
+            try:
+                candidate_ids = {
+                    item["application_id"] for item in snapshot["candidate_applications"]
+                }
+                raw_agent = await self.agent_client("application_resolver", {
+                    "contract_version": "application_resolution.agent_input.v1",
+                    "submitted_input": snapshot["submitted_input"],
+                    "submitted_url": snapshot["submitted_url"],
+                    "scenario_input": snapshot["scenario_input"],
+                    "candidates": snapshot["candidate_applications"],
+                })
+                envelope = validate_agent_envelope(
+                    raw_agent,
+                    contract_version="agent.output.v1",
+                    agent_name="application_resolver",
+                )
+                agent_assessment = {
+                    "status": envelope.status,
+                    "limitations": list(envelope.limitations),
+                    "review_questions": list(envelope.review_questions),
+                }
+                if envelope.status in {"completed", "partial", "needs_review"}:
+                    proposal = validate_application_resolution_proposal(
+                        envelope.result, candidate_ids=candidate_ids
+                    )
+                    agent_assessment["proposal"] = proposal.model_dump(mode="json")
+            except Exception:
+                # The agent is advisory; a failed or invalid proposal cannot
+                # weaken deterministic identity verification or block review.
+                agent_assessment = {
+                    "status": "unavailable",
+                    "limitations": ["application_resolver_agent_output_invalid_or_unavailable"],
+                }
+
         fetch_observation: dict[str, Any] | None = None
         if fetch_target:
             try:
@@ -308,6 +353,7 @@ class ApplicationResolutionStage:
             snapshot,
             fetch_observation,
             verified_identity,
+            agent_assessment,
         )
 
     def _read_snapshot(self, lease: WorkerLease) -> dict[str, Any]:
@@ -415,6 +461,7 @@ class ApplicationResolutionStage:
         snapshot: dict[str, Any],
         fetch_observation: dict[str, Any] | None,
         verified_identity: VerifiedApplicationIdentity | None,
+        agent_assessment: dict[str, Any] | None = None,
     ) -> ResolutionExecution:
         started = time.monotonic()
         with self.repository.fenced_transaction(lease) as connection:
@@ -726,6 +773,7 @@ class ApplicationResolutionStage:
                     "identity_evidence": identity_evidence,
                     "resolution_reason": resolution_reason,
                     "review_id": None,
+                    "agent_assessment": agent_assessment or {"status": "not_configured"},
                 }
                 completed_at = _utc_now()
                 connection.execute(
@@ -826,6 +874,7 @@ class ApplicationResolutionStage:
             output = {
                 "contract_version": OUTPUT_CONTRACT,
                 "resolution_status": "needs_review",
+                "agent_assessment": agent_assessment or {"status": "not_configured"},
                 "resolution_method": None,
                 "application_id": None,
                 "identity_key": None,
