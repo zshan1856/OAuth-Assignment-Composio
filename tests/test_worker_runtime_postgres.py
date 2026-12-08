@@ -18,7 +18,11 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from oauth_investigation_api.worker.consumer import WorkerQueueConsumer
-from oauth_investigation_api.worker.lease import WorkerLease, WorkerLeaseRepository
+from oauth_investigation_api.worker.lease import (
+    WorkerLease,
+    WorkerLeaseProtocolError,
+    WorkerLeaseRepository,
+)
 from oauth_investigation_api.worker.lifecycle import run_worker_lifecycle
 from oauth_investigation_api.worker.supervisor import LeaseSupervisor
 
@@ -276,17 +280,20 @@ class WorkerRuntimePostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(new_lease.run_id), run_id)
         self.assertGreater(new_lease.lease_generation, old_lease.lease_generation)
 
-        with old_repository.fenced_transaction(old_lease) as connection:
-            stale_write = connection.execute(
-                """
-                UPDATE private.oauth_investigation_runs
-                SET updated_at = updated_at
-                WHERE id = %s
-                RETURNING id
-                """,
-                (old_lease.run_id,),
-            ).fetchone()
-        self.assertIsNone(stale_write)
+        # The repository rejects an expired/reassigned lease before yielding a
+        # transaction. This is stronger than allowing a no-op transaction and
+        # relying only on row-level security to reject the later write.
+        with self.assertRaises(WorkerLeaseProtocolError):
+            with old_repository.fenced_transaction(old_lease) as connection:
+                connection.execute(
+                    """
+                    UPDATE private.oauth_investigation_runs
+                    SET updated_at = updated_at
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (old_lease.run_id,),
+                ).fetchone()
 
         SyntheticRuntimeOperation(new_repository, new_worker_id).execute(new_lease)
 
