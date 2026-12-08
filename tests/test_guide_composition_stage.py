@@ -24,11 +24,9 @@ from test_guide_composition import draft, snapshot
 from test_guide_composition_models import SCHEMA_PATH, example_from_schema
 
 
-def valid_guide(run_id, provider="test_provider", model="test_model"):
+def valid_guide(run_id):
     guide = example_from_schema(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
     guide["metadata"]["investigation_run_id"] = str(run_id)
-    guide["metadata"]["provider"] = provider
-    guide["metadata"]["model"] = model
     return guide
 
 
@@ -196,9 +194,12 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         existing = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "provider": existing_guide["metadata"]["provider"],
-            "model": existing_guide["metadata"]["model"],
-            "generated_at": existing_guide["metadata"]["generated_at"],
+            "generation": {
+                "provider": "test_provider",
+                "model": "test_model",
+                "structured_output": "composer_only_schema",
+                "schema_version": "oauth-guide-1.0",
+            },
             "guide_json": existing_guide,
         }
         repository = FakeRepository(
@@ -318,9 +319,12 @@ class Stage7PersistenceTests(unittest.TestCase):
         output = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "provider": persisted_guide["metadata"]["provider"],
-            "model": persisted_guide["metadata"]["model"],
-            "generated_at": persisted_guide["metadata"]["generated_at"],
+            "generation": {
+                "provider": "test_provider",
+                "model": "test_model",
+                "structured_output": "composer_only_schema",
+                "schema_version": "oauth-guide-1.0",
+            },
             "guide_json": persisted_guide,
         }
 
