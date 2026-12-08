@@ -1,8 +1,8 @@
 """Worker command entry point.
 
-Only the controlled smoke mode is executable. The production consumer factory
-is wired to the nine-stage orchestrator but refuses to start until all agreed
-stage handlers are registered.
+The executable defaults to fail-closed. A controlled idle smoke mode remains
+available, while investigation execution requires an explicit environment
+opt-in and a fully configured nine-stage pipeline.
 """
 
 import asyncio
@@ -15,6 +15,7 @@ from .config import WorkerConfigurationError, WorkerSettings
 from .consumer import WorkerQueueConsumer
 from .lease import WorkerLeaseRepository
 from .lifecycle import run_worker_lifecycle
+from .openai_structured_composer import OpenAIStructuredComposer
 from .orchestrator import (
     InvestigationOrchestrator,
     StageHandler,
@@ -30,13 +31,11 @@ def build_production_consumer(
     later_stage_handlers: Mapping[str, StageHandler] | None = None,
     guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> WorkerQueueConsumer:
-    """Build the real queue-consumer path, failing before polling if incomplete.
+    """Build the real queue consumer, refusing incomplete stage registries.
 
-    Application Resolution, Documentation Discovery, Managed OAuth Lookup and
-    Evidence Extraction and Test Planning/Browser Execution are registered by
-    the canonical orchestrator builder. Stages 7–8 are registered when an
-    explicit composer is injected; Stage 9 must still be supplied before
-    this function can return a consumer. No queue claim occurs during construction.
+    Stages 1–6 are registered by the canonical builder. Supplying the agreed
+    guide composer registers Stages 7–8 and enables the canonical Stage 9
+    publication handler. Construction does not claim a queue item.
     """
     repository = WorkerLeaseRepository(
         settings.database_url,
@@ -53,6 +52,7 @@ def build_production_consumer(
         later_stage_handlers=later_stage_handlers,
         composio_api_key=settings.composio_api_key,
         guide_composer=guide_composer,
+        guide_publication_enabled=guide_composer is not None,
     )
     orchestrator.assert_ready()
     return WorkerQueueConsumer(
@@ -63,12 +63,7 @@ def build_production_consumer(
     )
 
 
-async def _run_smoke(settings: WorkerSettings) -> int:
-    if not settings.worker_id:
-        sys.stderr.write("WORKER_ID is required for worker smoke mode.\n")
-        return 2
-
-    shutdown_event = asyncio.Event()
+def _install_shutdown_handlers(shutdown_event: asyncio.Event) -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -76,6 +71,15 @@ async def _run_smoke(settings: WorkerSettings) -> int:
         except (NotImplementedError, RuntimeError):
             # Windows and non-main-thread event loops may not support signal handlers.
             pass
+
+
+async def _run_smoke(settings: WorkerSettings) -> int:
+    if not settings.worker_id:
+        sys.stderr.write("WORKER_ID is required for worker smoke mode.\n")
+        return 2
+
+    shutdown_event = asyncio.Event()
+    _install_shutdown_handlers(shutdown_event)
 
     repository = WorkerLeaseRepository(
         settings.database_url,
@@ -89,8 +93,7 @@ async def _run_smoke(settings: WorkerSettings) -> int:
     )
 
     async def synthetic_operation(_lease, _shutdown_event):
-        # Deliberately performs no stage work or external side effects. The process
-        # remains inside the supervisor until SIGTERM/SIGINT cancels it.
+        # Deliberately performs no stage work or external side effects.
         await asyncio.Future()
 
     runtime = WorkerRuntime(
@@ -103,6 +106,22 @@ async def _run_smoke(settings: WorkerSettings) -> int:
     return 0
 
 
+async def _run_production(settings: WorkerSettings) -> int:
+    """Run the actual PostgreSQL queue consumer and nine-stage orchestrator."""
+    shutdown_event = asyncio.Event()
+    _install_shutdown_handlers(shutdown_event)
+
+    # Fail closed at startup when either required guide-composition setting is
+    # absent. Stage 4 independently validates its own OpenAI configuration.
+    guide_composer = OpenAIStructuredComposer.from_environment()
+    consumer = build_production_consumer(
+        settings,
+        guide_composer=guide_composer,
+    )
+    await run_worker_lifecycle(consumer.run, shutdown_event)
+    return 0
+
+
 def main() -> int:
     try:
         settings = WorkerSettings.from_environment()
@@ -110,19 +129,32 @@ def main() -> int:
         sys.stderr.write("Worker configuration is incomplete; refusing to start.\n")
         return 2
 
-    if os.environ.get("WORKER_SMOKE_MODE") != "1":
+    if os.environ.get("WORKER_SMOKE_MODE") == "1":
+        try:
+            return asyncio.run(_run_smoke(settings))
+        except KeyboardInterrupt:
+            return 0
+        except Exception:
+            # Never print a DSN, lease capability, driver exception, or provider payload.
+            sys.stderr.write("Worker smoke runtime failed; inspect protected worker logs.\n")
+            return 1
+
+    if os.environ.get("WORKER_ENABLE_INVESTIGATION_PIPELINE") != "1":
         sys.stderr.write(
-            "Production worker execution is disabled until all nine stage handlers are implemented.\n"
+            "Investigation execution is disabled. Set WORKER_ENABLE_INVESTIGATION_PIPELINE=1 "
+            "only after configuring the worker and OpenAI guide model.\n"
         )
         return 2
 
     try:
-        return asyncio.run(_run_smoke(settings))
+        return asyncio.run(_run_production(settings))
     except KeyboardInterrupt:
         return 0
     except Exception:
-        # Never print a DSN, lease capability, driver exception, or provider payload.
-        sys.stderr.write("Worker smoke runtime failed; inspect protected worker logs.\n")
+        # Do not expose configuration values, provider responses, or database details.
+        sys.stderr.write(
+            "Investigation worker failed closed; inspect protected worker logs.\n"
+        )
         return 1
 
 
