@@ -249,5 +249,54 @@ class DocumentationDiscoveryPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("stage.completed", event_types)
 
 
+    async def test_partially_retrieved_source_uses_its_own_event_type(self):
+        investigation_id, run_id = self.create_run()
+        worker_id = f"ci-doc-partial-{uuid4().hex[:12]}"
+        repository = WorkerLeaseRepository(
+            self.worker_database_url, worker_id, lease_duration_seconds=3600
+        )
+        lease = repository.claim_next()
+        self.assertIsNotNone(lease)
+        self.assertEqual(lease.run_id, run_id)
+
+        class PartiallyReadableFetcher:
+            async def __call__(self, url, *, budget, allowed_redirect_hosts=None):
+                return WorkerFetchResult(
+                    requested_url=url,
+                    final_url=url,
+                    status_code=200,
+                    headers={"content-type": "text/plain"},
+                    body=b"not an HTML document",
+                    redirects_followed=0,
+                )
+
+        result = await DocumentationDiscoveryStage(
+            repository, fetcher=PartiallyReadableFetcher()
+        ).execute(lease)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.discovery_status, "partial")
+
+        with admin_connection() as connection:
+            stage_row = connection.execute(
+                """
+                SELECT status,output_json FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s AND stage_name='documentation_discovery'
+                """,
+                (run_id,),
+            ).fetchone()
+            event_types = [
+                row[0] for row in connection.execute(
+                    "SELECT event_type FROM private.oauth_investigation_events WHERE run_id=%s",
+                    (run_id,),
+                ).fetchall()
+            ]
+
+        self.assertEqual(stage_row[0], "completed")
+        self.assertEqual(stage_row[1]["discovery_status"], "partial")
+        self.assertIn("source.partially_retrieved", event_types)
+        self.assertNotIn("source.retrieved", event_types)
+
+
+
 if __name__ == "__main__":
     unittest.main()
