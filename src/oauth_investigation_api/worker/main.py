@@ -124,8 +124,8 @@ async def _run_production(settings: WorkerSettings) -> int:
     shutdown_event = asyncio.Event()
     _install_shutdown_handlers(shutdown_event)
 
-    # Fail closed at startup when either required guide-composition setting is
-    # absent. Stage 4 independently validates its own OpenAI configuration.
+    # Fail closed at startup unless the guide composer and specialist-agent
+    # clients are configured. Stage 4 validates its extraction model separately.
     guide_composer = OpenAIStructuredComposer.from_environment()
     specialized_agent_client = OpenAISpecializedAgentClient.from_environment()
     consumer = build_production_consumer(
@@ -157,7 +157,7 @@ def main() -> int:
     if os.environ.get("WORKER_ENABLE_INVESTIGATION_PIPELINE") != "1":
         sys.stderr.write(
             "Investigation execution is disabled. Set WORKER_ENABLE_INVESTIGATION_PIPELINE=1 "
-            "only after configuring the worker and OpenAI guide model.\n"
+            "only after configuring the worker, OpenAI API key, evidence extraction model,\n            and guide model. Specialist agent proposals also require their configured model.\n"
         )
         return 2
 
