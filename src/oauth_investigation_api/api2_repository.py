@@ -117,6 +117,11 @@ class Api2Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            role = connection.execute("SELECT session_user").fetchone()
+            if role != ("oauth_api",):
+                raise psycopg.OperationalError(
+                    "API database connection must authenticate as oauth_api."
+                )
             if self._capability_hash is not None:
                 set_capability_context(connection, self._capability_hash, "workspace")
                 if connection.execute(
@@ -128,11 +133,6 @@ class Api2Repository:
                         message="Investigation not found.",
                         retryable=False,
                     )
-            role = connection.execute("SELECT session_user").fetchone()
-            if role != ("oauth_api",):
-                raise psycopg.OperationalError(
-                    "API database connection must authenticate as oauth_api."
-                )
             rows = connection.execute(sql, tuple(parameters)).fetchall()
 
         has_more = limit is not None and len(rows) > limit
