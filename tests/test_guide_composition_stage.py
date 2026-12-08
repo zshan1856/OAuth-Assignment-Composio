@@ -31,10 +31,7 @@ def valid_guide(run_id):
 
 
 def snapshot_for(current_lease):
-    return snapshot().model_copy(update={
-        "run_id": current_lease.run_id,
-        "investigation_id": current_lease.investigation_id,
-    })
+    return snapshot_for_run(current_lease.run_id, current_lease.investigation_id)
 
 
 def lease() -> WorkerLease:
