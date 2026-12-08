@@ -217,6 +217,12 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             GuideCompositionInput.model_validate(value)
 
+    def test_browser_execution_must_include_every_terminal_test(self):
+        value = self.snapshot()
+        value["stages"][5]["output_json"]["tests"] = []
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
     def test_browser_execution_payload_must_match_normalized_test_row(self):
         value = self.snapshot()
         value["stages"][5]["output_json"]["tests"][0]["execution_result"] = {"outcome": "tampered"}
