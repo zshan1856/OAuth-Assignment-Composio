@@ -111,6 +111,15 @@ class Api1Repository:
             database_role = connection.execute("SELECT session_user").fetchone()
             if database_role != ("oauth_api",):
                 raise psycopg.OperationalError("API database connection must authenticate as oauth_api.")
+            if connection.execute(
+                "SELECT is_guide_token FROM private.oauth_api_reject_guide_token LIMIT 1"
+            ).fetchone() is not None:
+                raise ApiError(
+                    status_code=401,
+                    code="unauthorized",
+                    message="A valid management capability is required.",
+                    retryable=False,
+                )
 
             inserted = connection.execute(
                 """
