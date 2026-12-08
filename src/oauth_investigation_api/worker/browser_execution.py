@@ -284,13 +284,13 @@ def _excerpt_around(text: str, quote: str, limit: int = 500) -> str:
 
 
 def _pending_agent_test_count(
-    active_plans: list[dict[str, Any]],
+    agent_plans: list[dict[str, Any]],
     results: list[dict[str, Any]],
 ) -> int:
     """Count active agent plans without a terminal result in this attempt."""
     active_ids = {
         item.get("test_run_id")
-        for item in active_plans
+        for item in agent_plans
         if isinstance(item.get("test_run_id"), str)
     }
     completed_ids = {
