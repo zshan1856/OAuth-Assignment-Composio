@@ -274,15 +274,18 @@ class GuideCompositionStage:
                 existing = latest[3]
                 if isinstance(existing, str):
                     existing = json.loads(existing)
+                generation = existing.get("generation") if isinstance(existing, dict) else None
                 if (
                     isinstance(existing, dict)
                     and existing.get("contract_version") == OUTPUT_CONTRACT
                     and existing.get("composition_status") == "completed"
-                    and isinstance(existing.get("provider"), str)
-                    and bool(existing.get("provider"))
-                    and isinstance(existing.get("model"), str)
-                    and bool(existing.get("model"))
-                    and isinstance(existing.get("generated_at"), str)
+                    and isinstance(generation, dict)
+                    and all(
+                        isinstance(generation.get(key), str) and generation.get(key).strip()
+                        for key in ("provider", "model", "structured_output", "schema_version")
+                    )
+                    and generation.get("structured_output") == "composer_only_schema"
+                    and generation.get("schema_version") == "oauth-guide-1.0"
                     and isinstance(existing.get("guide_json"), dict)
                 ):
                     try:
@@ -293,9 +296,7 @@ class GuideCompositionStage:
                     if (
                         not isinstance(metadata, dict)
                         or metadata.get("investigation_run_id") != str(lease.run_id)
-                        or metadata.get("provider") != existing.get("provider")
-                        or metadata.get("model") != existing.get("model")
-                        or metadata.get("generated_at") != existing.get("generated_at")
+                        or not isinstance(metadata.get("generated_at"), str)
                     ):
                         raise GuideCompositionError("existing_stage_output_invalid")
                     return {"existing_output": {**existing, "guide_json": guide}}
@@ -506,7 +507,7 @@ class GuideCompositionStage:
                 """
                 UPDATE private.oauth_investigation_stage_runs
                 SET output_json=%s::jsonb,updated_at=clock_timestamp()
-                WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
+                WHERE id=%s AND run_id=%s AND stage_name=%s
                 """,
                 (
                     json.dumps(output, separators=(",", ":")),
