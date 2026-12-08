@@ -291,8 +291,8 @@ def build_investigation_orchestrator(
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup,
     Evidence Extraction, Test Planning and Browser Execution are registered by
-    the canonical builder. Stage 7 is registered only when a composer is explicitly
-    injected; Stages 8–9 remain separately injected. The default registry is
+    the canonical builder. Stages 7 and 8 are registered together only when a
+    composer is explicitly injected; Stage 9 remains separately injected. The default registry is
     intentionally incomplete and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
