@@ -190,8 +190,13 @@ class Api10Repository:
                             updated_at=clock_timestamp(),
                             resume_requests=resume_requests || %s::jsonb
                         WHERE id=%s
+                        RETURNING id
                         """, (json.dumps([entry], separators=(",", ":")), run_id)
-                    )
+                    ).fetchone()
+                    if not updated:
+                        # RLS can filter a row when lease/state eligibility changed
+                        # between preflight and UPDATE. Never report 202 without a write.
+                        raise RunNotResumableError()
                     return snapshot
 
                 if execution_mode != "retry" or status != "partial":
@@ -202,7 +207,7 @@ class Api10Repository:
                 # response snapshot. created_at remains database-defaulted.
                 result = conn.execute(
                     """
-                    WITH accepted AS MATERIALIZED (SELECT clock_timestamp() AS accepted_at)
+                    WITH accepted AS MATERIALIZED (SELECT transaction_timestamp() AS accepted_at)
                     INSERT INTO private.oauth_investigation_runs (
                       id, investigation_id, run_number, execution_mode, status,
                       available_at, idempotency_key, request_hash, response_json
