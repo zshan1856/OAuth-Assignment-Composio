@@ -327,7 +327,8 @@ class GuideCompositionStage:
                         and existing_input.get("input_snapshot_sha256") == self._snapshot_fingerprint(snapshot)
                     ):
                         return {"existing_output": {**existing, "guide_json": guide}}
-                raise GuideCompositionError("existing_stage_output_invalid")
+                else:
+                    raise GuideCompositionError("existing_stage_output_invalid")
 
             if latest is not None and latest[2] is None and latest[4] is not None:
                 stage_run_id = UUID(str(latest[0]))
