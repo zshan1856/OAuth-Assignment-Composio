@@ -21,7 +21,6 @@ from .api5_router import router as api5_router
 from .api6_8_router import router as api6_8_router
 from .api9_router import router as api9_router
 from .api10_router import router as api10_router
-from .api11_request_guard import Api11RequestGuardMiddleware
 from .config import ApiSettings
 from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
 from .health import router as health_router
@@ -33,9 +32,9 @@ ALLOWED_ORIGINS = (
     "https://oauth-agent-editor.weweb.io",
 )
 _VERSION_PATTERN = re.compile(
-    r"^[0-9]+(?:\\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?"
-    r"(?:\\.post[0-9]+)?(?:\\.dev[0-9]+)?"
-    r"(?:\\+[a-z0-9]+(?:[.-][a-z0-9]+)*)?$",
+    r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?"
+    r"(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
+    r"(?:\+[a-z0-9]+(?:[.-][a-z0-9]+)*)?$",
     re.IGNORECASE,
 )
 logger = logging.getLogger("oauth_investigation_api")
@@ -82,7 +81,6 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type", "Idempotency-Key"],
     )
     app.add_middleware(Api1BodyLimitMiddleware)
-    app.add_middleware(Api11RequestGuardMiddleware)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
