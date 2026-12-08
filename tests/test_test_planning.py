@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import unittest
+from uuid import uuid4
+
+from oauth_investigation_api.worker.test_planning import (
+    COVERAGE_CATEGORIES,
+    OUTPUT_CONTRACT,
+    _safety_boundaries,
+    build_test_plan,
+)
+
+
+def claim(
+    *,
+    claim_type="oauth_flow",
+    status="verified",
+    key="oauth_flow.authorization_code",
+    text="Use the OAuth 2.0 authorization code flow.",
+):
+    source_id = str(uuid4())
+    return {
+        "claim_id": str(uuid4()),
+        "claim_key": key,
+        "claim_text": text,
+        "claim_type": claim_type,
+        "evidence_status": status,
+        "evidence_level": "official_documentation" if status in {"verified", "conflicting"} else (
+            "inferred" if status == "inferred" else "unknown"
+        ),
+        "confidence": "high",
+        "verification": "verified" if status == "verified" else (
+            "conflicting" if status == "conflicting" else "not_verified"
+        ),
+        "source_refs": [{
+            "source_id": source_id,
+            "source_url": "https://developer.example.com/oauth",
+            "source_title": "OAuth documentation",
+            "content_hash": "a" * 64,
+            "quote": text,
+            "location": "OAuth setup",
+            "support_type": "direct" if status == "verified" else (
+                "contradiction" if status == "conflicting" else "inference"
+            ),
+        }],
+    }
+
+
+class TestPlanningPolicyTests(unittest.TestCase):
+    def test_verified_claim_creates_agent_read_only_documentation_check(self):
+        plans, coverage, limitations = build_test_plan(
+            [claim()], application_name="Example App"
+        )
+        documentation = [p for p in plans if p["test_type"] == "documentation_verification"]
+        self.assertEqual(len(documentation), 1)
+        item = documentation[0]["plan"]
+        self.assertEqual(item["execution_owner"], "agent")
+        self.assertEqual(item["execution_mode"], "read_only_browser")
+        self.assertEqual(item["safety_classification"], "read_only")
+        self.assertFalse(item["requires_credentials"])
+        self.assertFalse(item["requires_user_approval"])
+        self.assertEqual(coverage["oauth_flow"]["evidence_status"], "found")
+        self.assertEqual(limitations, [])
+
+    def test_configuration_claim_requires_human_and_credentials(self):
+        plans, _, _ = build_test_plan(
+            [claim(
+                claim_type="redirect_uri",
+                key="redirect_uri.callback",
+                text="Register the callback URL https://app.example.com/callback.",
+            )],
+            application_name="Example App",
+        )
+        human = [p for p in plans if p["test_type"] == "provider_configuration_review"]
+        self.assertEqual(len(human), 1)
+        plan = human[0]["plan"]
+        self.assertEqual(plan["execution_owner"], "human")
+        self.assertEqual(plan["execution_mode"], "human_read_only_review")
+        self.assertEqual(plan["safety_classification"], "human_only")
+        self.assertTrue(plan["requires_credentials"])
+        self.assertTrue(plan["requires_user_approval"])
+
+    def test_uncertain_claim_is_not_promoted_and_gets_reconciliation(self):
+        plans, coverage, _ = build_test_plan(
+            [claim(status="inferred")], application_name="Example App"
+        )
+        self.assertEqual(coverage["oauth_flow"]["evidence_status"], "inferred")
+        self.assertTrue(any(p["test_type"] == "evidence_reconciliation" for p in plans))
+        self.assertTrue(any(p["test_type"] == "human_evidence_review" for p in plans))
+        self.assertFalse(any(
+            p["plan"]["execution_mode"] == "provider_write" for p in plans
+        ))
+
+    def test_missing_categories_are_not_treated_as_negative_facts(self):
+        plans, coverage, _ = build_test_plan([], application_name="Example App")
+        self.assertEqual(set(coverage), set(COVERAGE_CATEGORIES))
+        self.assertTrue(all(
+            coverage[item]["evidence_status"] == "missing"
+            for item in COVERAGE_CATEGORIES
+        ))
+        gaps = [p for p in plans if p["test_type"] == "coverage_gap_followup"]
+        self.assertEqual(len(gaps), len(COVERAGE_CATEGORIES))
+        self.assertTrue(all(
+            p["plan"]["safety_classification"] == "not_verifiable"
+            for p in gaps
+        ))
+
+    def test_prohibited_actions_are_explicitly_excluded(self):
+        boundaries = _safety_boundaries()
+        prohibited = [item for item in boundaries if item["disposition"] == "prohibited"]
+        self.assertGreaterEqual(len(prohibited), 4)
+        self.assertTrue(any("OAuth consent" in item["action"] for item in prohibited))
+        self.assertTrue(any("client-secret" in item["action"] for item in prohibited))
+        self.assertTrue(any(item["disposition"] == "human_only" for item in boundaries))
+
+    def test_conflicting_claim_is_never_marked_as_verified(self):
+        plans, coverage, _ = build_test_plan(
+            [claim(status="conflicting")], application_name="Example App"
+        )
+        self.assertEqual(coverage["oauth_flow"]["evidence_status"], "conflicting")
+        reconciliation = [p for p in plans if p["test_type"] == "evidence_reconciliation"]
+        self.assertEqual(len(reconciliation), 1)
+        self.assertEqual(reconciliation[0]["plan"]["safety_classification"], "read_only")
+
+    def test_contract_version_is_stable(self):
+        self.assertEqual(OUTPUT_CONTRACT, "test_planning.output.v1")
+
+
+if __name__ == "__main__":
+    unittest.main()
