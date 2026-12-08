@@ -106,18 +106,6 @@ def validate_guide_semantics(
     if metadata.get("source_count") != len(sources) or metadata.get("claim_count") != len(claims):
         raise GuideValidationError("guide_metadata_counts_mismatch")
 
-    try:
-        generated_at = datetime.fromisoformat(metadata["generated_at"].replace("Z", "+00:00"))
-        expected_backend = validate_guide_document({
-            **guide,
-            **_backend_fields(snapshot, generated_at),
-        })
-    except Exception:
-        raise GuideValidationError("guide_backend_provenance_rebuild_failed") from None
-    for field in sorted(BACKEND_OWNED_FIELDS):
-        if guide.get(field) != expected_backend.get(field):
-            raise GuideValidationError("guide_" + field + "_provenance_mismatch")
-
     # Every cross-reference must resolve inside this exact guide.
     for index, source in enumerate(sources):
         for key in source["supporting_claim_keys"]:
@@ -254,6 +242,18 @@ def validate_guide_semantics(
         or any(summary[key] != counts[key] for key in counts)
     ):
         raise GuideValidationError("guide_test_summary_mismatch")
+
+    try:
+        generated_at = datetime.fromisoformat(metadata["generated_at"].replace("Z", "+00:00"))
+        expected_backend = validate_guide_document({
+            **guide,
+            **_backend_fields(snapshot, generated_at),
+        })
+    except Exception:
+        raise GuideValidationError("guide_backend_provenance_rebuild_failed") from None
+    for field in sorted(BACKEND_OWNED_FIELDS):
+        if guide.get(field) != expected_backend.get(field):
+            raise GuideValidationError("guide_" + field + "_provenance_mismatch")
 
     # Setup dependencies must be unique, resolvable and acyclic.
     steps = guide["setup_steps"]
