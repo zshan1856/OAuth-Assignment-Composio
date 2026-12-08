@@ -36,9 +36,9 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 ## Output and persistence
 
-The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction. It only finalizes a completed Stage 7 attempt. Upstream attempts marked blocked or needs_review are rejected before generation; Stage 7 records an existing `stage.blocked` or `stage.failed` outcome when its own prerequisites or generation fail. This phase does not create review records.
+The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction. Stage-run input references are written at insert time using only the worker-granted columns; active retries resume against those exact upstream references. Upstream attempts marked blocked or needs_review are rejected before generation; Stage 7 records an existing `stage.blocked` or `stage.failed` outcome when its own prerequisites or generation fail. This phase does not create review records.
 
-This is a Stage 7 draft only. It does not call the Stage 9 publication function or insert into `oauth_guide_versions`. The persisted stage-run row is finalized with `status='completed'` and `completed_at` in the same lease-fenced transaction as the matching `stage.completed` event. A failed upstream snapshot is recorded as `stage.blocked`; provider or schema failures are recorded as `stage.failed` with the frozen internal error envelope.
+This is a Stage 7 draft only. It does not call the Stage 9 publication function or insert into `oauth_guide_versions`. The existing event append routine projects stage status, start/completion timestamps, and failure details from `stage.started`, `stage.completed`, `stage.blocked`, and `stage.failed` events. Stage 7 updates only the worker-granted `output_json` and `updated_at` columns in the same lease-fenced transaction as its terminal event; it adds no grants or migrations. A failed upstream snapshot is recorded as `stage.blocked`; provider or schema failures are recorded as `stage.failed` with the frozen internal error envelope.
 
 ## Boundaries
 
@@ -59,6 +59,6 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 5. Backend-owned sections derive only from the validated snapshot.
 6. Planned and executed test records are represented separately and accurately.
 7. The merged document validates against the frozen Guide JSON schema.
-8. Stage 7 persistence updates the existing stage-run `output_json`, `status` and `completed_at` under the current lease and appends a matching `stage.completed` event. Upstream review/blocked states are rejected before generation.
+8. Stage 7 persistence writes the existing stage-run `output_json` under the current lease and appends a matching `stage.completed` event; the existing event projection owns status and timestamps. No worker grants or schema migrations are added. Upstream review/blocked states are rejected before generation.
 9. The OpenAI adapter sends strict structured output requests, enforces bounded request/response handling, sanitizes provider failures, and is tested without live API calls.
 10. No guide version is published.
