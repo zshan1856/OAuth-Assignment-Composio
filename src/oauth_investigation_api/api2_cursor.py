@@ -45,14 +45,17 @@ def _b64url_decode(value: str) -> bytes:
     return decoded
 
 
-def encode_cursor(created_at: datetime, investigation_id: UUID, key: bytes) -> str:
+def encode_cursor(created_at: datetime, investigation_id: UUID, key: bytes, workspace_hash: bytes) -> str:
     """Sign the last row's exact descending sort tuple."""
     secret = _key_bytes(key)
     if created_at.tzinfo is None or created_at.utcoffset() is None:
         raise ValueError("Cursor timestamp must be timezone-aware.")
+    if not isinstance(workspace_hash, bytes) or len(workspace_hash) != 32:
+        raise ValueError("Workspace capability hash must be 32 bytes.")
     payload = json.dumps(
         {
-            "v": 1,
+            "v": 2,
+            "workspace_hash": workspace_hash.hex(),
             "created_at": created_at.isoformat(timespec="microseconds"),
             "investigation_id": str(investigation_id),
         },
@@ -64,7 +67,7 @@ def encode_cursor(created_at: datetime, investigation_id: UUID, key: bytes) -> s
     return f"{_b64url_encode(payload)}.{_b64url_encode(signature)}"
 
 
-def decode_cursor(cursor: str, key: bytes) -> tuple[datetime, UUID]:
+def decode_cursor(cursor: str, key: bytes, workspace_hash: bytes) -> tuple[datetime, UUID]:
     """Verify and decode a cursor without accepting non-canonical payloads."""
     secret = _key_bytes(key)
     if not isinstance(cursor, str) or len(cursor) > 2048:
@@ -79,9 +82,13 @@ def decode_cursor(cursor: str, key: bytes) -> tuple[datetime, UUID]:
         raise InvalidCursorError
     try:
         value = json.loads(payload)
-        if not isinstance(value, dict) or set(value) != {"v", "created_at", "investigation_id"}:
+        if not isinstance(value, dict) or set(value) != {"v", "workspace_hash", "created_at", "investigation_id"}:
             raise InvalidCursorError
-        if type(value["v"]) is not int or value["v"] != 1:
+        if type(value["v"]) is not int or value["v"] != 2:
+            raise InvalidCursorError
+        if not isinstance(workspace_hash, bytes) or len(workspace_hash) != 32:
+            raise InvalidCursorError
+        if not hmac.compare_digest(value["workspace_hash"], workspace_hash.hex()):
             raise InvalidCursorError
         timestamp_text = value["created_at"]
         identifier_text = value["investigation_id"]
