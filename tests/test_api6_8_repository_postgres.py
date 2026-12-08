@@ -48,6 +48,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
         created = Api1Repository(database_url, connect=connect_as_api).create_investigation(
             InvestigationCreateRequest(application_input=f"Synthetic API 6–8 fixture {uuid4()}"),
             f"ci-api6-8-{uuid4()}",
+            "A".repeat(43),
             package_version="0.1.0",
         )
         investigation_id = UUID(created["investigation_id"])
