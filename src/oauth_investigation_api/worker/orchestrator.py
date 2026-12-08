@@ -18,6 +18,7 @@ from .documentation_discovery import DocumentationDiscoveryStage
 from .managed_oauth_lookup import ComposioManagedOAuthLookupStage
 from .evidence_extraction import EvidenceExtractionStage
 from .test_planning import TestPlanningStage
+from .browser_execution import BrowserExecutionStage
 from .lease import WorkerLease
 
 
@@ -146,6 +147,25 @@ class TestPlanningHandler:
         )
 
 
+class BrowserExecutionHandler:
+    """Adapt Stage 6 execution outcomes to the frozen pipeline contract."""
+
+    def __init__(self, stage: BrowserExecutionStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("A BrowserExecutionStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        result = await self._stage.execute(lease)
+        if result.status == "blocked":
+            return StageExecutionResult(status="blocked", detail=result)
+        if result.status in {"completed", "partial"}:
+            return StageExecutionResult(status="completed", detail=result)
+        raise StageHandlerContractError(
+            "Browser Execution must return completed, partial or blocked."
+        )
+
+
 class InvestigationOrchestrator:
     """Execute the nine frozen stages sequentially under one claimed run lease.
 
@@ -241,8 +261,9 @@ def build_investigation_orchestrator(
     """Build the canonical registry with the approved Stage 1 implementation.
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup,
-    Evidence Extraction and Test Planning are registered by the canonical builder. Stages 6–9 are
-    injected only when their real handlers exist. The default registry is intentionally incomplete
+    Evidence Extraction, Test Planning and Browser Execution are registered by
+    the canonical builder. Stages 7–9 are injected only when their real handlers
+    exist. The default registry is intentionally incomplete
     and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
@@ -262,17 +283,19 @@ def build_investigation_orchestrator(
         client=evidence_client,
     )
     test_planning_stage = TestPlanningStage(repository)
+    browser_execution_stage = BrowserExecutionStage(repository)
     handlers: dict[str, StageHandler] = {
         "application_resolution": ApplicationResolutionHandler(stage),
         "documentation_discovery": documentation_stage,
         "managed_oauth_lookup": ManagedOAuthLookupHandler(managed_oauth_stage),
         "evidence_extraction": EvidenceExtractionHandler(evidence_extraction_stage),
         "test_planning": TestPlanningHandler(test_planning_stage),
+        "browser_execution": BrowserExecutionHandler(browser_execution_stage),
     }
     if later_stage_handlers:
         reserved = set(later_stage_handlers) & {
             "application_resolution", "documentation_discovery", "managed_oauth_lookup",
-            "evidence_extraction", "test_planning"
+            "evidence_extraction", "test_planning", "browser_execution"
         }
         if reserved:
             raise ValueError(
