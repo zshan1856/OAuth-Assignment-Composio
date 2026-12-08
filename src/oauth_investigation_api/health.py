@@ -8,13 +8,23 @@ from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 
 from .database import check_database_connection
-from .errors import ApiError, SERVICE_UNAVAILABLE
+from .errors import ApiError, SERVICE_UNAVAILABLE, VALIDATION_ERROR
 
 router = APIRouter()
 
 
 @router.get("/api/v1/health", name="api11_health")
 async def health(request: Request) -> dict[str, str]:
+    # API 11 is a parameterless GET. The ASGI guard rejects bodies before
+    # dispatch; this explicit check keeps the route contract self-contained.
+    if request.query_params:
+        raise ApiError(
+            status_code=VALIDATION_ERROR.status_code,
+            code=VALIDATION_ERROR.code,
+            message=VALIDATION_ERROR.message,
+            retryable=VALIDATION_ERROR.retryable,
+        )
+
     settings = request.app.state.settings
     if not settings.database_url:
         request.app.state.log_safe_event(
