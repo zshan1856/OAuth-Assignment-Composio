@@ -83,6 +83,7 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             replay = repository.create_investigation(
                 body,
                 idempotency_key,
+                workspace_token,
                 package_version="0.1.0",
             )
             self.assertEqual(replay, first)
