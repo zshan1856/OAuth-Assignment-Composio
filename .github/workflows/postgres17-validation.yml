@@ -100,6 +100,11 @@ jobs:
         run: bash tests/concurrency/worker_process_smoke.sh 2>&1 | tee artifacts/worker-process-smoke.log
       - name: Run concurrent API 10 resume validation
         run: bash tests/concurrency/api10_resume_race.sh 2>&1 | tee artifacts/api10-resume-race.log
+      # Apply the capability schema before Python PostgreSQL integration tests.
+      # API 1 now intentionally queries the guide-token rejection view and writes
+      # capability hashes; testing it against the pre-007 schema is invalid.
+      - name: Apply anonymous capability authorization migration
+        run: psql -v ON_ERROR_STOP=1 -f db/migrations/007_anonymous_capability_authorization.sql 2>&1 | tee artifacts/capability-migration.log
       - name: Run Python contract and idempotency tests
         timeout-minutes: 7
         run: |
@@ -113,8 +118,6 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           sys.exit(0 if result.wasSuccessful() else 1)
           PY
-      - name: Apply anonymous capability authorization migration
-        run: psql -v ON_ERROR_STOP=1 -f db/migrations/007_anonymous_capability_authorization.sql 2>&1 | tee artifacts/capability-migration.log
       - name: Run anonymous capability RLS smoke tests
         run: psql -v ON_ERROR_STOP=1 -f tests/sql/capability_authorization_smoke.sql 2>&1 | tee artifacts/capability-rls-smoke.log
       - name: Run API 1 capability-aware PostgreSQL integration test
