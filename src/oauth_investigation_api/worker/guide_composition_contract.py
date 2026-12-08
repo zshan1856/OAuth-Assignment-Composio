@@ -169,9 +169,48 @@ class GuideCompositionInput(ContractModel):
         if any(claim.stage_run_id != evidence_stage_id for claim in self.claims):
             raise ValueError("evidence claim is not owned by the selected evidence_extraction stage")
 
+        resolution_output = stages_by_name["application_resolution"].output_json
+        if (
+            resolution_output.get("contract_version") != "application_resolution.output.v1"
+            or resolution_output.get("resolution_status") != "resolved"
+            or resolution_output.get("application_id") != str(self.application.application_id)
+        ):
+            raise ValueError("application_resolution identity does not match the investigation")
+        canonical = resolution_output.get("canonical_application")
+        if (
+            not isinstance(canonical, dict)
+            or canonical.get("canonical_name") != self.application.canonical_name
+            or canonical.get("canonical_domain") != self.application.canonical_domain
+        ):
+            raise ValueError("application_resolution canonical identity is inconsistent")
+
+        for stage_name, contract_version, status_field, allowed_statuses in (
+            ("documentation_discovery", "documentation_discovery.output.v1", "discovery_status", {"completed", "partial"}),
+            ("managed_oauth_lookup", "managed_oauth_lookup.output.v1", "lookup_status", {"supported", "unsupported", "ambiguous", "unavailable"}),
+        ):
+            output = stages_by_name[stage_name].output_json
+            if output.get("contract_version") != contract_version:
+                raise ValueError(f"{stage_name} contract version is invalid")
+            if output.get(status_field) not in allowed_statuses:
+                raise ValueError(f"{stage_name} status is invalid")
+            app = output.get("application")
+            if (
+                not isinstance(app, dict)
+                or app.get("application_id") != str(self.application.application_id)
+                or app.get("canonical_name") != self.application.canonical_name
+                or app.get("canonical_domain") != self.application.canonical_domain
+            ):
+                raise ValueError(f"{stage_name} application identity does not match the investigation")
+
         source_by_id = {str(source.id): source for source in self.sources}
         if len(source_by_id) != len(self.sources):
             raise ValueError("duplicate source record id")
+        for stage_name in ("documentation_discovery", "managed_oauth_lookup"):
+            _reconcile_source_stage_output(
+                stages_by_name[stage_name],
+                source_by_id,
+                self.sources,
+            )
         claim_by_id = {str(claim.id): claim for claim in self.claims}
         if len(claim_by_id) != len(self.claims):
             raise ValueError("duplicate evidence claim id")
@@ -244,6 +283,47 @@ class GuideCompositionInput(ContractModel):
             raise ValueError("browser_execution test_planning contract version is invalid")
 
         return self
+
+
+def _reconcile_source_stage_output(
+    stage: UpstreamStage,
+    source_by_id: dict[str, GuideSourceRecord],
+    sources: list[GuideSourceRecord],
+) -> None:
+    """Ensure Stage 2/3 output source references match the selected persisted rows."""
+    output_sources = stage.output_json.get("sources")
+    if not isinstance(output_sources, list):
+        raise ValueError(f"{stage.stage_name} source list is invalid")
+    expected_ids = {
+        str(source.id) for source in sources
+        if source.stage_name == stage.stage_name and source.stage_run_id == stage.stage_run_id
+    }
+    observed_ids: set[str] = set()
+    for item in output_sources:
+        if not isinstance(item, dict):
+            raise ValueError(f"{stage.stage_name} source reference is invalid")
+        source_id = item.get("source_id")
+        if not isinstance(source_id, str) or source_id not in source_by_id:
+            raise ValueError(f"{stage.stage_name} references an unknown persisted source")
+        source = source_by_id[source_id]
+        if (
+            source.stage_name != stage.stage_name
+            or source.stage_run_id != stage.stage_run_id
+            or item.get("url") != source.source_url
+            or item.get("title") != source.title
+            or item.get("authority") != source.source_authority
+            or item.get("retrieval_status") != source.retrieval_status
+            or item.get("content_hash") != source.content_hash
+        ):
+            raise ValueError(f"{stage.stage_name} source does not match its persisted record")
+        if (
+            stage.stage_name == "documentation_discovery"
+            and item.get("canonical_url") != source.canonical_url
+        ):
+            raise ValueError("documentation_discovery canonical source URL is inconsistent")
+        observed_ids.add(source_id)
+    if observed_ids != expected_ids:
+        raise ValueError(f"{stage.stage_name} source records do not match its persisted output")
 
 
 def _quote_is_present(quote: str, excerpt: str) -> bool:
