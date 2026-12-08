@@ -186,7 +186,33 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
         fetcher = _FakeFetcher()
         fetcher.root_final_url = "https://developers.example.test/reference/v2/"
-        stage = DocumentationDiscoveryStage(object(), fetcher=fetcher)
+        agent_calls = []
+
+        async def agent_client(agent_name, context):
+            agent_calls.append((agent_name, context))
+            return {
+                "contract_version": "agent.output.v1",
+                "agent_name": "documentation_discovery",
+                "status": "completed",
+                "result": {
+                    "source_assessments": [
+                        {
+                            "source_id": item["source_id"],
+                            "relevance": "high",
+                            "reason": "OAuth-related official documentation",
+                        }
+                        for item in context["sources"]
+                    ],
+                    "coverage_gaps": ["approval"],
+                    "research_questions": ["Is app review required?"],
+                },
+                "limitations": [],
+                "review_questions": [],
+            }
+
+        stage = DocumentationDiscoveryStage(
+            object(), fetcher=fetcher, agent_client=agent_client
+        )
         snapshot = {
             "application_id": uuid4(),
             "canonical_name": "Example",
@@ -221,6 +247,15 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(persisted["blocked"], False)
         self.assertEqual(persisted["output"]["contract_version"], "documentation_discovery.output.v1")
+        self.assertEqual(len(agent_calls), 1)
+        self.assertEqual(agent_calls[0][0], "documentation_discovery")
+        self.assertEqual(
+            persisted["output"]["agent_assessment"]["status"], "completed"
+        )
+        self.assertEqual(
+            persisted["output"]["agent_assessment"]["proposal"]["coverage_gaps"],
+            ["approval"],
+        )
         self.assertEqual(persisted["output"]["coverage"]["oauth_setup"], "found")
         self.assertEqual(persisted["output"]["coverage"]["application_registration"], "found")
         self.assertEqual(persisted["output"]["coverage"]["provider_configuration"], "found")
