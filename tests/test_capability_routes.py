@@ -66,8 +66,18 @@ class CapabilityRouteTests(unittest.TestCase):
                 self.assertIn("[REDACTED]", rendered)
 
     def test_health_remains_public(self):
-        response = self.client.get("/api/v1/health")
+        # This test verifies the route is not capability-protected. Keep the
+        # readiness probe mocked so it cannot attempt authentication against
+        # the disposable PostgreSQL service using the placeholder test DSN.
+        with patch(
+            "oauth_investigation_api.health.check_database_connection",
+            return_value=False,
+        ) as probe:
+            response = self.client.get("/api/v1/health")
+
+        self.assertEqual(response.status_code, 503)
         self.assertNotEqual(response.status_code, 401)
+        probe.assert_called_once()
 
 
 if __name__ == "__main__":
