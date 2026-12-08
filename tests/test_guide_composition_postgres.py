@@ -13,6 +13,7 @@ import test_test_planning_postgres as planning_fixture
 from oauth_investigation_api.worker.guide_composition import OUTPUT_CONTRACT, persist_stage7_draft
 from oauth_investigation_api.worker.guide_composition_stage import GuideCompositionStage
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
+from test_guide_composition import snapshot as sample_snapshot
 from test_guide_composition_models import SCHEMA_PATH, example_from_schema
 
 
@@ -64,7 +65,11 @@ class GuideCompositionPostgresTests(unittest.TestCase):
             raise AssertionError("Persistence-only integration test must not call the model.")
 
         stage = GuideCompositionStage(repository, composer=unused_composer)
-        attempt = stage._begin_stage(lease)
+        stage_snapshot = sample_snapshot().model_copy(update={
+            "run_id": lease.run_id,
+            "investigation_id": lease.investigation_id,
+        })
+        attempt = stage._begin_stage(lease, stage_snapshot)
         guide = valid_guide(lease.run_id)
         output = {
             "contract_version": OUTPUT_CONTRACT,
