@@ -70,6 +70,11 @@ def _read_bearer(request: Request) -> str:
     return token
 
 
+def workspace_bearer(request: Request) -> str:
+    """Return the validated raw workspace bearer for API 1 token derivation."""
+    return _read_bearer(request)
+
+
 def workspace_capability(request: Request) -> bytes:
     """FastAPI dependency for management operations."""
     return token_hash(_read_bearer(request))
