@@ -1,6 +1,6 @@
 # Phase 2.7.3 — Guide Composition Orchestration
 
-Status: implementation candidate; not merged or deployed.
+Status: implementation candidate on the Stage 7 branch; not merged or deployed.
 
 ## Objective
 
@@ -37,15 +37,17 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction. It only finalizes a completed Stage 7 attempt. If upstream state requires review, the helper fails closed because a `stage.needs_review` event must be causally linked to an existing `review.required` event; this phase does not create review records.
 
-This is a Stage 7 draft only. It does not call the Stage 9 publication function or insert into `oauth_guide_versions`.
+This is a Stage 7 draft only. It does not call the Stage 9 publication function or insert into `oauth_guide_versions`. The persisted stage-run row is finalized with `status='completed'` and `completed_at` in the same lease-fenced transaction as the matching `stage.completed` event. A failed upstream snapshot is recorded as `stage.blocked`; provider or schema failures are recorded as `stage.failed` with the frozen internal error envelope.
 
 ## Boundaries
 
 - No schema, migration, table, function, API endpoint, route, or framework additions.
 - No change to the frozen Guide JSON contract or the Phase 2.7.1/2.7.2 contracts.
-- No worker registration or queue activation.
+- Stage 7 is registered by the canonical orchestrator only when a composer callable is explicitly injected. The default registry remains incomplete; Stages 8–9 remain fail-closed.
+- No queue activation or live model request is performed by the test suite.
 - No live Supabase writes, deployment, WeWeb change, live OpenAI call, or publication.
-- The OpenAI adapter is available for explicit dependency injection and mocked validation only. Runtime activation and credential-backed validation require separate authorization.
+- The OpenAI adapter is available for explicit dependency injection and mocked validation only. The optional `OPENAI_GUIDE_MODEL` example uses `gpt-6.2-sol`; model access and strict Structured Outputs compatibility still require a credential-backed smoke test before runtime use.
+- Managed OAuth ambiguity/unavailability is retained as an unknown status and explicit limitation; it does not by itself block a guide draft. Upstream stages marked blocked or needs_review do block composition.
 
 ## Acceptance criteria
 
@@ -56,6 +58,6 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 5. Backend-owned sections derive only from the validated snapshot.
 6. Planned and executed test records are represented separately and accurately.
 7. The merged document validates against the frozen Guide JSON schema.
-8. Stage 7 persistence updates only the existing stage-run `output_json` under the current lease and appends a matching `stage.completed` event. Review-required output is not finalized by this helper.
+8. Stage 7 persistence updates the existing stage-run `output_json`, `status` and `completed_at` under the current lease and appends a matching `stage.completed` event. Upstream review/blocked states are rejected before generation.
 9. The OpenAI adapter sends strict structured output requests, enforces bounded request/response handling, sanitizes provider failures, and is tested without live API calls.
 10. No guide version is published.
