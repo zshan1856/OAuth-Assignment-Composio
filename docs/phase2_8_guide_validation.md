@@ -18,7 +18,8 @@ Validate the unpublished Stage 7 guide draft deterministically against the froze
 - Executed test references must resolve to persisted test rows; planned/running tests cannot be represented as executed or passed. The guide test summary must reconcile with all persisted test rows.
 - Setup-step identifiers and dependencies must be unique, resolvable and acyclic.
 - Required and optional OAuth scopes must not duplicate or overlap.
-- Credentials that appear to represent secret material must be marked sensitive.
+- Material OAuth instructions (supported flows, redirect rules, required scopes/credentials, approval requirements and sensitive setup actions) must link to evidence claims; unsupported assertions become review findings.
+- Contradictory claims and credentials that appear to represent secret material but are marked non-sensitive become blocking findings.
 - Unverified, inferred, conflicting and unknown states are preserved as validation findings; the validator does not upgrade evidence.
 
 ## Outcomes
@@ -53,7 +54,8 @@ When an explicit Stage 7 composer is injected into the canonical builder, Stage 
 4. Source, claim, test and all internal cross-reference provenance must reconcile with persisted Stage 1–6 data.
 5. Planned tests cannot be reported as executed or passed; test summaries must reconcile exactly.
 6. Setup dependencies must be valid and acyclic; required and optional scopes cannot overlap.
-7. Security-sensitive credential descriptions cannot be marked non-sensitive.
-8. Findings and severity counts are deterministic and stored in the existing Stage 8 stage-run output.
-9. Stage 8 lifecycle writes use existing events and worker column grants only.
-10. No guide version is published; Stage 9 remains fail-closed.
+7. Unsupported material OAuth instructions and contradictory evidence must produce review findings.
+8. Security-sensitive credential descriptions cannot be marked non-sensitive.
+9. Findings and severity counts are deterministic and stored in the existing Stage 8 stage-run output.
+10. Stage 8 lifecycle writes use existing events and worker column grants only.
+11. No guide version is published; Stage 9 remains fail-closed.
