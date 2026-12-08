@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from oauth_investigation_api.worker.specialized_agent_contracts import (
     validate_agent_envelope,
@@ -94,5 +95,5 @@ def test_test_planner_cannot_reference_unknown_claim_or_propose_unsafe_mode():
         validate_test_planning_proposal(raw, claim_ids={"claim-1"})
     raw["proposals"][0]["source_claim_ids"] = ["claim-1"]
     raw["proposals"][0]["suggested_execution_mode"] = "submit_provider_app"
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         validate_test_planning_proposal(raw, claim_ids={"claim-1"})
