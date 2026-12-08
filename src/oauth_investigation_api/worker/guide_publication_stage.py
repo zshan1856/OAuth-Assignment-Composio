@@ -291,6 +291,7 @@ class GuidePublicationStage:
                 or live_validation.get("contract_version") != STAGE8_OUTPUT_CONTRACT
                 or live_validation.get("validation_status") != "valid"
                 or live_validation.get("guide_sha256") != guide_hash
+                or live_stage8_input.get("stage7_guide_sha256") != guide_hash
                 or str(live_validation.get("validated_stage7_run_id")) != str(stage7["stage_run_id"])
                 or str(live_stage8_input.get("stage7_run_id")) != str(stage7["stage_run_id"])
                 or live_stage8_input.get("stage7_attempt_number") != int(current[8])
