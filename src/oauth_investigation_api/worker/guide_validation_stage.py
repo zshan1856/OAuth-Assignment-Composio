@@ -114,7 +114,7 @@ def validate_guide_semantics(
         })
     except Exception:
         raise GuideValidationError("guide_backend_provenance_rebuild_failed") from None
-    for field in BACKEND_OWNED_FIELDS:
+    for field in sorted(BACKEND_OWNED_FIELDS):
         if guide.get(field) != expected_backend.get(field):
             raise GuideValidationError("guide_" + field + "_provenance_mismatch")
 
