@@ -2,10 +2,12 @@
 
 import base64
 import os
+import secrets
 import unittest
 from uuid import UUID, uuid4
 
 import psycopg
+from psycopg import sql
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 
@@ -168,7 +170,26 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             # Exercise the actual HTTP routes, not only repository/RLS projections.
             # A share token for Workspace A must not reveal Workspace B's IDs.
             share_token = derive_guide_share_token(workspace_token, investigation_id)
-            with patch.dict(os.environ, {"DATABASE_URL": database_url}, clear=True):
+
+            # Migration 003 deliberately creates oauth_api as LOGIN without a
+            # password. The HTTP application opens its own connection from
+            # DATABASE_URL, so SET SESSION AUTHORIZATION in connect_as_api
+            # cannot configure this real route path. Provision a random,
+            # test-only password in the disposable CI database and connect
+            # the HTTP test as oauth_api, preserving the production role check.
+            api_role_password = secrets.token_urlsafe(32)
+            with psycopg.connect(database_url) as connection:
+                connection.execute(
+                    sql.SQL("ALTER ROLE oauth_api WITH PASSWORD {}").format(
+                        sql.Literal(api_role_password)
+                    )
+                )
+            api_database_url = psycopg.conninfo.make_conninfo(
+                database_url, user="oauth_api", password=api_role_password
+            )
+            with patch.dict(
+                os.environ, {"DATABASE_URL": api_database_url}, clear=True
+            ):
                 with TestClient(create_app()) as client:
                     headers = {"Authorization": f"Bearer {share_token}"}
                     foreign_paths = (
@@ -187,6 +208,9 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
                             self.assertNotIn(str(foreign_guide_id), response.text)
         finally:
             with psycopg.connect(database_url) as connection:
+                # Remove the temporary credential; the CI database is
+                # disposable, but do not leave the role password configured.
+                connection.execute("ALTER ROLE oauth_api WITH PASSWORD NULL")
                 connection.execute(
                     "DELETE FROM private.oauth_guide_versions WHERE id = ANY(%s)",
                     (guide_ids,),
