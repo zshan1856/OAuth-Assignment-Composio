@@ -78,10 +78,24 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_conflicting_claim_requires_review(self):
         conflicted_claim = self.snapshot.claims[0].model_copy(
-            update={"verification": "conflicting"}
+            update={
+                "verification": "conflicting",
+                "metadata": {**self.snapshot.claims[0].metadata, "evidence_status": "conflicting"},
+            }
         )
+        conflicted_stages = []
+        for stage in self.snapshot.stages:
+            if stage.stage_name == "evidence_extraction":
+                evidence_output = dict(stage.output_json)
+                evidence_claims = [dict(item) for item in evidence_output["claims"]]
+                evidence_claims[0]["verification"] = "conflicting"
+                evidence_claims[0]["evidence_status"] = "conflicting"
+                evidence_output["claims"] = evidence_claims
+                conflicted_stages.append(stage.model_copy(update={"output_json": evidence_output}))
+            else:
+                conflicted_stages.append(stage)
         conflicted_snapshot = self.snapshot.model_copy(
-            update={"claims": [conflicted_claim]}
+            update={"claims": [conflicted_claim], "stages": conflicted_stages}
         )
 
         async def composer(_context, _schema):
