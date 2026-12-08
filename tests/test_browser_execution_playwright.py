@@ -28,6 +28,7 @@ class FakePinnedFetcher:
 <script>
   window.open('https://outside.example/popup');
   fetch('/write', {method: 'POST', body: 'must-not-leave-browser'});
+  try { new WebSocket('wss://outside.example/socket'); } catch (e) {}
 </script>
 </body></html>"""
             status = 200
@@ -119,6 +120,8 @@ class BrowserExecutionPlaywrightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.browser_metadata["service_workers"], "blocked")
         self.assertEqual(result.browser_metadata["downloads"], "disabled")
         self.assertEqual(result.browser_metadata["websockets"], "blocked")
+        self.assertEqual(result.browser_metadata["websocket_policy"], "browser_context_route_web_socket_deny")
+        self.assertFalse(any("outside.example" in url for url in fetcher.calls))
 
     async def test_safe_transport_follows_redirect_and_records_final_url(self):
         fetcher = FakeRedirectFetcher()
