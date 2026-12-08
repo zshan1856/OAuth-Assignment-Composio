@@ -817,6 +817,7 @@ class DocumentationDiscoveryStage:
             if stage is None:
                 raise DocumentationDiscoveryError("The documentation stage row disappeared before persistence.")
             source_id_by_url: dict[str, str] = {}
+            source_id_by_internal_id: dict[str, str] = {}
             for source in sources:
                 metadata = {
                     "contract_version": OUTPUT_CONTRACT,
@@ -851,6 +852,7 @@ class DocumentationDiscoveryStage:
                     raise DocumentationDiscoveryError("A discovered source could not be persisted.")
                 source_key = str(inserted_source[0])
                 source_id_by_url[source.url] = source_key
+                source_id_by_internal_id[str(source.source_id)] = source_key
                 _append_event(
                     connection, lease,
                     _stage_event(
@@ -911,6 +913,20 @@ class DocumentationDiscoveryStage:
             for output_source in output.get("sources", []):
                 if isinstance(output_source, dict):
                     output_source["source_id"] = source_id_by_url.get(output_source.get("url"))
+
+            # The model assessed temporary retrieval IDs before persistence.
+            # Rewrite those references to the canonical database source IDs so
+            # downstream stages never receive stale or unresolvable references.
+            assessment = output.get("agent_assessment")
+            proposal = assessment.get("proposal") if isinstance(assessment, dict) else None
+            source_assessments = (
+                proposal.get("source_assessments")
+                if isinstance(proposal, dict) else None
+            )
+            if isinstance(source_assessments, list):
+                for item in source_assessments:
+                    if isinstance(item, dict):
+                        item["source_id"] = source_id_by_internal_id.get(item.get("source_id"))
 
             connection.execute(
                 """
