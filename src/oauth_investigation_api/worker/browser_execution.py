@@ -283,6 +283,24 @@ def _excerpt_around(text: str, quote: str, limit: int = 500) -> str:
     return excerpt[:limit]
 
 
+def _pending_agent_test_count(
+    active_plans: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+) -> int:
+    """Count active agent plans without a terminal result in this attempt."""
+    active_ids = {
+        item.get("test_run_id")
+        for item in active_plans
+        if isinstance(item.get("test_run_id"), str)
+    }
+    completed_ids = {
+        item.get("test_run_id")
+        for item in results
+        if isinstance(item, dict) and item.get("test_run_id") in active_ids
+    }
+    return max(0, len(active_ids - completed_ids))
+
+
 class PlaywrightBrowserExecutor:
     """Ephemeral Chromium runner with every HTTP request brokered by safe_http."""
 
@@ -1068,7 +1086,7 @@ class BrowserExecutionStage:
     ) -> dict[str, Any]:
         passed = sum(1 for result in results if result["status"] == "completed")
         failed = sum(1 for result in results if result["status"] == "failed")
-        pending_agent = max(0, len(plans) - len(results))
+        pending_agent = _pending_agent_test_count(plans, results)
         limitations = []
         if blocked_reason:
             limitations.append(blocked_reason)
