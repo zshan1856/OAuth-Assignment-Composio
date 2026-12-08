@@ -149,7 +149,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "blocked")
         self.assertEqual(result.reason, "upstream_stage_missing")
-        self.assertEqual(persist_terminal.call_args.args[5], "blocked")
+        self.assertEqual(persist_terminal.call_args.args[6], "blocked")
 
     async def test_provider_timeout_is_recorded_as_retryable_failure(self):
         repository = FakeRepository(FakeConnection())
@@ -177,8 +177,8 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "failed")
         self.assertEqual(result.reason, "provider_timeout")
-        self.assertEqual(persist_terminal.call_args.args[5], "failed")
-        self.assertTrue(persist_terminal.call_args.args[7])
+        self.assertEqual(persist_terminal.call_args.args[6], "failed")
+        self.assertTrue(persist_terminal.call_args.args[8])
 
 
 class Stage7PersistenceTests(unittest.TestCase):
