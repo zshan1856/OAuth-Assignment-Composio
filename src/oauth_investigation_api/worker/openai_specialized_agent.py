@@ -15,21 +15,96 @@ from .openai_structured_composer import (
     _aiohttp_request,
 )
 
-OPENAI_AGENT_OUTPUT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "additionalProperties": False,
-    "properties": {
-        "contract_version": {"type": "string"},
-        "agent_name": {"type": "string"},
-        "status": {"type": "string", "enum": ["completed", "partial", "needs_review", "refused"]},
-        "result": {"type": "object", "additionalProperties": True},
-        "limitations": {"type": "array", "items": {"type": "string"}},
-        "review_questions": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": [
-        "contract_version", "agent_name", "status", "result", "limitations", "review_questions"
-    ],
-}
+def _agent_schema(agent_name: str) -> dict[str, Any]:
+    string_array = {"type": "array", "items": {"type": "string"}}
+    if agent_name == "application_resolver":
+        result = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "selected_candidate_id": {"type": ["string", "null"]},
+                "candidate_rationales": {
+                    "type": "array",
+                    "items": {
+                        "type": "object", "additionalProperties": False,
+                        "properties": {
+                            "candidate_id": {"type": "string"},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["candidate_id", "reason"],
+                    },
+                },
+                "ambiguity": {"type": "string", "enum": ["none", "low", "high", "unknown"]},
+                "scenario_interpretation": {"type": ["string", "null"]},
+            },
+            "required": [
+                "selected_candidate_id", "candidate_rationales", "ambiguity",
+                "scenario_interpretation",
+            ],
+        }
+    elif agent_name == "documentation_discovery":
+        result = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "source_assessments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object", "additionalProperties": False,
+                        "properties": {
+                            "source_id": {"type": "string"},
+                            "relevance": {"type": "string", "enum": ["high", "medium", "low", "not_relevant"]},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["source_id", "relevance", "reason"],
+                    },
+                },
+                "coverage_gaps": string_array,
+                "research_questions": string_array,
+            },
+            "required": ["source_assessments", "coverage_gaps", "research_questions"],
+        }
+    else:
+        result = {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "proposals": {
+                    "type": "array",
+                    "items": {
+                        "type": "object", "additionalProperties": False,
+                        "properties": {
+                            "objective": {"type": "string"},
+                            "rationale": {"type": "string"},
+                            "source_claim_ids": string_array,
+                            "suggested_execution_mode": {
+                                "type": "string",
+                                "enum": ["read_only_browser", "human_review", "human_research_followup"],
+                            },
+                            "expected_observation": {"type": "string"},
+                        },
+                        "required": [
+                            "objective", "rationale", "source_claim_ids",
+                            "suggested_execution_mode", "expected_observation",
+                        ],
+                    },
+                },
+                "omitted_checks": string_array,
+            },
+            "required": ["proposals", "omitted_checks"],
+        }
+    return {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "contract_version": {"type": "string"},
+            "agent_name": {"type": "string"},
+            "status": {"type": "string", "enum": ["completed", "partial", "needs_review", "refused"]},
+            "result": result,
+            "limitations": string_array,
+            "review_questions": string_array,
+        },
+        "required": [
+            "contract_version", "agent_name", "status", "result",
+            "limitations", "review_questions",
+        ],
+    }
 
 _AGENT_INSTRUCTIONS = {
     "application_resolver": (
@@ -129,7 +204,7 @@ class OpenAISpecializedAgentClient:
                     "type": "json_schema",
                     "name": "oauth_specialist_agent_output",
                     "strict": True,
-                    "schema": OPENAI_AGENT_OUTPUT_SCHEMA,
+                    "schema": _agent_schema(agent_name),
                 }
             },
         }
