@@ -582,9 +582,7 @@ def persist_stage7_draft(
         updated = connection.execute(
             """
             UPDATE private.oauth_investigation_stage_runs
-            SET output_json=%s::jsonb,status='completed',
-                started_at=COALESCE(started_at,%s),completed_at=%s,
-                error=NULL,updated_at=clock_timestamp()
+            SET output_json=%s::jsonb,updated_at=clock_timestamp()
             WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
             """,
             (
