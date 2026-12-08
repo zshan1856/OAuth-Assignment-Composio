@@ -49,7 +49,7 @@ The API and worker are separate Railway services backed by this repository.
 ### API service
 
 - Builder: Railpack (Python project autodetection).
-- Start command: `uvicorn oauth_investigation_api.app:app --host 0.0.0.0 --port 8000`.
+- Start command: `uvicorn oauth_investigation_api.app:app --host 0.0.0.0 --port $PORT`.
 - Healthcheck path: `/api/v1/health`.
 - Root directory: repository root.
 - Required service variables: `DATABASE_URL` using the dedicated `oauth_api` login, and `OAUTH_CURSOR_SIGNING_KEY` (a private random secret of at least 32 bytes).
