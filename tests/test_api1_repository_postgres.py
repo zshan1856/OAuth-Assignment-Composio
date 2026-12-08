@@ -96,6 +96,7 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
                 repository.create_investigation(
                     changed,
                     idempotency_key,
+                    workspace_token,
                     package_version="0.1.0",
                 )
             self.assertEqual(caught.exception.status_code, 409)
