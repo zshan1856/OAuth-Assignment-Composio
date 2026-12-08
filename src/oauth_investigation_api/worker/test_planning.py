@@ -15,6 +15,11 @@ from uuid import UUID, uuid4
 
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
+from .specialized_agent_contracts import (
+    build_agent_failure_assessment,
+    validate_agent_envelope,
+    validate_test_planning_proposal,
+)
 
 STAGE_NAME = "test_planning"
 INPUT_CONTRACT = "test_planning.input.v1"
@@ -370,8 +375,9 @@ def build_test_plan(
 class TestPlanningStage:
     """Persist a deterministic, evidence-aware plan for one investigation run."""
 
-    def __init__(self, repository: WorkerLeaseRepository) -> None:
+    def __init__(self, repository: WorkerLeaseRepository, *, agent_client: Any | None = None) -> None:
         self.repository = repository
+        self.agent_client = agent_client
 
     async def __call__(self, lease: WorkerLease) -> TestPlanningExecution:
         return await self.execute(lease)
@@ -400,6 +406,77 @@ class TestPlanningStage:
         plans, coverage, limitations = build_test_plan(
             claims, application_name=snapshot["canonical_name"]
         )
+        agent_assessment: dict[str, Any] = {
+            "status": "not_configured",
+            "limitations": ["test_planner_agent_not_configured"],
+            "proposals": [],
+            "omitted_checks": [],
+        }
+        if self.agent_client is not None:
+            try:
+                raw_agent = await self.agent_client("test_planner", {
+                    "contract_version": "test_planning.agent_input.v1",
+                    "application": {
+                        "name": snapshot["canonical_name"],
+                        "domain": snapshot["canonical_domain"],
+                    },
+                    "validated_evidence_claims": claims,
+                    "permitted_execution_modes": [
+                        "read_only_browser", "human_review", "human_research_followup"
+                    ],
+                    "prohibited_actions": [
+                        "credential_creation_or_rotation",
+                        "external_application_submission_or_modification",
+                        "provider_account_configuration_changes",
+                        "real_oauth_consent_or_authorization",
+                    ],
+                })
+                envelope = validate_agent_envelope(
+                    raw_agent,
+                    contract_version="agent.output.v1",
+                    agent_name="test_planner",
+                )
+                agent_assessment = {
+                    "status": envelope.status,
+                    "limitations": list(envelope.limitations),
+                    "review_questions": list(envelope.review_questions),
+                    "proposals": [],
+                    "omitted_checks": [],
+                }
+                if envelope.status in {"completed", "partial", "needs_review"}:
+                    proposal = validate_test_planning_proposal(
+                        envelope.result,
+                        claim_ids={item["claim_id"] for item in claims},
+                    )
+                    agent_assessment["proposals"] = [
+                        item.model_dump(mode="json") for item in proposal.proposals
+                    ]
+                    agent_assessment["omitted_checks"] = list(proposal.omitted_checks)
+                    # Agent suggestions may annotate only deterministic plans
+                    # backed by overlapping validated claims. They cannot add
+                    # executable tests or alter safety/owner/execution policy.
+                    for plan_item in plans:
+                        plan_claim_ids = set(plan_item["plan"]["source_claim_ids"])
+                        matches = [
+                            item for item in proposal.proposals
+                            if plan_claim_ids.intersection(item.source_claim_ids)
+                        ]
+                        if matches:
+                            plan_item["plan"]["agent_suggestions"] = [
+                                {
+                                    "objective": item.objective,
+                                    "expected_observation": item.expected_observation,
+                                    "rationale": item.rationale,
+                                }
+                                for item in matches[:3]
+                            ]
+            except Exception as exc:
+                agent_assessment = {
+                    **build_agent_failure_assessment("test_planner", exc),
+                    "proposals": [],
+                    "omitted_checks": [],
+                }
+
         if snapshot.get("unvalidated_claim_count", 0):
             limitations.append(
                 f"{snapshot['unvalidated_claim_count']} Stage 4 claim(s) were excluded because persisted claim or source references did not reconcile."
@@ -422,6 +499,7 @@ class TestPlanningStage:
                 "claim_count": len(claims),
             },
             "tests": plans,
+            "agent_assessment": agent_assessment,
             "coverage": coverage,
             "safety_boundaries": _safety_boundaries(),
             "limitations": limitations,

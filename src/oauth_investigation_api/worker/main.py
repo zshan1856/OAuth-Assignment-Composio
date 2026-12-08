@@ -16,6 +16,7 @@ from .consumer import WorkerQueueConsumer
 from .lease import WorkerLeaseRepository
 from .lifecycle import run_worker_lifecycle
 from .openai_structured_composer import OpenAIStructuredComposer
+from .openai_specialized_agent import OpenAISpecializedAgentClient
 from .orchestrator import (
     InvestigationOrchestrator,
     StageHandler,
@@ -34,6 +35,7 @@ def build_production_consumer(
     fetcher: Callable[..., Any] | None = None,
     composio_client: Any | None = None,
     evidence_client: Any | None = None,
+    specialized_agent_client: Any | None = None,
     browser_executor_factory: Callable[..., Any] | None = None,
 ) -> WorkerQueueConsumer:
     """Build the real queue consumer, refusing incomplete stage registries.
@@ -63,6 +65,7 @@ def build_production_consumer(
         browser_executor_factory=browser_executor_factory,
         guide_composer=guide_composer,
         guide_publication_enabled=guide_composer is not None,
+        specialized_agent_client=specialized_agent_client,
     )
     orchestrator.assert_ready()
     return WorkerQueueConsumer(
@@ -121,12 +124,14 @@ async def _run_production(settings: WorkerSettings) -> int:
     shutdown_event = asyncio.Event()
     _install_shutdown_handlers(shutdown_event)
 
-    # Fail closed at startup when either required guide-composition setting is
-    # absent. Stage 4 independently validates its own OpenAI configuration.
+    # Fail closed at startup unless the guide composer and specialist-agent
+    # clients are configured. Stage 4 validates its extraction model separately.
     guide_composer = OpenAIStructuredComposer.from_environment()
+    specialized_agent_client = OpenAISpecializedAgentClient.from_environment()
     consumer = build_production_consumer(
         settings,
         guide_composer=guide_composer,
+        specialized_agent_client=specialized_agent_client,
     )
     await run_worker_lifecycle(consumer.run, shutdown_event)
     return 0
@@ -152,7 +157,8 @@ def main() -> int:
     if os.environ.get("WORKER_ENABLE_INVESTIGATION_PIPELINE") != "1":
         sys.stderr.write(
             "Investigation execution is disabled. Set WORKER_ENABLE_INVESTIGATION_PIPELINE=1 "
-            "only after configuring the worker and OpenAI guide model.\n"
+            "only after configuring the worker, OpenAI API key, evidence extraction model, "
+            "and guide model. Specialist agent proposals also require their configured model.\n"
         )
         return 2
 

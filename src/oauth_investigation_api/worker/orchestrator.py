@@ -416,6 +416,7 @@ def build_investigation_orchestrator(
     browser_executor_factory: Callable[..., Any] | None = None,
     guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     guide_publication_enabled: bool = False,
+    specialized_agent_client: Any | None = None,
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved stage implementations.
 
@@ -423,12 +424,15 @@ def build_investigation_orchestrator(
     together only when a composer is injected; Stage 9 is registered only when
     publication is explicitly enabled.
     """
-    stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
+    stage_options: dict[str, Any] = {
+        "identity_verifier": identity_verifier,
+        "agent_client": specialized_agent_client,
+    }
     if fetcher is not None:
         stage_options["fetcher"] = fetcher
     stage = ApplicationResolutionStage(repository, **stage_options)
 
-    documentation_options: dict[str, Any] = {}
+    documentation_options: dict[str, Any] = {"agent_client": specialized_agent_client}
     if fetcher is not None:
         documentation_options["fetcher"] = fetcher
     documentation_stage = DocumentationDiscoveryStage(repository, **documentation_options)
@@ -439,7 +443,9 @@ def build_investigation_orchestrator(
     managed_oauth_stage = ComposioManagedOAuthLookupStage(repository, **managed_options)
 
     evidence_extraction_stage = EvidenceExtractionStage(repository, client=evidence_client)
-    test_planning_stage = TestPlanningStage(repository)
+    test_planning_stage = TestPlanningStage(
+        repository, agent_client=specialized_agent_client
+    )
 
     browser_options: dict[str, Any] = {}
     if browser_executor_factory is not None:

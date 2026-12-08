@@ -13,6 +13,7 @@ from oauth_investigation_api.worker.documentation_discovery import (
     _discover_links,
     _normalise_candidate_url,
     _parse_documentation,
+    remap_discovery_source_ids,
 )
 from oauth_investigation_api.worker.lease import WorkerLease
 from oauth_investigation_api.worker.safe_http import (
@@ -173,6 +174,46 @@ class DocumentationDiscoveryRedirectTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(source.excerpt)
 
 
+class DocumentationSourceIdRemappingTests(unittest.TestCase):
+    def test_persisted_source_ids_replace_temporary_ids_in_both_output_paths(self):
+        output = {
+            "sources": [
+                {"url": "https://developers.example.test/oauth", "source_id": "temporary-1"}
+            ],
+            "agent_assessment": {
+                "status": "completed",
+                "proposal": {
+                    "source_assessments": [
+                        {"source_id": "temporary-1", "relevance": "high"}
+                    ]
+                },
+            },
+        }
+        remap_discovery_source_ids(
+            output,
+            source_id_by_url={"https://developers.example.test/oauth": "persisted-uuid-1"},
+            source_id_by_internal_id={"temporary-1": "persisted-uuid-1"},
+        )
+        self.assertEqual(output["sources"][0]["source_id"], "persisted-uuid-1")
+        self.assertEqual(
+            output["agent_assessment"]["proposal"]["source_assessments"][0]["source_id"],
+            "persisted-uuid-1",
+        )
+
+    def test_unmapped_temporary_source_id_is_not_retained(self):
+        output = {
+            "sources": [{"url": "https://developers.example.test/missing"}],
+            "agent_assessment": {"proposal": {"source_assessments": [{"source_id": "unknown"}]}},
+        }
+        remap_discovery_source_ids(
+            output, source_id_by_url={}, source_id_by_internal_id={}
+        )
+        self.assertIsNone(output["sources"][0]["source_id"])
+        self.assertIsNone(
+            output["agent_assessment"]["proposal"]["source_assessments"][0]["source_id"]
+        )
+
+
 class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_stage_fetches_bounded_relevant_pages_and_returns_structured_output(self):
         lease = WorkerLease(
@@ -186,7 +227,33 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
         fetcher = _FakeFetcher()
         fetcher.root_final_url = "https://developers.example.test/reference/v2/"
-        stage = DocumentationDiscoveryStage(object(), fetcher=fetcher)
+        agent_calls = []
+
+        async def agent_client(agent_name, context):
+            agent_calls.append((agent_name, context))
+            return {
+                "contract_version": "agent.output.v1",
+                "agent_name": "documentation_discovery",
+                "status": "completed",
+                "result": {
+                    "source_assessments": [
+                        {
+                            "source_id": item["source_id"],
+                            "relevance": "high",
+                            "reason": "OAuth-related official documentation",
+                        }
+                        for item in context["sources"]
+                    ],
+                    "coverage_gaps": ["approval_and_verification"],
+                    "research_questions": ["Is app review required?"],
+                },
+                "limitations": [],
+                "review_questions": [],
+            }
+
+        stage = DocumentationDiscoveryStage(
+            object(), fetcher=fetcher, agent_client=agent_client
+        )
         snapshot = {
             "application_id": uuid4(),
             "canonical_name": "Example",
@@ -221,6 +288,15 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(persisted["blocked"], False)
         self.assertEqual(persisted["output"]["contract_version"], "documentation_discovery.output.v1")
+        self.assertEqual(len(agent_calls), 1)
+        self.assertEqual(agent_calls[0][0], "documentation_discovery")
+        self.assertEqual(
+            persisted["output"]["agent_assessment"]["status"], "completed"
+        )
+        self.assertEqual(
+            persisted["output"]["agent_assessment"]["proposal"]["coverage_gaps"],
+            ["approval_and_verification"],
+        )
         self.assertEqual(persisted["output"]["coverage"]["oauth_setup"], "found")
         self.assertEqual(persisted["output"]["coverage"]["application_registration"], "found")
         self.assertEqual(persisted["output"]["coverage"]["provider_configuration"], "found")

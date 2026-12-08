@@ -6,6 +6,7 @@ import unittest
 
 from oauth_investigation_api.worker.guide_composition import (
     GuideCompositionError, build_composer_context, compose_guide, _source_type,
+    _mandatory_limitations,
 )
 from oauth_investigation_api.worker.guide_composition_contract import (
     ApplicationIdentity, BrowserTestRecord, EvidenceClaimRecord, EvidenceReference,
@@ -410,6 +411,29 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["guide_json"]["managed_auth"]["lookup_status"], "partial")
         self.assertEqual(result["guide_json"]["managed_auth"]["availability"], "unknown")
         self.assertTrue(result["guide_json"]["limitations"])
+
+
+    def test_nested_agent_failures_are_mandatory_guide_limitations(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "agent_assessment": {
+                        "status": "unavailable",
+                        "failure_code": "specialized_agent_transport_error",
+                        "limitations": ["test_planner_agent_unavailable"],
+                    },
+                },
+            }) if stage.stage_name == "test_planning" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+        limitations = _mandatory_limitations(current)
+        descriptions = [item["description"] for item in limitations]
+        self.assertTrue(any("specialized_agent_transport_error" in item for item in descriptions))
+        self.assertIn("test_planner_agent_unavailable", descriptions)
+        self.assertTrue(any(item["severity"] == "high" for item in limitations))
 
     async def test_composer_cannot_supply_backend_owned_sections(self):
         async def composer(context, schema):

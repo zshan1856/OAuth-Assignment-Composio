@@ -57,6 +57,21 @@ class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
         self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[6:])
 
+    async def test_canonical_builder_injects_one_specialist_client_into_all_three_agents(self):
+        async def specialist_client(_agent_name, _context):
+            return {}
+
+        orchestrator = build_investigation_orchestrator(
+            object(), specialized_agent_client=specialist_client
+        )
+        resolver = orchestrator._handlers["application_resolution"]._stage
+        discovery = orchestrator._handlers["documentation_discovery"]
+        planner = orchestrator._handlers["test_planning"]._stage
+
+        self.assertIs(resolver.agent_client, specialist_client)
+        self.assertIs(discovery.agent_client, specialist_client)
+        self.assertIs(planner.agent_client, specialist_client)
+
     async def test_canonical_builder_registers_stage_eight_with_stage_seven_composer(self):
         async def composer(_context, _schema):
             return {}

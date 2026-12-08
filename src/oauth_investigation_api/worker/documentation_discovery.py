@@ -22,6 +22,11 @@ from ..api1_input_classification import classify_application_input
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
 from .safe_http import SourceFetchBudget, WorkerFetchError, fetch_https_url
+from .specialized_agent_contracts import (
+    build_agent_failure_assessment,
+    validate_agent_envelope,
+    validate_documentation_assessment,
+)
 
 STAGE_NAME = "documentation_discovery"
 INPUT_CONTRACT = "documentation_discovery.input.v1"
@@ -305,6 +310,26 @@ def _has_verified_developer_documentation_url(
     return False
 
 
+def remap_discovery_source_ids(
+    output: dict[str, Any],
+    *,
+    source_id_by_url: dict[str, str],
+    source_id_by_internal_id: dict[str, str],
+) -> None:
+    """Replace temporary retrieval IDs with persisted IDs in both output paths."""
+    for output_source in output.get("sources", []):
+        if isinstance(output_source, dict):
+            output_source["source_id"] = source_id_by_url.get(output_source.get("url"))
+
+    assessment = output.get("agent_assessment")
+    proposal = assessment.get("proposal") if isinstance(assessment, dict) else None
+    source_assessments = proposal.get("source_assessments") if isinstance(proposal, dict) else None
+    if isinstance(source_assessments, list):
+        for item in source_assessments:
+            if isinstance(item, dict):
+                item["source_id"] = source_id_by_internal_id.get(item.get("source_id"))
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -348,10 +373,12 @@ class DocumentationDiscoveryStage:
         *,
         fetcher: Any = fetch_https_url,
         fetch_budget_seconds: float = 60.0,
+        agent_client: Any | None = None,
     ) -> None:
         self.repository = repository
         self.fetcher = fetcher
         self.fetch_budget_seconds = fetch_budget_seconds
+        self.agent_client = agent_client
 
     async def __call__(self, lease: WorkerLease) -> DocumentationDiscoveryExecution:
         return await self.execute(lease)
@@ -440,6 +467,57 @@ class DocumentationDiscoveryStage:
                 sources.append(self._failed_root(developer_url, "inaccessible"))
 
         output = self._build_output(snapshot, sources)
+        output["agent_assessment"] = {
+            "status": "not_configured",
+            "limitations": ["documentation_discovery_agent_not_configured"],
+        }
+        if self.agent_client is not None:
+            source_context = [
+                {
+                    "source_id": str(item.source_id),
+                    "url": item.url,
+                    "title": item.title,
+                    "category": item.category,
+                    "retrieval_status": item.retrieval_status,
+                    "excerpt": item.excerpt or "",
+                }
+                for item in sources
+            ]
+            try:
+                raw_agent = await self.agent_client("documentation_discovery", {
+                    "contract_version": "documentation_discovery.agent_input.v1",
+                    "application": {
+                        "name": snapshot["canonical_name"],
+                        "domain": snapshot["canonical_domain"],
+                    },
+                    "sources": source_context,
+                    "allowed_coverage_gaps": list(_COVERAGE_CATEGORIES),
+                })
+                envelope = validate_agent_envelope(
+                    raw_agent,
+                    contract_version="agent.output.v1",
+                    agent_name="documentation_discovery",
+                )
+                assessment = {
+                    "status": envelope.status,
+                    "limitations": list(envelope.limitations),
+                    "review_questions": list(envelope.review_questions),
+                }
+                if envelope.status in {"completed", "partial", "needs_review"}:
+                    proposal = validate_documentation_assessment(
+                        envelope.result,
+                        source_ids={item["source_id"] for item in source_context},
+                        allowed_gaps=set(_COVERAGE_CATEGORIES),
+                    )
+                    assessment["proposal"] = proposal.model_dump(mode="json")
+                output["agent_assessment"] = assessment
+            except Exception as exc:
+                # Discovery remains bounded and deterministic; a failed advisory
+                # assessment cannot trigger additional crawling or source trust.
+                output["agent_assessment"] = build_agent_failure_assessment(
+                    "documentation_discovery", exc
+                )
+
         await asyncio.to_thread(
             self._persist_result, lease, snapshot, stage_run_id, attempt_number,
             started_at, started_event_id, sources, output, blocked=False,
@@ -759,6 +837,7 @@ class DocumentationDiscoveryStage:
             if stage is None:
                 raise DocumentationDiscoveryError("The documentation stage row disappeared before persistence.")
             source_id_by_url: dict[str, str] = {}
+            source_id_by_internal_id: dict[str, str] = {}
             for source in sources:
                 metadata = {
                     "contract_version": OUTPUT_CONTRACT,
@@ -793,6 +872,7 @@ class DocumentationDiscoveryStage:
                     raise DocumentationDiscoveryError("A discovered source could not be persisted.")
                 source_key = str(inserted_source[0])
                 source_id_by_url[source.url] = source_key
+                source_id_by_internal_id[str(source.source_id)] = source_key
                 _append_event(
                     connection, lease,
                     _stage_event(
@@ -850,9 +930,11 @@ class DocumentationDiscoveryStage:
                     ),
                 )
 
-            for output_source in output.get("sources", []):
-                if isinstance(output_source, dict):
-                    output_source["source_id"] = source_id_by_url.get(output_source.get("url"))
+            remap_discovery_source_ids(
+                output,
+                source_id_by_url=source_id_by_url,
+                source_id_by_internal_id=source_id_by_internal_id,
+            )
 
             connection.execute(
                 """
