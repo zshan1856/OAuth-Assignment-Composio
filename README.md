@@ -22,7 +22,7 @@ The approved identity policy uses `domain:v1:<canonical_domain>`. A name, alias,
 
 GitHub Actions uses a disposable PostgreSQL 17 service container for migration, security, worker fencing, stage persistence and Python contract tests. These checks do not connect to shared Supabase, Railway or WeWeb.
 
-See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validation.yml), the [Application Resolution stage contract](docs/application_resolution_stage_contract.md), the [Documentation Discovery stage contract](docs/documentation_discovery_stage_contract.md), the [Managed OAuth Lookup stage contract](docs/managed_oauth_lookup_stage_contract.md), the [Evidence Extraction stage contract](docs/evidence_extraction_stage_contract.md), and the [Test Planning stage contract](docs/test_planning_stage_contract.md).
+See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validation.yml), the [Application Resolution stage contract](docs/application_resolution_stage_contract.md), the [Documentation Discovery stage contract](docs/documentation_discovery_stage_contract.md), the [Managed OAuth Lookup stage contract](docs/managed_oauth_lookup_stage_contract.md), and the [Evidence Extraction stage contract](docs/evidence_extraction_stage_contract.md), and the [Test Planning stage contract](docs/test_planning_stage_contract.md).
 
 ## Repository layout
 

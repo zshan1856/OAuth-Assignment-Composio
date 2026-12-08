@@ -74,9 +74,9 @@ def official_evidence(domain="example.com"):
 
 
 def completed_later_stage_handlers():
-    """Test-only placeholders for Stages 5–9; Stages 3 and 4 stay canonical."""
+    """Test-only placeholders for Stages 6–9; Stages 3–5 stay canonical."""
     handlers = {}
-    for stage_name in STAGE_ORDER[4:]:
+    for stage_name in STAGE_ORDER[5:]:
         async def completed(_lease, _stage_name=stage_name):
             return StageExecutionResult(status="completed", detail=_stage_name)
         handlers[stage_name] = completed
@@ -306,6 +306,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "source.retrieved",
                 "source.discovered",
                 "source.retrieved",
+                "stage.completed",
+                "stage.started",
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
