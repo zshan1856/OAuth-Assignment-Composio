@@ -309,8 +309,17 @@ class InvestigationOrchestrator:
 
     @staticmethod
     def _safe_reason_code(value: Any) -> str:
-        candidate = getattr(value, "reason_code", None) or getattr(value, "reason", None)
-        if not isinstance(candidate, str) or not candidate.strip():
+        candidates = [value, getattr(value, "detail", None)]
+        candidate = None
+        for item in candidates:
+            if isinstance(item, Mapping):
+                candidate = item.get("reason_code") or item.get("reason")
+            else:
+                candidate = getattr(item, "reason_code", None) or getattr(item, "reason", None)
+            if isinstance(candidate, str) and candidate.strip():
+                break
+            candidate = None
+        if candidate is None:
             candidate = type(value).__name__
         return "".join(
             character for character in candidate.casefold()
