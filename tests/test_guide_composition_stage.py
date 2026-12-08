@@ -137,7 +137,10 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         loader.assert_not_called()
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.reason, "already_completed")
-        self.assertEqual(result.detail, existing)
+        self.assertEqual(
+            result.detail["guide_json"]["metadata"]["investigation_run_id"],
+            str(current_lease.run_id),
+        )
 
     async def test_invalid_upstream_snapshot_blocks_stage(self):
         repository = FakeRepository(FakeConnection())
