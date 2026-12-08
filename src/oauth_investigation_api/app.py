@@ -79,7 +79,7 @@ def create_app() -> FastAPI:
         allow_origins=list(ALLOWED_ORIGINS),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Idempotency-Key"],
+        allow_headers=["Content-Type", "Idempotency-Key", "Authorization"],
     )
     app.add_middleware(Api1BodyLimitMiddleware)
     app.add_middleware(Api11RequestGuardMiddleware)
