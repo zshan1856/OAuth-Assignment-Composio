@@ -196,23 +196,26 @@ def load_guide_composition_input(
                 for row in test_rows
             ]
 
-        return GuideCompositionInput(
-            investigation_id=UUID(str(investigation_id)),
-            run_id=lease.run_id,
-            application=ApplicationIdentity(
-                application_id=UUID(str(application_id)),
-                canonical_name=canonical_name,
-                canonical_domain=canonical_domain,
-                website_url=website_url,
-                developer_url=developer_url,
-                composio_toolkit_slug=toolkit_slug,
-            ),
-            scenario_input=_object(scenario_input, "scenario_input"),
-            stages=stages,
-            sources=sources,
-            claims=claims,
-            tests=tests,
-        )
+        try:
+            return GuideCompositionInput(
+                investigation_id=UUID(str(investigation_id)),
+                run_id=lease.run_id,
+                application=ApplicationIdentity(
+                    application_id=UUID(str(application_id)),
+                    canonical_name=canonical_name,
+                    canonical_domain=canonical_domain,
+                    website_url=website_url,
+                    developer_url=developer_url,
+                    composio_toolkit_slug=toolkit_slug,
+                ),
+                scenario_input=_object(scenario_input, "scenario_input"),
+                stages=stages,
+                sources=sources,
+                claims=claims,
+                tests=tests,
+            )
+        except Exception:
+            raise GuideCompositionError("composition_input_invalid") from None
     except GuideCompositionError:
         raise
     except Exception:
