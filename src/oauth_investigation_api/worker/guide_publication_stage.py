@@ -132,6 +132,9 @@ class GuidePublicationStage:
             input8.get("stage7_guide_sha256") != guide_hash
             or output8.get("guide_sha256") != guide_hash
             or str(output8.get("validated_stage7_run_id")) != str(row7[0])
+            or str(input8.get("stage7_run_id")) != str(row7[0])
+            or input8.get("stage7_attempt_number") != int(row7[2])
+            or input8.get("upstream_snapshot_sha256") != input7.get("input_snapshot_sha256")
             or input7.get("input_snapshot_sha256") is None
         ):
             raise GuideValidationError("publication_stage7_stage8_hash_mismatch")
