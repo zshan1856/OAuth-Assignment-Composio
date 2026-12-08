@@ -93,7 +93,7 @@ class GuideValidationPostgresTests(unittest.TestCase):
             ).fetchone()
             events = connection.execute(
                 """
-                SELECT event_type,parent_event_id,stage_run_id
+                SELECT event_type,event_id,parent_event_id,stage_run_id
                 FROM private.oauth_investigation_events
                 WHERE stage_run_id=(
                     SELECT id FROM private.oauth_investigation_stage_runs
@@ -112,9 +112,9 @@ class GuideValidationPostgresTests(unittest.TestCase):
         self.assertEqual(stage_row[4]["guide_sha256"], stage_row[3]["stage7_guide_sha256"])
         self.assertIsNone(stage_row[5])
         self.assertEqual([row[0] for row in events], ["stage.started", "stage.completed"])
-        self.assertIsNone(events[0][1])
-        self.assertEqual(events[1][1], events[0][2] if False else events[1][1])
-        self.assertEqual(events[0][2], events[1][2])
+        self.assertIsNone(events[0][2])
+        self.assertEqual(events[1][2], events[0][1])
+        self.assertEqual(events[0][3], events[1][3])
 
 
 if __name__ == "__main__":
