@@ -76,12 +76,22 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(str(raised.exception), "planned_test_reported_as_executed")
 
-    def test_conflicting_claim_requires_review(self):
-        guide = dict(self.stage7["guide_json"])
-        claim = dict(guide["evidence_summary"][0], verification_status="conflicting")
-        guide["evidence_summary"] = [claim]
+    async def test_conflicting_claim_requires_review(self):
+        conflicted_claim = self.snapshot.claims[0].model_copy(
+            update={"verification": "conflicting"}
+        )
+        conflicted_snapshot = self.snapshot.model_copy(
+            update={"claims": [conflicted_claim]}
+        )
+
+        async def composer(_context, _schema):
+            return draft()
+
+        conflicted_stage7 = await compose_guide(conflicted_snapshot, composer)
         result = validate_guide_semantics(
-            guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+            conflicted_stage7["guide_json"],
+            expected_run_id=conflicted_snapshot.run_id,
+            snapshot=conflicted_snapshot,
         )
         self.assertEqual(result["validation_status"], "needs_review")
         self.assertEqual(result["findings"][0]["code"], "conflicting_evidence_claim")
