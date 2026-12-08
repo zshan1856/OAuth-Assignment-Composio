@@ -304,8 +304,10 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
             ["redirect_uri.exact"],
         )
         self.assertEqual(
-            guide["metadata"]["last_verified_at"],
-            completed_at.isoformat(),
+            datetime.fromisoformat(
+                guide["metadata"]["last_verified_at"].replace("Z", "+00:00")
+            ),
+            completed_at,
         )
 
     async def test_upstream_limitations_are_retained_in_final_guide(self):
