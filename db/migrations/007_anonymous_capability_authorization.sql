@@ -20,6 +20,19 @@ CREATE INDEX oauth_investigations_workspace_created_idx
 
 -- Existing prototype rows remain NULL and are intentionally invisible to browser API roles.
 -- Never assign them to a shared/default anonymous workspace.
+-- Narrow owner-executed projection for guide-share RLS. It exposes only the
+-- investigation IDs matching the transaction-local read-only capability.
+CREATE OR REPLACE VIEW private.oauth_api_guide_access
+WITH (security_barrier=true) AS
+SELECT id AS investigation_id
+FROM private.oauth_investigations
+WHERE current_setting('oauth.capability_scope', true)='guide'
+  AND guide_share_token_hash =
+    CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
+      THEN decode(current_setting('oauth.capability_hash', true),'hex') END;
+ALTER VIEW private.oauth_api_guide_access OWNER TO oauth_function_owner;
+GRANT SELECT ON private.oauth_api_guide_access TO oauth_api;
+
 DROP POLICY IF EXISTS oauth_investigations_api_read ON private.oauth_investigations;
 DROP POLICY IF EXISTS oauth_investigations_api_insert ON private.oauth_investigations;
 DROP POLICY IF EXISTS oauth_investigations_api_read ON private.oauth_investigations;
@@ -97,10 +110,8 @@ USING (
     AND stage_name='guide_validation' AND status='completed'
     AND EXISTS (
       SELECT 1 FROM private.oauth_guide_versions g
-      JOIN private.oauth_investigations i ON i.id=g.investigation_id
       WHERE g.source_run_id=oauth_investigation_stage_runs.run_id
-        AND i.guide_share_token_hash =
-          CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
+    )
   )
 );
 
@@ -141,12 +152,8 @@ USING (
     WHERE i.id=oauth_guide_versions.investigation_id
   )
   OR EXISTS (
-    SELECT 1 FROM private.oauth_investigations i
-    WHERE i.id=oauth_guide_versions.investigation_id
-      AND current_setting('oauth.capability_scope', true)='guide'
-      AND i.guide_share_token_hash =
-        CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
-          THEN decode(current_setting('oauth.capability_hash', true),'hex') END
+    SELECT 1 FROM private.oauth_api_guide_access a
+    WHERE a.investigation_id=oauth_guide_versions.investigation_id
   )
 );
 
