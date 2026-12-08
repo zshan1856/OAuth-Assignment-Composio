@@ -34,6 +34,7 @@ class WorkerSettings:
     poll_interval_seconds: float
     renewal_interval_seconds: float
     renewal_timeout_seconds: float
+    composio_api_key: str | None = None
 
     @classmethod
     def from_environment(cls) -> "WorkerSettings":
@@ -72,6 +73,13 @@ class WorkerSettings:
                 "Worker renewal timing must fit inside the lease duration."
             )
 
+        raw_composio_api_key = os.environ.get("COMPOSIO_API_KEY")
+        composio_api_key = raw_composio_api_key.strip() if raw_composio_api_key else None
+        if composio_api_key == "":
+            composio_api_key = None
+        if composio_api_key is not None and len(composio_api_key) > 4096:
+            raise WorkerConfigurationError("COMPOSIO_API_KEY exceeds the supported length.")
+
         return cls(
             database_url=raw_database_url.strip(),
             worker_id=worker_id,
@@ -79,4 +87,5 @@ class WorkerSettings:
             poll_interval_seconds=poll_interval,
             renewal_interval_seconds=renewal_interval,
             renewal_timeout_seconds=renewal_timeout,
+            composio_api_key=composio_api_key,
         )

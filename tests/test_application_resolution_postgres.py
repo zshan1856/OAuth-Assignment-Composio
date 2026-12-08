@@ -74,9 +74,9 @@ def official_evidence(domain="example.com"):
 
 
 def completed_later_stage_handlers():
-    """Test-only placeholders for Stages 3–9; never production handlers."""
+    """Test-only placeholders for Stages 4–9; Stage 3 stays canonical."""
     handlers = {}
-    for stage_name in STAGE_ORDER[2:]:
+    for stage_name in STAGE_ORDER[3:]:
         async def completed(_lease, _stage_name=stage_name):
             return StageExecutionResult(status="completed", detail=_stage_name)
         handlers[stage_name] = completed
@@ -290,13 +290,17 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "source.discovered",
                 "source.retrieved",
                 "stage.completed",
+                "stage.started",
+                "stage.completed",
             ],
         )
         stage_two_started = next(
             row for row in events if row[1] == "stage.started" and row[2] != events[2][2]
         )
-        self.assertEqual(events[-1][3], stage_two_started[0])
-        self.assertEqual(events[-1][2], stage_two_started[2])
+        stage_two_completed = next(
+            row for row in events if row[1] == "stage.completed" and row[2] == stage_two_started[2]
+        )
+        self.assertEqual(stage_two_completed[3], stage_two_started[0])
 
     async def test_unverified_candidate_goes_to_existing_blocking_review(self):
         app_id = uuid4()

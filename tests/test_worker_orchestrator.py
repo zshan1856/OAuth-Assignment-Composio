@@ -13,6 +13,7 @@ from oauth_investigation_api.worker.orchestrator import (
     StageExecutionResult,
     StageHandlerContractError,
     STAGE_ORDER,
+    build_investigation_orchestrator,
 )
 
 
@@ -48,6 +49,10 @@ class FakeApplicationResolutionStage:
 
 
 class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_canonical_builder_registers_stage_three_without_optional_api_key(self):
+        orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[3:])
+
     async def test_incomplete_registry_fails_before_any_stage_runs(self):
         calls = []
 

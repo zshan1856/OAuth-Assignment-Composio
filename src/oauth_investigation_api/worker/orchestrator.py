@@ -15,6 +15,7 @@ from .application_resolution import (
     VerifiedApplicationIdentity,
 )
 from .documentation_discovery import DocumentationDiscoveryStage
+from .managed_oauth_lookup import ComposioManagedOAuthLookupStage
 from .lease import WorkerLease
 
 
@@ -76,6 +77,21 @@ class ApplicationResolutionHandler:
 
     async def __call__(self, lease: WorkerLease) -> ResolutionExecution:
         return await self._stage.execute(lease)
+
+
+class ManagedOAuthLookupHandler:
+    """Adapt lookup outcomes to the pipeline's stage-execution contract."""
+
+    def __init__(self, stage: ComposioManagedOAuthLookupStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("A ComposioManagedOAuthLookupStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        # supported/unsupported/ambiguous/unavailable are lookup outcomes.
+        # The attempt itself completed and its full result is persisted by Stage 3.
+        result = await self._stage.execute(lease)
+        return StageExecutionResult(status="completed", detail=result)
 
 
 class InvestigationOrchestrator:
@@ -167,12 +183,14 @@ def build_investigation_orchestrator(
     later_stage_handlers: Mapping[str, StageHandler] | None = None,
     identity_verifier: Callable[[dict[str, Any]], VerifiedApplicationIdentity | None] | None = None,
     fetcher: Callable[..., Any] | None = None,
+    composio_api_key: str | None = None,
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved Stage 1 implementation.
 
-    Application Resolution and Documentation Discovery are registered by the
-    canonical builder. Stages 3–9 are injected only when their real handlers
-    exist. The default registry is intentionally incomplete and cannot start a run.
+    Application Resolution, Documentation Discovery and Managed OAuth Lookup
+    are registered by the canonical builder. Stages 4–9 are injected only when
+    their real handlers exist. The default registry is intentionally incomplete
+    and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
     if fetcher is not None:
@@ -182,13 +200,18 @@ def build_investigation_orchestrator(
     if fetcher is not None:
         documentation_options["fetcher"] = fetcher
     documentation_stage = DocumentationDiscoveryStage(repository, **documentation_options)
+    managed_oauth_stage = ComposioManagedOAuthLookupStage(
+        repository,
+        api_key=composio_api_key,
+    )
     handlers: dict[str, StageHandler] = {
         "application_resolution": ApplicationResolutionHandler(stage),
         "documentation_discovery": documentation_stage,
+        "managed_oauth_lookup": ManagedOAuthLookupHandler(managed_oauth_stage),
     }
     if later_stage_handlers:
         reserved = set(later_stage_handlers) & {
-            "application_resolution", "documentation_discovery"
+            "application_resolution", "documentation_discovery", "managed_oauth_lookup"
         }
         if reserved:
             raise ValueError(

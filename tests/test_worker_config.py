@@ -30,6 +30,21 @@ class WorkerSettingsTests(unittest.TestCase):
         self.assertEqual(settings.lease_duration_seconds, 300)
         self.assertEqual(settings.poll_interval_seconds, 2.0)
 
+    def test_loads_optional_composio_api_key_without_requiring_it(self):
+        base = {"WORKER_DATABASE_URL": "postgresql://worker", "WORKER_ID": "worker-1"}
+        with patch.dict(os.environ, base, clear=True):
+            self.assertIsNone(WorkerSettings.from_environment().composio_api_key)
+        with patch.dict(os.environ, {**base, "COMPOSIO_API_KEY": "  synthetic-key  "}, clear=True):
+            self.assertEqual(WorkerSettings.from_environment().composio_api_key, "synthetic-key")
+        with patch.dict(os.environ, {**base, "COMPOSIO_API_KEY": "   "}, clear=True):
+            self.assertIsNone(WorkerSettings.from_environment().composio_api_key)
+
+    def test_rejects_oversized_composio_api_key(self):
+        env = {"WORKER_DATABASE_URL": "postgresql://worker", "WORKER_ID": "worker-1", "COMPOSIO_API_KEY": "x" * 4097}
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(WorkerConfigurationError):
+                WorkerSettings.from_environment()
+
     def test_loads_valid_overrides(self):
         env = {
             "WORKER_DATABASE_URL": "postgresql://worker",
