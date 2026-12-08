@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from .api1_body_limit import Api1BodyLimitMiddleware
 from .api1_router import router as api1_router
+from .api4_router import router as api4_router
 from .config import ApiSettings
 from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
 from .health import router as health_router
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(api1_router)
+    app.include_router(api4_router)
     return app
 
 
