@@ -60,7 +60,8 @@ class GuideCompositionInputContractTests(unittest.TestCase):
                     "source_title": "OAuth docs", "content_hash": "a" * 64,
                     "quote": excerpt, "location": "OAuth setup", "support_type": "direct",
                 }],
-                "test_run_id": None, "observed_at": None, "metadata": {},
+                "test_run_id": None, "observed_at": None,
+                "metadata": {"claim_type": "redirect_uri", "evidence_status": "verified"},
             }],
             "tests": [{
                 "id": str(test_id), "investigation_id": str(investigation_id), "run_id": str(run_id), "stage_run_id": str(planning_stage_id),
