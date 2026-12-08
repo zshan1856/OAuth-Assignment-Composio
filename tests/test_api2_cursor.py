@@ -14,6 +14,8 @@ from oauth_investigation_api.api2_cursor import (
 
 KEY = b"test-only-api2-cursor-signing-key-32-bytes"
 CREATED_AT = datetime(2026, 12, 8, 12, 30, 45, 123456, tzinfo=timezone.utc)
+WORKSPACE_A = bytes.fromhex('11' * 32)
+WORKSPACE_B = bytes.fromhex('22' * 32)
 INVESTIGATION_ID = UUID("d4f5e0d2-79bb-4c4b-8a66-18e8c2f5b10a")
 
 
@@ -42,6 +44,20 @@ class Api2CursorTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(InvalidCursorError):
                     decode_cursor(value, KEY)
+
+    def test_workspace_bound_cursor_rejects_replay_in_another_workspace(self):
+        cursor = encode_cursor(CREATED_AT, INVESTIGATION_ID, KEY, WORKSPACE_A)
+        self.assertEqual(
+            decode_cursor(cursor, KEY, WORKSPACE_A),
+            (CREATED_AT, INVESTIGATION_ID),
+        )
+        with self.assertRaises(InvalidCursorError):
+            decode_cursor(cursor, KEY, WORKSPACE_B)
+
+    def test_workspace_bound_cursor_rejects_legacy_unscoped_cursor(self):
+        cursor = encode_cursor(CREATED_AT, INVESTIGATION_ID, KEY)
+        with self.assertRaises(InvalidCursorError):
+            decode_cursor(cursor, KEY, WORKSPACE_A)
 
     def test_weak_or_missing_key_is_rejected(self):
         with self.assertRaises(CursorSigningKeyError):
