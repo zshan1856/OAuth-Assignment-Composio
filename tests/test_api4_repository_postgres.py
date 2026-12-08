@@ -2,7 +2,7 @@
 
 import os
 import unittest
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 
@@ -60,7 +60,7 @@ class Api4RepositoryPostgresTests(unittest.TestCase):
             result = Api4Repository(
                 database_url,
                 connect=connect_as_api,
-            ).get_latest_run(__import__("uuid").UUID(investigation_id))
+            ).get_latest_run(UUID(investigation_id))
 
             self.assertEqual(result["investigation_id"], investigation_id)
             self.assertEqual(result["latest_run"]["run_id"], run_id)
