@@ -60,14 +60,45 @@ def snapshot() -> GuideCompositionInput:
         },
         execution_result={}, assertions=[], artifacts=[], browser_metadata={},
     )
+    application_payload = {
+        "application_id": str(app_id),
+        "canonical_name": "Example App",
+        "canonical_domain": "example.com",
+    }
     outputs = {
-        "application_resolution": {},
-        "documentation_discovery": {},
+        "application_resolution": {
+            "contract_version": "application_resolution.output.v1",
+            "resolution_status": "resolved",
+            "application_id": str(app_id),
+            "canonical_application": {
+                "canonical_name": "Example App",
+                "canonical_domain": "example.com",
+                "website_url": "https://example.com/",
+                "developer_url": "https://example.com/developers",
+            },
+        },
+        "documentation_discovery": {
+            "contract_version": "documentation_discovery.output.v1",
+            "discovery_status": "completed",
+            "application": application_payload,
+            "sources": [{
+                "source_id": str(source_id),
+                "url": source.source_url,
+                "canonical_url": source.canonical_url,
+                "title": source.title,
+                "authority": "official",
+                "retrieval_status": "retrieved",
+                "content_hash": source.content_hash,
+            }],
+            "limitations": [],
+        },
         "managed_oauth_lookup": {
             "contract_version": "managed_oauth_lookup.output.v1",
             "lookup_status": "supported",
+            "application": application_payload,
             "toolkit": {"slug": "example", "name": "Example", "managed_auth_schemes": ["oauth2"]},
             "provider_side_oauth_setup_required": True, "limitations": [],
+            "sources": [],
         },
         "evidence_extraction": {
             "contract_version": "evidence_extraction.output.v1",
