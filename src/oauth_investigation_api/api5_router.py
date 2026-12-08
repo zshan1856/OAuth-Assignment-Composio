@@ -46,8 +46,8 @@ async def get_run_events(
         raise _api_error(SERVICE_UNAVAILABLE)
 
     repository = Api5Repository(
-        capability_hash=workspace_capability(request),
         settings.database_url,
+        capability_hash=workspace_capability(request),
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=max(settings.database_statement_timeout_ms, 5_000),
     )
