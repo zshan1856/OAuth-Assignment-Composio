@@ -111,7 +111,7 @@ class Api10Repository:
                            created_at, resume_requests
                     FROM private.oauth_investigation_runs
                     WHERE investigation_id=%s
-                    ORDER BY run_number DESC LIMIT 1 FOR UPDATE
+                    ORDER BY run_number DESC LIMIT 1
                     """, (investigation_id,)
                 ).fetchone()
                 if latest is None:
@@ -182,7 +182,7 @@ class Api10Repository:
                         "response_json": snapshot,
                         "accepted_at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
                     }
-                    conn.execute(
+                    updated = conn.execute(
                         """
                         UPDATE private.oauth_investigation_runs
                         SET execution_mode='resume', status='queued',
