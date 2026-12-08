@@ -188,6 +188,12 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             GuideCompositionInput.model_validate(value)
 
+    def test_claim_metadata_must_match_stage_output(self):
+        value = self.snapshot()
+        value["stages"][3]["output_json"]["claims"][0]["claim_type"] = "client_secret"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
     def test_claim_contradiction_group_must_match_normalized_row(self):
         value = self.snapshot()
         value["stages"][3]["output_json"]["claims"][0]["contradiction_group"] = "conflict-1"
