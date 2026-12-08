@@ -1,19 +1,61 @@
 """Worker command entry point.
 
-Only the controlled smoke mode is executable. Production queue processing remains
-disabled until the approved stage handlers and their recovery semantics exist.
+Only the controlled smoke mode is executable. The production consumer factory
+is wired to the nine-stage orchestrator but refuses to start until all agreed
+stage handlers are registered.
 """
 
 import asyncio
 import os
 import signal
 import sys
+from typing import Any, Mapping
 
 from .config import WorkerConfigurationError, WorkerSettings
+from .consumer import WorkerQueueConsumer
 from .lease import WorkerLeaseRepository
 from .lifecycle import run_worker_lifecycle
+from .orchestrator import (
+    InvestigationOrchestrator,
+    StageHandler,
+    build_investigation_orchestrator,
+)
 from .runtime import WorkerRuntime
 from .supervisor import LeaseSupervisor
+
+
+def build_production_consumer(
+    settings: WorkerSettings,
+    *,
+    later_stage_handlers: Mapping[str, StageHandler] | None = None,
+) -> WorkerQueueConsumer:
+    """Build the real queue-consumer path, failing before polling if incomplete.
+
+    Application Resolution is registered by the canonical orchestrator builder.
+    Stages 2–9 must be supplied by their approved implementations before this
+    function can return a consumer. No queue claim occurs during construction.
+    """
+    repository = WorkerLeaseRepository(
+        settings.database_url,
+        settings.worker_id,
+        lease_duration_seconds=settings.lease_duration_seconds,
+    )
+    supervisor = LeaseSupervisor(
+        repository,
+        renewal_interval_seconds=settings.renewal_interval_seconds,
+        renewal_timeout_seconds=settings.renewal_timeout_seconds,
+    )
+    orchestrator: InvestigationOrchestrator = build_investigation_orchestrator(
+        repository,
+        later_stage_handlers=later_stage_handlers,
+    )
+    orchestrator.assert_ready()
+    return WorkerQueueConsumer(
+        repository,
+        supervisor,
+        orchestrator,
+        poll_interval_seconds=settings.poll_interval_seconds,
+    )
 
 
 async def _run_smoke(settings: WorkerSettings) -> int:
@@ -65,7 +107,7 @@ def main() -> int:
 
     if os.environ.get("WORKER_SMOKE_MODE") != "1":
         sys.stderr.write(
-            "Production worker execution is disabled until stage handlers are implemented.\n"
+            "Production worker execution is disabled until all nine stage handlers are implemented.\n"
         )
         return 2
 
