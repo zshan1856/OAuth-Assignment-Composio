@@ -120,6 +120,10 @@ class InvestigationOrchestrator:
         for stage_name in STAGE_ORDER:
             result = await self._handlers[stage_name](lease)
             status = getattr(result, "status", None)
+            if not isinstance(status, str):
+                raise StageHandlerContractError(
+                    f"Stage {stage_name} did not return a string execution status."
+                )
 
             if stage_name == "application_resolution":
                 if status == "resolved":
