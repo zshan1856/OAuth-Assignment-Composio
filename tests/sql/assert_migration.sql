@@ -26,7 +26,7 @@ BEGIN
   WHERE n.nspname='private' AND c.relkind='r' AND c.relname LIKE 'oauth_%' AND c.relrowsecurity;
   IF v_count<>9 THEN RAISE EXCEPTION 'RLS not enabled on all nine tables: %',v_count; END IF;
   SELECT count(*) INTO v_count FROM pg_policies WHERE schemaname='private' AND tablename LIKE 'oauth_%';
-  IF v_count<>29 THEN RAISE EXCEPTION 'Expected 29 OAuth policies, got %',v_count; END IF;
+  IF v_count<>30 THEN RAISE EXCEPTION 'Expected 30 OAuth policies after Migration 004, got %',v_count; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='oauth_api' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
      OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='oauth_worker' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
      OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='oauth_function_owner' AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls) THEN
@@ -46,6 +46,34 @@ BEGIN
   IF has_column_privilege('oauth_api','private.oauth_investigation_runs','metadata','SELECT') THEN
     RAISE EXCEPTION 'oauth_api can read protected run metadata';
   END IF;
+  IF NOT has_column_privilege('oauth_api','private.oauth_investigation_runs','resume_requests','SELECT')
+     OR NOT has_column_privilege('oauth_api','private.oauth_investigation_runs','resume_requests','UPDATE')
+     OR NOT has_column_privilege('oauth_api','private.oauth_investigation_runs','status','UPDATE')
+     OR NOT has_column_privilege('oauth_api','private.oauth_investigation_runs','execution_mode','UPDATE') THEN
+    RAISE EXCEPTION 'API 10 resume column grants are missing';
+  END IF;
+  IF has_table_privilege('oauth_api','private.oauth_investigation_runs','UPDATE')
+     OR has_column_privilege('oauth_api','private.oauth_investigation_runs','worker_id','UPDATE')
+     OR has_column_privilege('oauth_api','private.oauth_investigation_runs','lease_generation','UPDATE')
+     OR has_column_privilege('oauth_api','private.oauth_investigation_runs','metadata','UPDATE') THEN
+    RAISE EXCEPTION 'oauth_api has overly broad run UPDATE privileges';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='private' AND table_name='oauth_investigation_runs'
+      AND column_name='resume_requests' AND data_type='jsonb' AND is_nullable='NO'
+  ) THEN RAISE EXCEPTION 'resume_requests JSONB column missing'; END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname='oauth_runs_resume_requests_append_guard' AND NOT tgisinternal
+  ) OR to_regprocedure('private.guard_run_resume_requests_append()') IS NULL THEN
+    RAISE EXCEPTION 'API 10 append-only trigger guard missing';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='private' AND tablename='oauth_investigation_runs'
+      AND policyname='oauth_runs_api_resume_update' AND cmd='UPDATE' AND roles @> ARRAY['oauth_api']::name[]
+  ) THEN RAISE EXCEPTION 'API 10 resume RLS policy missing'; END IF;
   IF has_any_column_privilege('oauth_api','private.oauth_investigation_events','INSERT')
      OR has_any_column_privilege('oauth_api','private.oauth_investigation_events','UPDATE')
      OR has_any_column_privilege('oauth_api','private.oauth_guide_versions','INSERT')
