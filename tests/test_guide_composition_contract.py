@@ -123,6 +123,31 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         self.assertEqual(mapped["lookup_status"], "error")
         self.assertEqual(mapped["availability"], "unknown")
 
+    def test_no_identity_matched_toolkit_is_not_mistaken_for_provider_oauth_support(self):
+        from oauth_investigation_api.worker.guide_composition_contract import (
+            UpstreamStage,
+            map_managed_oauth,
+        )
+        stage = UpstreamStage(
+            run_id=uuid4(),
+            stage_name="managed_oauth_lookup",
+            stage_run_id=uuid4(),
+            attempt_number=1,
+            status="completed",
+            output_json={
+                "contract_version": "managed_oauth_lookup.output.v1",
+                "lookup_status": "unsupported",
+                "toolkit": None,
+                "provider_side_oauth_setup_required": None,
+                "limitations": [],
+            },
+        )
+        mapped = map_managed_oauth(stage)
+        self.assertEqual(mapped["lookup_status"], "not_found")
+        self.assertEqual(mapped["availability"], "unavailable")
+        self.assertEqual(mapped["custom_oauth_app_required"], "unknown")
+        self.assertTrue(mapped["limitations"])
+
     def test_upstream_needs_review_stage_cannot_be_composed(self):
         data = self.snapshot()
         browser = next(item for item in data["stages"] if item["stage_name"] == "browser_execution")
