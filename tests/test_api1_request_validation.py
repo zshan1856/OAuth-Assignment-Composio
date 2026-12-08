@@ -186,7 +186,10 @@ class Api1BodyLimitTests(unittest.TestCase):
             response = client.post(
                 "/api/v1/investigations",
                 content=body,
-                headers={"Content-Type": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + "A" * 43,
+                },
             )
 
         self.assertEqual(response.status_code, 422)
