@@ -90,23 +90,6 @@ class GuidePublicationStage:
     def _load_eligible_guide(self, lease: WorkerLease) -> dict[str, Any]:
         """Read and reconcile Stage 7/8 terminal records under the current lease."""
         with self.repository.fenced_transaction(lease) as connection:
-            rows = connection.execute(
-                """
-                SELECT id,attempt_number,status,input_json,output_json
-                FROM private.oauth_investigation_stage_runs
-                WHERE run_id=%s AND stage_name IN ('guide_composition','guide_validation')
-                ORDER BY stage_name,attempt_number DESC,created_at DESC,id DESC
-                """,
-                (lease.run_id,),
-            ).fetchall()
-        latest: dict[str, Any] = {}
-        for row in rows:
-            # First row per stage is its latest attempt because of the query ordering.
-            stage_name = None
-            # Stage identity is recovered from a second narrow query below; keeping the
-            # stage name in the main projection avoids trusting output JSON for identity.
-            latest.setdefault(str(row[0]), row)
-        with self.repository.fenced_transaction(lease) as connection:
             stage_rows = connection.execute(
                 """
                 SELECT DISTINCT ON (stage_name)
