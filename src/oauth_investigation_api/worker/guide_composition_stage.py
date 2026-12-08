@@ -282,9 +282,9 @@ class GuideCompositionStage:
                 raise GuideCompositionError("existing_stage_output_invalid")
 
             attempt_number = int(latest[1]) + 1 if latest is not None else 1
-            parent = connection.execute(
+            trace_row = connection.execute(
                 """
-                SELECT event_id,trace_id
+                SELECT trace_id
                 FROM private.oauth_investigation_events
                 WHERE run_id=%s
                 ORDER BY sequence_number DESC
@@ -292,9 +292,9 @@ class GuideCompositionStage:
                 """,
                 (lease.run_id,),
             ).fetchone()
-            if not isinstance(parent, (tuple, list)) or len(parent) != 2:
+            if not isinstance(trace_row, (tuple, list)) or len(trace_row) != 1:
                 raise GuideCompositionError("run_event_context_missing")
-            parent_event_id, trace_id = UUID(str(parent[0])), UUID(str(parent[1]))
+            trace_id = UUID(str(trace_row[0]))
             stage_run_id = uuid4()
             started_event_id = uuid4()
             connection.execute(
@@ -324,7 +324,7 @@ class GuideCompositionStage:
                 "run_id": str(lease.run_id),
                 "trace_id": str(trace_id),
                 "stage_run_id": str(stage_run_id),
-                "parent_event_id": str(parent_event_id),
+                "parent_event_id": None,
                 "sequence_number": 1,
                 "producer": {
                     "producer_type": "deterministic_service",
