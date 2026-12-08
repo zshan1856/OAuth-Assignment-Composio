@@ -63,7 +63,7 @@ Guide-share links use a URL fragment, not a query parameter, e.g. `https://<wewe
 - Use SHA-256 only as a lookup fingerprint for uniformly random 256-bit tokens; never accept a user-supplied hash in place of the bearer token.
 - Raw workspace tokens and derived share tokens must not be persisted in browser localStorage, IndexedDB, cookies, URL query strings, database JSON, logs or telemetry. For the initial WeWeb implementation, retain the workspace token in tab-scoped session state/sessionStorage only; provide an explicit user-controlled recovery/export path before production. Losing the workspace token means losing access to that workspace.
 - The v1 token has no automatic expiry. Its entropy is 256 bits. Revocation is an administrative operation: invalidate the workspace by replacing its `workspace_token_hash` on every investigation in that workspace with a newly generated hash and replace each affected `guide_share_token_hash`; existing guide-share links then stop working. A user-facing rotation/revocation workflow is not part of this contract revision and is a production-readiness limitation that must be addressed before broad public launch.
-- Do not log Authorization headers, raw tokens, token hashes, or derived token material. Redact authorization headers at the ASGI boundary and in Railway logs/traces.
+- Do not log Authorization headers, raw tokens, token hashes, or derived token material. The API process sanitizes rendered Python LogRecords process-wide before handlers emit them; this includes API, Uvicorn and in-process library loggers. This does not control platform-side Railway telemetry, external log drains, APM agents or collectors that capture request headers outside Python logging. Those sinks must be configured and independently verified to omit or redact Authorization values before production exposure.
 - Return the same generic 404 response for a nonexistent resource and a resource outside the presented capability's scope, preventing identifier enumeration.
 - Missing or invalid capability: HTTP 401 with stable code `unauthorized`; valid token with insufficient scope: HTTP 404 (same resource-not-found envelope); malformed token encoding: HTTP 401. Do not reveal whether a foreign resource exists.
 
@@ -156,12 +156,14 @@ The PostgreSQL 17 disposable CI and FastAPI test suite must cover:
 12. RLS denies reads without validated transaction-local capability context and prevents caller-controlled context spoofing.
 13. Worker claims, lease fencing, stage execution and guide publication continue to work without a browser token.
 14. API 11 remains public and reveals no sensitive data.
-15. Authorization values are absent from application logs, Railway logs, traces, exceptions, test snapshots and telemetry.
+15. Authorization values are absent from all in-process Python LogRecords, exception output, test snapshots and telemetry; verify Railway platform logs, external log drains, traces and APM collectors independently because process-level Python redaction cannot control those sinks.
 16. CORS preflight allows Authorization only for the two configured WeWeb origins; a non-allowed origin cannot read responses (while recognizing CORS is not auth).
 
 All tests use synthetic data in disposable PostgreSQL. Passing CI does not prove production network controls or live provider calls.
 
 ## 10. Migration and release sequence
+
+Production rollback procedure: see [Production capability rollback runbook](production_capability_rollback_runbook.md). The Migration 007 rollback SQL is for disposable CI baseline restoration only; it restores broad prototype API policies and MUST NOT be executed alone against a live/shared database.
 
 1. Review this contract against all API router/repository implementations, existing migrations 003–006, RLS policies and column-level grants.
 2. Implement API contract and migration 007 on a feature branch only.
