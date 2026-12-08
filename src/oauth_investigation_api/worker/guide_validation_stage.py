@@ -12,8 +12,11 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from .application_resolution import _append_event, _timestamp
-from .guide_composition import OUTPUT_CONTRACT as STAGE7_OUTPUT_CONTRACT
-from .guide_composition_models import validate_guide_document
+from .guide_composition import (
+    OUTPUT_CONTRACT as STAGE7_OUTPUT_CONTRACT,
+    _backend_fields,
+)
+from .guide_composition_models import BACKEND_OWNED_FIELDS, validate_guide_document
 from .guide_composition_repository import load_guide_composition_input
 from .guide_composition_stage import GuideCompositionStage
 from .lease import WorkerLease, WorkerLeaseRepository
@@ -102,6 +105,18 @@ def validate_guide_semantics(
         raise GuideValidationError("duplicate_claim_keys")
     if metadata.get("source_count") != len(sources) or metadata.get("claim_count") != len(claims):
         raise GuideValidationError("guide_metadata_counts_mismatch")
+
+    try:
+        generated_at = datetime.fromisoformat(metadata["generated_at"].replace("Z", "+00:00"))
+        expected_backend = validate_guide_document({
+            **guide,
+            **_backend_fields(snapshot, generated_at),
+        })
+    except Exception:
+        raise GuideValidationError("guide_backend_provenance_rebuild_failed") from None
+    for field in BACKEND_OWNED_FIELDS:
+        if guide.get(field) != expected_backend.get(field):
+            raise GuideValidationError("guide_" + field + "_provenance_mismatch")
 
     # Every cross-reference must resolve inside this exact guide.
     for index, source in enumerate(sources):
