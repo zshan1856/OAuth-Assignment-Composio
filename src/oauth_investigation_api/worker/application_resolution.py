@@ -283,7 +283,16 @@ class ApplicationResolutionStage:
                     "submitted_input": snapshot["submitted_input"],
                     "submitted_url": snapshot["submitted_url"],
                     "scenario_input": snapshot["scenario_input"],
-                    "candidates": snapshot["candidate_applications"],
+                    "candidates": [
+                        {
+                            "application_id": item["application_id"],
+                            "canonical_name": item["canonical_name"],
+                            "normalized_name": item["normalized_name"],
+                            "canonical_domain": item["canonical_domain"],
+                            "aliases": item["aliases"],
+                        }
+                        for item in snapshot["candidate_applications"]
+                    ],
                 })
                 envelope = validate_agent_envelope(
                     raw_agent,
