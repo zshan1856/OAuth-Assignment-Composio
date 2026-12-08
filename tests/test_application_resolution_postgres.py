@@ -259,10 +259,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "application_variants": [],
             },
         }
-        investigation_id, run_id = self.create_run(
-            submitted_input=app_name,
-            candidate=candidate,
-        )
+        investigation_id, run_id = self.create_run(candidate=candidate)
         repository, lease = self.claim(run_id)
         orchestrator = build_investigation_orchestrator(
             repository,
@@ -473,7 +470,11 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "application_variants": [],
             },
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input=app_name,
+            candidate=candidate,
+        )
+
         class FakeComposioDirectoryFetcher:
             async def __call__(self, url, *, api_key):
                 if "/toolkits?" in url:
