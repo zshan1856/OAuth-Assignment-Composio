@@ -55,7 +55,7 @@ class FakeApplicationResolutionStage:
 class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
     async def test_canonical_builder_registers_stage_three_without_optional_api_key(self):
         orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
-        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[5:])
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[6:])
 
     async def test_canonical_builder_does_not_allow_test_planning_override(self):
         with self.assertRaises(ValueError):
