@@ -55,6 +55,7 @@ class FakeConnection:
     def __init__(self, latest=None, started_event=None):
         self.latest = latest
         self.started_event = started_event or (uuid4(), uuid4())
+        self.inserted_stage_id = uuid4()
         self.queries = []
 
     def execute(self, query, params=()):
@@ -66,6 +67,8 @@ class FakeConnection:
             return FakeCursor(self.started_event)
         if "SELECT trace_id" in normalized:
             return FakeCursor((uuid4(),))
+        if "INSERT INTO private.oauth_investigation_stage_runs" in normalized:
+            return FakeCursor((self.inserted_stage_id,))
         if "SELECT id,status FROM private.oauth_investigation_stage_runs" in normalized:
             return FakeCursor((params[0], None))
         return FakeCursor(rowcount=1)
@@ -216,7 +219,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
                 repository, composer=composer
             ).execute(current_lease)
 
-        loader.assert_not_called()
+        loader.assert_called_once()
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.reason, "already_completed")
         self.assertEqual(
