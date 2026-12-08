@@ -55,7 +55,7 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
             object(),
             guide_composer=composer,
         )
-        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[7:])
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[8:])
 
         with self.assertRaises(PipelineNotReadyError) as raised:
             build_production_consumer(settings(), guide_composer=composer)
