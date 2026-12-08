@@ -144,8 +144,9 @@ class Api5RouteIntegrationTests(unittest.TestCase):
     def test_missing_database_configuration_returns_safe_503(self):
         with patch.dict(os.environ, {}, clear=True):
             context = TestClient(create_app())
-            with context:
-                response = context.get(f"/api/v1/runs/{RUN_ID}/events")
+            with context as client:
+                client.headers.update({"Authorization": "Bearer " + "A" * 43})
+                response = client.get(f"/api/v1/runs/{RUN_ID}/events")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"]["code"], "service_unavailable")
 
