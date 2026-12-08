@@ -452,18 +452,19 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_synthetic_nine_stage_pipeline_persists_and_publishes_end_to_end(self):
         app_id = uuid4()
+        domain = f"e2e-{uuid4().hex[:10]}.example"
         candidate = {
             "id": app_id,
             "canonical_name": "Example App",
             "normalized_name": "example app",
-            "identity_key": "domain:v1:example.com",
-            "canonical_domain": "example.com",
-            "website_url": "https://example.com/",
-            "developer_url": "https://docs.example.com/",
+            "identity_key": f"domain:v1:{domain}",
+            "canonical_domain": domain,
+            "website_url": f"https://{domain}/",
+            "developer_url": f"https://docs.{domain}/",
             "metadata": {
                 "identity_policy_version": "domain.v1",
-                "identity_evidence": official_evidence()
-                + [official_developer_evidence()],
+                "identity_evidence": official_evidence(domain=domain)
+                + [official_developer_evidence(domain=domain)],
                 "application_variants": [],
             },
         }
@@ -475,7 +476,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                         "items": [{
                             "slug": "example-app",
                             "name": "Example App",
-                            "meta": {"app_url": "https://example.com"},
+                            "meta": {"app_url": f"https://{domain}"},
                         }],
                         "next_cursor": None,
                     }
@@ -483,7 +484,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                     body = {
                         "slug": "example-app",
                         "name": "Example App",
-                        "meta": {"app_url": "https://example.com"},
+                        "meta": {"app_url": f"https://{domain}"},
                         "composio_managed_auth_schemes": ["oauth2"],
                         "composio_managed_auth": [{
                             "managed_app_id": "managed-example-ci",
