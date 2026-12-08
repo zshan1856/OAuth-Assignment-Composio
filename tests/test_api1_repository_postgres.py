@@ -9,6 +9,7 @@ import psycopg
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
 from oauth_investigation_api.errors import ApiError
+from oauth_investigation_api.capabilities import token_hash
 
 
 @unittest.skipUnless(os.environ.get("PGHOST"), "Disposable PostgreSQL CI service is not configured")
@@ -22,6 +23,7 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             f"{os.environ.get('PGDATABASE', 'oauth_validation')}"
         )
         idempotency_key = f"ci-api1-repository-{uuid4()}"
+        workspace_token = "A" * 43
         body = InvestigationCreateRequest(
             application_input="Synthetic API 1 integration fixture",
             scenario_description="Disposable PostgreSQL repository test",
@@ -38,6 +40,7 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             first = repository.create_investigation(
                 body,
                 idempotency_key,
+                workspace_token,
                 package_version="0.1.0",
             )
             investigation_id = first["investigation_id"]
@@ -57,7 +60,8 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
                 persisted = connection.execute(
                     """
                     SELECT i.application_id, i.submitted_input,
-                           i.create_response_json, r.status, r.execution_mode,
+                           i.create_response_json, i.workspace_token_hash,
+                           i.guide_share_token_hash, r.status, r.execution_mode,
                            e.event_type, e.sequence_number
                     FROM private.oauth_investigations i
                     JOIN private.oauth_investigation_runs r
@@ -72,7 +76,9 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             self.assertIsNone(persisted[0])
             self.assertEqual(persisted[1], body.application_input)
             self.assertEqual(persisted[2], first)
-            self.assertEqual(persisted[3:7], ("queued", "initial", "investigation.created", 1))
+            self.assertEqual(persisted[3], token_hash(workspace_token))
+            self.assertEqual(len(persisted[4]), 32)
+            self.assertEqual(persisted[5:9], ("queued", "initial", "investigation.created", 1))
 
             replay = repository.create_investigation(
                 body,
