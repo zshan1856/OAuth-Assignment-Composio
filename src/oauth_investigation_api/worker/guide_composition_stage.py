@@ -253,7 +253,7 @@ class GuideCompositionStage:
         with self.repository.fenced_transaction(lease) as connection:
             latest = connection.execute(
                 """
-                SELECT id,attempt_number,status,output_json
+                SELECT id,attempt_number,status,output_json,started_at
                 FROM private.oauth_investigation_stage_runs
                 WHERE run_id=%s AND stage_name=%s
                 ORDER BY attempt_number DESC,created_at DESC,id DESC
@@ -280,6 +280,30 @@ class GuideCompositionStage:
                         raise GuideCompositionError("existing_stage_output_invalid")
                     return {"existing_output": {**existing, "guide_json": guide}}
                 raise GuideCompositionError("existing_stage_output_invalid")
+
+            if latest is not None and latest[2] is None:
+                stage_run_id = UUID(str(latest[0]))
+                attempt_number = int(latest[1])
+                started_at = latest[4] or started_at
+                started_event = connection.execute(
+                    """
+                    SELECT event_id,trace_id
+                    FROM private.oauth_investigation_events
+                    WHERE run_id=%s AND stage_run_id=%s AND event_type='stage.started'
+                    ORDER BY sequence_number
+                    LIMIT 1
+                    """,
+                    (lease.run_id, stage_run_id),
+                ).fetchone()
+                if not isinstance(started_event, (tuple, list)) or len(started_event) != 2:
+                    raise GuideCompositionError("active_stage_start_event_missing")
+                return {
+                    "stage_run_id": stage_run_id,
+                    "trace_id": UUID(str(started_event[1])),
+                    "started_event_id": UUID(str(started_event[0])),
+                    "attempt_number": attempt_number,
+                    "started_at": started_at,
+                }
 
             attempt_number = int(latest[1]) + 1 if latest is not None else 1
             trace_row = connection.execute(
