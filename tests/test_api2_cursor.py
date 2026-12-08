@@ -54,6 +54,24 @@ class Api2CursorTests(unittest.TestCase):
         with self.assertRaises(InvalidCursorError):
             decode_cursor(cursor, KEY, WORKSPACE_B)
 
+    def test_workspace_bound_cursor_rejects_changed_filters(self):
+        cursor = encode_cursor(
+            CREATED_AT, INVESTIGATION_ID, KEY, WORKSPACE_A,
+            {"status": "completed", "q": "notion"},
+        )
+        self.assertEqual(
+            decode_cursor(cursor, KEY, WORKSPACE_A, {"status": "completed", "q": "notion"}),
+            (CREATED_AT, INVESTIGATION_ID),
+        )
+        for changed in (
+            {"status": "running", "q": "notion"},
+            {"status": "completed", "q": "slack"},
+            {"status": None, "q": "notion"},
+        ):
+            with self.subTest(filters=changed):
+                with self.assertRaises(InvalidCursorError):
+                    decode_cursor(cursor, KEY, WORKSPACE_A, changed)
+
     def test_workspace_bound_cursor_rejects_legacy_unscoped_cursor(self):
         cursor = encode_cursor(CREATED_AT, INVESTIGATION_ID, KEY)
         with self.assertRaises(InvalidCursorError):
