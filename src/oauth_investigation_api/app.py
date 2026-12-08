@@ -1,0 +1,129 @@
+"""FastAPI application factory and process entry point."""
+
+import json
+import logging
+import re
+from contextlib import asynccontextmanager
+from importlib.metadata import PackageNotFoundError, version
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from .config import ApiSettings
+from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
+from .health import router as health_router
+
+SERVICE_NAME = "oauth-investigation-api"
+DISTRIBUTION_NAME = "oauth-investigation-api"
+ALLOWED_ORIGINS = (
+    "https://oauth-agent-production.weweb.io",
+    "https://oauth-agent-editor.weweb.io",
+)
+_VERSION_PATTERN = re.compile(
+    r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?"
+    r"(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
+    r"(?:\+[a-z0-9]+(?:[.-][a-z0-9]+)*)?$",
+    re.IGNORECASE,
+)
+logger = logging.getLogger("oauth_investigation_api")
+
+
+def installed_package_version() -> str:
+    """Read and validate the installed distribution version; never invent a fallback."""
+    try:
+        package_version = version(DISTRIBUTION_NAME)
+    except PackageNotFoundError as exc:
+        raise RuntimeError("Required API package metadata is unavailable.") from exc
+    if not _VERSION_PATTERN.fullmatch(package_version):
+        raise RuntimeError("Required API package metadata is invalid.")
+    return package_version
+
+
+def _safe_json_log(event: str, **fields: str) -> None:
+    # Only call sites with fixed, allowlisted field names/values use this helper.
+    payload = {"service": SERVICE_NAME, "event": event, **fields}
+    logger.info(json.dumps(payload, separators=(",", ":"), sort_keys=True))
+
+
+def create_app() -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # API 11 requires package metadata to be valid before serving requests.
+        app.state.package_version = installed_package_version()
+        app.state.settings = ApiSettings.from_environment()
+        app.state.log_safe_event = _safe_json_log
+        yield
+
+    app = FastAPI(
+        title="OAuth Investigation API",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(ALLOWED_ORIGINS),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "Idempotency-Key"],
+    )
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        request.state.request_id = str(uuid4())
+        return await call_next(request)
+
+    @app.exception_handler(ApiError)
+    async def api_error_handler(request: Request, exc: ApiError):
+        request_id = getattr(request.state, "request_id", str(uuid4()))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=exc.public_payload(request_id),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(request: Request, exc: RequestValidationError):
+        request_id = getattr(request.state, "request_id", str(uuid4()))
+        error = ApiError(
+            status_code=VALIDATION_ERROR.status_code,
+            code=VALIDATION_ERROR.code,
+            message=VALIDATION_ERROR.message,
+            retryable=VALIDATION_ERROR.retryable,
+        )
+        return JSONResponse(status_code=error.status_code, content=error.public_payload(request_id))
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(request: Request, exc: Exception):
+        request_id = getattr(request.state, "request_id", str(uuid4()))
+        _safe_json_log("request_failed", request_id=request_id, code=INTERNAL_ERROR.code)
+        return JSONResponse(
+            status_code=INTERNAL_ERROR.status_code,
+            content=INTERNAL_ERROR.public_payload(request_id),
+        )
+
+    app.include_router(health_router)
+    return app
+
+
+app = create_app()
+
+
+def main() -> None:
+    import uvicorn
+
+    uvicorn.run(
+        "oauth_investigation_api.app:app",
+        host="0.0.0.0",
+        port=8000,
+        log_config=None,
+    )
+
+
+if __name__ == "__main__":
+    main()
