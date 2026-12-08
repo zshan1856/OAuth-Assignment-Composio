@@ -168,10 +168,17 @@ class PublicEvent(PublicModel):
     metadata: dict[str, Any]
 
 
+class PublicPagination(PublicModel):
+    after_sequence: int = Field(ge=0)
+    limit: int = Field(ge=1, le=500)
+    last_sequence_number: int = Field(ge=0)
+    has_more: bool
+
+
 class PublicEventHistory(PublicModel):
     run_id: UUID
     events: list[PublicEvent]
-    pagination: dict[str, Any]
+    pagination: PublicPagination
 
 
 def _uuid(value: Any, *, nullable: bool = False) -> UUID | None:
