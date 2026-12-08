@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
@@ -70,7 +71,7 @@ class GuidePublicationPostgresTests(unittest.TestCase):
             started_at=stage7_attempt["started_at"],
             output=stage7_output,
         )
-        with unittest.mock.patch(
+        with patch(
             "oauth_investigation_api.worker.guide_validation_stage.load_guide_composition_input",
             return_value=snapshot,
         ):
@@ -112,7 +113,7 @@ class GuidePublicationPostgresTests(unittest.TestCase):
             ).fetchone()
             events = connection.execute(
                 """
-                SELECT event_type,parent_event_id,stage_run_id,artifact_refs
+                SELECT event_type,event_id,parent_event_id,stage_run_id,artifact_refs
                 FROM private.oauth_investigation_events
                 WHERE stage_run_id=(
                     SELECT id FROM private.oauth_investigation_stage_runs
@@ -132,9 +133,9 @@ class GuidePublicationPostgresTests(unittest.TestCase):
         self.assertEqual(stage_row[1]["guide_version_id"], first.detail["guide_version_id"])
         self.assertIsNone(stage_row[2])
         self.assertEqual([row[0] for row in events], ["stage.started", "stage.completed"])
-        self.assertEqual(events[1][1], events[0][2] if False else events[0][1])
-        self.assertEqual(events[0][2], events[1][2])
-        self.assertEqual(events[1][3][0]["artifact_type"], "oauth_guide_version")
+        self.assertEqual(events[1][2], events[0][1])
+        self.assertEqual(events[0][3], events[1][3])
+        self.assertEqual(events[1][4][0]["artifact_type"], "oauth_guide_version")
 
     def test_stage9_refuses_non_valid_stage8_without_inserting_version(self):
         investigation_id, run_id, repository, lease, _stage7_attempt = self._prepare_validated_guide()
