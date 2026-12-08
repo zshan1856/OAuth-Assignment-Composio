@@ -42,7 +42,7 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
                 application_input=f"Synthetic API 9 fixture {uuid4()}",
             ),
             f"ci-api9-create-{uuid4()}",
-            "A".repeat(43),
+            "A" * 43,
             package_version="0.1.0",
         )
         investigation_id = UUID(created["investigation_id"])
