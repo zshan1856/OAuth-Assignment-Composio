@@ -81,6 +81,21 @@ class CapabilityRouteTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 401)
                     self.assertEqual(response.json()["error"]["code"], "unauthorized")
 
+    def test_cors_preflight_remains_public(self):
+        response = self.client.options(
+            f"/api/v1/investigations/{INVESTIGATION}/runs",
+            headers={
+                "Origin": "https://oauth-agent-production.weweb.io",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
+            },
+        )
+        self.assertNotEqual(response.status_code, 401)
+        self.assertEqual(
+            response.headers.get("access-control-allow-origin"),
+            "https://oauth-agent-production.weweb.io",
+        )
+
     def test_bearer_credentials_are_redacted_across_process_loggers(self):
         secret = "A" * 43
         cases = (
