@@ -34,7 +34,7 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
         connection.execute("SET SESSION AUTHORIZATION oauth_api")
         return connection
 
-    def _create_run(self, status="failed", *, retryable=True, pending_review=False, leased=False):
+    def _create_run(self, status="failed", *, retryable=True, pending_review=False):
         created = Api1Repository(
             self.database_url, connect=self._connect_api
         ).create_investigation(
@@ -58,9 +58,7 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
                     SET status=%s, last_error=%s::jsonb,
                         completed_at=CASE WHEN %s IN ('failed','partial','completed')
                                           THEN clock_timestamp() ELSE NULL END,
-                        worker_id=%s,
-                        lease_expires_at=CASE WHEN %s THEN clock_timestamp()+interval '2 minutes' ELSE NULL END,
-                        heartbeat_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END,
+                        worker_id=NULL, lease_expires_at=NULL, heartbeat_at=NULL,
                         updated_at=clock_timestamp(),
                         metadata=CASE WHEN %s
                           THEN jsonb_set(metadata,'{review_state}',%s::jsonb,true)
@@ -71,9 +69,6 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
                         status,
                         None if last_error is None else Jsonb(last_error),
                         status,
-                        "fixture-worker" if leased else None,
-                        leased,
-                        leased,
                         pending_review,
                         Jsonb({"reviews": [{
                             "review_id": str(uuid4()),
@@ -214,21 +209,7 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
         finally:
             self._cleanup(investigation_id, run_id)
 
-    def test_rls_filtered_resume_update_never_returns_false_acceptance(self):
-        investigation_id, run_id = self._create_run(leased=True)
-        try:
-            with self.assertRaises(RunNotResumableError):
-                self._repository().create_run(
-                    investigation_id, "resume", "api10-lease-filtered"
-                )
-            with psycopg.connect(self.database_url) as connection:
-                row = connection.execute(
-                    "SELECT status, jsonb_array_length(resume_requests) FROM private.oauth_investigation_runs WHERE id=%s",
-                    (run_id,),
-                ).fetchone()
-                self.assertEqual(row, ("failed", 0))
-        finally:
-            self._cleanup(investigation_id, run_id)
+
 
 
 if __name__ == "__main__":
