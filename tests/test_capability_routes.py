@@ -49,13 +49,21 @@ class CapabilityRouteTests(unittest.TestCase):
                     "code", "message", "details", "retryable", "request_id",
                 })
 
-    def test_bearer_credentials_are_redacted_from_api_logs(self):
+    def test_bearer_credentials_are_redacted_across_process_loggers(self):
         secret = "A" * 43
-        with self.assertLogs(logger, level="WARNING") as captured:
-            logger.warning("request header Authorization: Bearer %s", secret)
-        rendered = "\n".join(captured.output)
-        self.assertNotIn(secret, rendered)
-        self.assertIn("[REDACTED]", rendered)
+        cases = (
+            (logger, "request header Authorization: Bearer %s"),
+            (logging.getLogger("uvicorn.access"), "Authorization: Bearer %s"),
+            (logging.getLogger("uvicorn.error"), "request failed for Bearer %s"),
+            (logging.getLogger("third_party.telemetry"), "captured header bearer %s"),
+        )
+        for target_logger, message in cases:
+            with self.subTest(logger=target_logger.name):
+                with self.assertLogs(target_logger, level="WARNING") as captured:
+                    target_logger.warning(message, secret)
+                rendered = "\\n".join(captured.output)
+                self.assertNotIn(secret, rendered)
+                self.assertIn("[REDACTED]", rendered)
 
     def test_health_remains_public(self):
         response = self.client.get("/api/v1/health")
