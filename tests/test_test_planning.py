@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from oauth_investigation_api.worker.test_planning import (
@@ -8,7 +10,9 @@ from oauth_investigation_api.worker.test_planning import (
     OUTPUT_CONTRACT,
     _safety_boundaries,
     build_test_plan,
+    TestPlanningStage,
 )
+from oauth_investigation_api.worker.lease import WorkerLease
 
 
 def claim(
@@ -124,6 +128,79 @@ class TestPlanningPolicyTests(unittest.TestCase):
 
     def test_contract_version_is_stable(self):
         self.assertEqual(OUTPUT_CONTRACT, "test_planning.output.v1")
+
+
+
+class TestPlanningAgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agent_proposals_are_validated_persisted_and_only_annotate_safe_plans(self):
+        lease = WorkerLease(
+            run_id=uuid4(),
+            investigation_id=uuid4(),
+            run_number=1,
+            execution_mode="initial",
+            lease_generation=1,
+            lease_expires_at=datetime.now(timezone.utc),
+            lease_capability="b" * 64,
+        )
+        evidence_claim = claim()
+        calls = []
+
+        async def agent_client(agent_name, context):
+            calls.append((agent_name, context))
+            return {
+                "contract_version": "agent.output.v1",
+                "agent_name": "test_planner",
+                "status": "completed",
+                "result": {
+                    "proposals": [{
+                        "objective": "Recheck the documented authorization flow",
+                        "rationale": "The evidence claim is verified",
+                        "source_claim_ids": [evidence_claim["claim_id"]],
+                        "suggested_execution_mode": "read_only_browser",
+                        "expected_observation": "The official page still describes the flow",
+                    }],
+                    "omitted_checks": [],
+                },
+                "limitations": [],
+                "review_questions": [],
+            }
+
+        stage = TestPlanningStage(object(), agent_client=agent_client)
+        snapshot = {
+            "application_id": uuid4(),
+            "canonical_name": "Example App",
+            "canonical_domain": "example.test",
+            "evidence_stage_run_id": uuid4(),
+            "trace_id": uuid4(),
+            "input_error": None,
+            "unvalidated_claim_count": 0,
+        }
+        stage._begin_stage = lambda _lease: (
+            snapshot, uuid4(), 1, datetime.now(timezone.utc), uuid4(),
+            None, [evidence_claim],
+        )
+        persisted = {}
+        stage._persist_result = lambda *args: persisted.update({
+            "plans": args[6],
+            "output": args[7],
+            "stage_status": args[8],
+        })
+
+        result = await stage.execute(lease)
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "test_planner")
+        self.assertEqual(persisted["stage_status"], "completed")
+        self.assertEqual(persisted["output"]["agent_assessment"]["status"], "completed")
+        self.assertTrue(any(
+            item["plan"].get("agent_suggestions")
+            for item in persisted["plans"]
+        ))
+        self.assertTrue(all(
+            item["plan"]["safety_classification"] in {"read_only", "human_only", "not_verifiable"}
+            for item in persisted["plans"]
+        ))
 
 
 if __name__ == "__main__":
