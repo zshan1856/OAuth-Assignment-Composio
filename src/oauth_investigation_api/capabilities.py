@@ -57,7 +57,10 @@ def _unauthorized() -> ApiError:
 
 
 def _read_bearer(request: Request) -> str:
-    value = request.headers.get("authorization")
+    values = request.headers.getlist("authorization")
+    if len(values) != 1:
+        raise _unauthorized()
+    value = values[0]
     if value is None:
         raise _unauthorized()
     scheme, separator, token = value.partition(" ")
