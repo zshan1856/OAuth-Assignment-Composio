@@ -320,6 +320,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
+                "investigation.completed",
             ],
         )
         stage_two_started = next(
