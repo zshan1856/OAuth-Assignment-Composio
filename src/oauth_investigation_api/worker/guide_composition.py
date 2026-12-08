@@ -505,14 +505,18 @@ def persist_stage7_draft(
             "metadata": {"idempotency_key": f"stage-{stage_status}:{stage_run_id}"},
         }
         _append_event(connection, lease, event)
-        connection.execute(
+        updated = connection.execute(
             """
             UPDATE private.oauth_investigation_stage_runs
-            SET output_json=%s::jsonb,updated_at=clock_timestamp()
-            WHERE id=%s AND run_id=%s AND stage_name=%s AND status=%s
+            SET output_json=%s::jsonb,status='completed',
+                started_at=COALESCE(started_at,%s),completed_at=%s,
+                error=NULL,updated_at=clock_timestamp()
+            WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
             """,
             (
                 json.dumps(output, ensure_ascii=False, separators=(",", ":")),
-                stage_run_id, lease.run_id, STAGE_NAME, stage_status,
+                started_at, completed_at, stage_run_id, lease.run_id, STAGE_NAME,
             ),
         )
+        if getattr(updated, "rowcount", 1) != 1:
+            raise GuideCompositionError("stage_row_not_writable")
