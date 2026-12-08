@@ -87,6 +87,8 @@ jobs:
         run: bash tests/concurrency/worker_claim_race.sh 2>&1 | tee artifacts/worker-claim-race.log
       - name: Run worker fenced transaction lock validation
         run: bash tests/concurrency/worker_fenced_transaction_lock.sh 2>&1 | tee artifacts/worker-fenced-transaction-lock.log
+      - name: Run synthetic worker process startup and shutdown validation
+        run: bash tests/concurrency/worker_process_smoke.sh 2>&1 | tee artifacts/worker-process-smoke.log
       - name: Run concurrent API 10 resume validation
         run: bash tests/concurrency/api10_resume_race.sh 2>&1 | tee artifacts/api10-resume-race.log
       - name: Run Python contract and idempotency tests
