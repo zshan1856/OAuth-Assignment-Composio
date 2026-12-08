@@ -382,6 +382,46 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(factory.instances[0].calls[0][0], "example.com.")
         self.assertEqual(factory.instances[1].calls[0][0], "redirect.example.")
 
+    async def test_redirect_host_allowlist_rejects_cross_host_before_next_request(self):
+        factory = FakeDnsFactory([{"A": ["8.8.8.8"], "AAAA": []}])
+        patcher, captured = self._patch_session(
+            [FakeResponse(302, {"Location": "https://redirect.example/next"})],
+            factory,
+        )
+        with patcher:
+            with self.assertRaises(WorkerFetchError) as caught:
+                await fetch_https_url(
+                    "https://docs.example.com/start",
+                    budget=SourceFetchBudget(),
+                    resolver_factory=factory,
+                    allowed_redirect_hosts=frozenset({"docs.example.com"}),
+                )
+        self.assertEqual(caught.exception.reason_code, "redirect_host_not_allowed")
+        self.assertEqual(len(captured["session"].requests), 1)
+        self.assertEqual(len(factory.instances), 1)
+
+    async def test_redirect_host_allowlist_accepts_verified_same_host(self):
+        factory = FakeDnsFactory([
+            {"A": ["8.8.8.8"], "AAAA": []},
+            {"A": ["1.1.1.1"], "AAAA": []},
+        ])
+        patcher, captured = self._patch_session(
+            [
+                FakeResponse(302, {"Location": "/oauth/setup"}),
+                FakeResponse(200, {"Content-Type": "text/plain"}, [b"done"]),
+            ],
+            factory,
+        )
+        with patcher:
+            result = await fetch_https_url(
+                "https://docs.example.com/start",
+                budget=SourceFetchBudget(),
+                resolver_factory=factory,
+                allowed_redirect_hosts=frozenset({"docs.example.com"}),
+            )
+        self.assertEqual(result.final_url, "https://docs.example.com/oauth/setup")
+        self.assertEqual(len(captured["session"].requests), 2)
+
     async def test_redirect_dns_rebinding_to_private_address_is_blocked(self):
         factory = FakeDnsFactory([
             {"A": ["8.8.8.8"], "AAAA": []},
