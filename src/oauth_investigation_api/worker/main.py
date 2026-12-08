@@ -9,7 +9,7 @@ import asyncio
 import os
 import signal
 import sys
-from typing import Any, Mapping
+from typing import Mapping
 
 from .config import WorkerConfigurationError, WorkerSettings
 from .consumer import WorkerQueueConsumer
