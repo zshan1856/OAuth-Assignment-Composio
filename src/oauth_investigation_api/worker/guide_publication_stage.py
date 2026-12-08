@@ -262,7 +262,7 @@ class GuidePublicationStage:
             # the gap between eligibility inspection and the immutable insert.
             current = connection.execute(
                 """
-                SELECT s7.id,s7.status,s7.output_json,s8.id,s8.status,s8.input_json,s8.output_json
+                SELECT s7.id,s7.status,s7.output_json,s8.id,s8.status,s8.input_json,s8.output_json,s7.input_json,s7.attempt_number
                 FROM private.oauth_investigation_stage_runs s7
                 JOIN private.oauth_investigation_stage_runs s8 ON s8.run_id=s7.run_id
                 WHERE s7.id=%s AND s8.id=%s AND s7.run_id=%s
@@ -273,14 +273,23 @@ class GuidePublicationStage:
             ).fetchone()
             if current is None or current[1] != "completed" or current[4] != "completed":
                 raise GuidePublicationError("publication_upstream_changed")
-            live_guide = _json_object(current[2]).get("guide_json")
+            live_stage7 = _json_object(current[2])
+            live_guide = live_stage7.get("guide_json")
+            live_stage7_input = _json_object(current[7])
+            live_stage8_input = _json_object(current[5])
             live_validation = _json_object(current[6])
             if (
-                not isinstance(live_guide, dict)
+                live_stage7.get("contract_version") != STAGE7_OUTPUT_CONTRACT
+                or live_stage7.get("composition_status") != "completed"
+                or not isinstance(live_guide, dict)
                 or _canonical_hash(live_guide) != guide_hash
+                or live_validation.get("contract_version") != STAGE8_OUTPUT_CONTRACT
                 or live_validation.get("validation_status") != "valid"
                 or live_validation.get("guide_sha256") != guide_hash
                 or str(live_validation.get("validated_stage7_run_id")) != str(stage7["stage_run_id"])
+                or str(live_stage8_input.get("stage7_run_id")) != str(stage7["stage_run_id"])
+                or live_stage8_input.get("stage7_attempt_number") != int(current[8])
+                or live_stage8_input.get("upstream_snapshot_sha256") != live_stage7_input.get("input_snapshot_sha256")
             ):
                 raise GuidePublicationError("publication_validation_snapshot_changed")
             guide_json_text = json.dumps(
