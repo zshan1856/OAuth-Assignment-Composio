@@ -250,6 +250,61 @@ def _json_object(value: Any) -> dict[str, Any]:
     return value
 
 
+def _has_verified_developer_documentation_url(
+    metadata: dict[str, Any],
+    developer_url: Any,
+    canonical_domain: str,
+) -> bool:
+    """Require the stored developer URL to match independently verified docs evidence."""
+    if not isinstance(developer_url, str) or not developer_url.strip():
+        return False
+    try:
+        target = classify_application_input(developer_url)
+        if target.kind != "url" or not target.normalized_url:
+            return False
+        target_parts = urlsplit(target.normalized_url)
+        target_host = (target_parts.hostname or "").lower().rstrip(".")
+        if target_parts.scheme != "https" or not target_host or target_parts.username or target_parts.password:
+            return False
+    except (TypeError, ValueError):
+        return False
+
+    evidence_items = metadata.get("identity_evidence")
+    if not isinstance(evidence_items, list):
+        return False
+    for item in evidence_items:
+        if not isinstance(item, dict):
+            continue
+        if (
+            item.get("evidence_type") != "official_developer_documentation"
+            or item.get("source_authority") != "official"
+            or item.get("verification_status") != "verified"
+            or item.get("supports") != "canonical_domain"
+            or item.get("observed_value") != canonical_domain
+            or item.get("relationship") != "officially_linked_developer_documentation"
+        ):
+            continue
+        source_url = item.get("source_url")
+        if not isinstance(source_url, str) or not source_url.strip():
+            continue
+        try:
+            source = classify_application_input(source_url)
+            if source.kind != "url" or not source.normalized_url:
+                continue
+            source_parts = urlsplit(source.normalized_url)
+            source_host = (source_parts.hostname or "").lower().rstrip(".")
+            if (
+                source_parts.scheme == "https"
+                and source_host == target_host
+                and not source_parts.username
+                and not source_parts.password
+            ):
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -339,6 +394,15 @@ class DocumentationDiscoveryStage:
             return DocumentationDiscoveryExecution(
                 "blocked", 0, "verified_developer_documentation_url_invalid", "blocked"
             )
+
+        if not snapshot.get("developer_url_verified", False):
+            reason = "verified_developer_documentation_evidence_missing"
+            output = self._blocked_output(snapshot, reason)
+            await asyncio.to_thread(
+                self._persist_result, lease, snapshot, stage_run_id, attempt_number,
+                started_at, started_event_id, [], output, blocked=True,
+            )
+            return DocumentationDiscoveryExecution("blocked", 0, reason, "blocked")
 
         budget = SourceFetchBudget(total_seconds=self.fetch_budget_seconds)
         sources: list[_RetrievedSource] = []
@@ -559,6 +623,9 @@ class DocumentationDiscoveryStage:
                 raise DocumentationDiscoveryError("The linked application does not have verified identity evidence.")
             if not isinstance(metadata.get("identity_evidence"), list) or not metadata["identity_evidence"]:
                 raise DocumentationDiscoveryError("The linked application identity evidence is missing.")
+            developer_url_verified = _has_verified_developer_documentation_url(
+                metadata, developer_url, canonical_domain
+            )
             trace = connection.execute(
                 """
                 SELECT trace_id FROM private.oauth_investigation_events
@@ -585,6 +652,7 @@ class DocumentationDiscoveryStage:
                         "canonical_name": canonical_name,
                         "canonical_domain": canonical_domain,
                         "developer_url": developer_url,
+                        "developer_url_verified": developer_url_verified,
                         "investigation_id": UUID(str(investigation_id)),
                         "execution_mode": execution_mode,
                         "trace_id": trace_id,
@@ -660,6 +728,7 @@ class DocumentationDiscoveryStage:
                 "canonical_name": canonical_name,
                 "canonical_domain": canonical_domain,
                 "developer_url": developer_url,
+                "developer_url_verified": developer_url_verified,
                 "investigation_id": UUID(str(investigation_id)),
                 "execution_mode": execution_mode,
                 "trace_id": trace_id,
