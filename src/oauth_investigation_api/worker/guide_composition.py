@@ -23,6 +23,7 @@ from .guide_composition_models import (
     BACKEND_OWNED_FIELDS,
     assemble_guide_document,
     guide_composer_json_schema,
+    validate_guide_document,
 )
 from .lease import WorkerLease, WorkerLeaseRepository
 
@@ -31,6 +32,7 @@ INPUT_CONTRACT = "guide_composition.input.v1"
 OUTPUT_CONTRACT = "guide_composition.output.v1"
 MAX_COMPOSER_CONTEXT_BYTES = 96 * 1024
 MAX_COMPOSER_OUTPUT_BYTES = 96 * 1024
+MAX_GUIDE_DOCUMENT_BYTES = 256 * 1024
 
 Composer = Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -465,9 +467,23 @@ def persist_stage7_draft(
         raise GuideCompositionError("stage_output_invalid")
     stage_status = output.get("composition_status")
     if stage_status != "completed":
-        # A needs_review terminal event must be causally linked to a persisted
-        # review.required event. Stage 7 does not create review records in this phase.
-        raise GuideCompositionError("stage_review_lifecycle_not_supported")
+        raise GuideCompositionError("stage_output_not_completed")
+    try:
+        guide = validate_guide_document(output["guide_json"])
+    except Exception:
+        raise GuideCompositionError("guide_validation_failed") from None
+    metadata = guide.get("metadata")
+    if not isinstance(metadata, dict) or metadata.get("investigation_run_id") != str(lease.run_id):
+        raise GuideCompositionError("guide_run_identity_mismatch")
+    try:
+        guide_bytes = json.dumps(
+            guide, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise GuideCompositionError("guide_serialization_failed") from None
+    if len(guide_bytes) > MAX_GUIDE_DOCUMENT_BYTES:
+        raise GuideCompositionError("guide_document_too_large")
+    persisted_output = {**output, "guide_json": guide}
     event_type = "stage.completed"
     completed_at = _utc_now()
     with repository.fenced_transaction(lease) as connection:
@@ -518,7 +534,7 @@ def persist_stage7_draft(
             WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
             """,
             (
-                json.dumps(output, ensure_ascii=False, separators=(",", ":")),
+                json.dumps(persisted_output, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
                 started_at, completed_at, stage_run_id, lease.run_id, STAGE_NAME,
             ),
         )
