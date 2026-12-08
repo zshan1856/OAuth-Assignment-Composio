@@ -47,7 +47,7 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
             build_production_consumer(settings())
         self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[6:])
 
-    def test_stage_seven_is_registered_only_when_a_composer_is_injected(self):
+    def test_stages_seven_and_eight_are_registered_only_when_a_composer_is_injected(self):
         async def composer(_context, _schema):
             return {}
 
@@ -59,7 +59,7 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
 
         with self.assertRaises(PipelineNotReadyError) as raised:
             build_production_consumer(settings(), guide_composer=composer)
-        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[7:])
+        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[8:])
 
     def test_production_consumer_uses_orchestrator_when_all_handlers_exist(self):
         later = {}
