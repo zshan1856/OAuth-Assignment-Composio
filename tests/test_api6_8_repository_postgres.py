@@ -1,5 +1,6 @@
 """API 6–8 guide projections against the disposable PostgreSQL 17 database."""
 
+import base64
 import os
 import unittest
 from uuid import UUID, uuid4
@@ -44,6 +45,9 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             f"{os.environ.get('PGDATABASE', 'oauth_validation')}"
         )
 
+        workspace_token = base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
+        foreign_workspace_token = base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode("ascii")
+
         def connect_as_api(*args, **kwargs):
             connection = psycopg.connect(*args, **kwargs)
             connection.execute("SET SESSION AUTHORIZATION oauth_api")
@@ -52,7 +56,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
         created = Api1Repository(database_url, connect=connect_as_api).create_investigation(
             InvestigationCreateRequest(application_input=f"Synthetic API 6–8 fixture {uuid4()}"),
             f"ci-api6-8-{uuid4()}",
-            "A" * 43,
+            workspace_token,
             package_version="0.1.0",
         )
         investigation_id = UUID(created["investigation_id"])
@@ -60,7 +64,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
         foreign_created = Api1Repository(database_url, connect=connect_as_api).create_investigation(
             InvestigationCreateRequest(application_input=f"Foreign synthetic API 6–8 fixture {uuid4()}"),
             f"ci-api6-8-foreign-{uuid4()}",
-            "B" * 43,
+            foreign_workspace_token,
             package_version="0.1.0",
         )
         foreign_investigation_id = UUID(foreign_created["investigation_id"])
@@ -125,7 +129,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             repository = Api6To8Repository(
                 database_url, connect=connect_as_api,
                 capability_hash=token_hash(
-                    derive_guide_share_token("A" * 43, investigation_id)
+                    derive_guide_share_token(workspace_token, investigation_id)
                 ),
             )
             latest = repository.get_latest_guide(investigation_id)
