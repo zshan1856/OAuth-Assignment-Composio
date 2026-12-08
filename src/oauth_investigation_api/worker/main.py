@@ -34,8 +34,8 @@ def build_production_consumer(
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup and
     Evidence Extraction and Test Planning/Browser Execution are registered by
-    the canonical orchestrator builder. Stage 7 is registered only when an
-    explicit composer is injected; Stages 8–9 must still be supplied before
+    the canonical orchestrator builder. Stages 7–8 are registered when an
+    explicit composer is injected; Stage 9 must still be supplied before
     this function can return a consumer. No queue claim occurs during construction.
     """
     repository = WorkerLeaseRepository(
