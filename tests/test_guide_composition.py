@@ -72,6 +72,10 @@ def snapshot() -> GuideCompositionInput:
         "evidence_extraction": {
             "contract_version": "evidence_extraction.output.v1",
             "extraction_status": "completed",
+            "coverage": {
+                "redirect_uri": {"status": "found", "summary": "Exact URI requirement found.", "source_ids": [str(source_id)]},
+                "approval": {"status": "missing", "summary": "No approval requirement was established.", "source_ids": []},
+            },
             "application": {
                 "application_id": str(app_id), "canonical_name": "Example App",
                 "canonical_domain": "example.com",
@@ -116,7 +120,7 @@ def snapshot() -> GuideCompositionInput:
     stages = [
         UpstreamStage(
             run_id=run_id, stage_name=name, stage_run_id=stage_ids[name],
-            attempt_number=1, status="needs_review" if name == "browser_execution" else "completed",
+            attempt_number=1, status="completed",
             output_json=output,
         )
         for name, output in outputs.items()
@@ -187,9 +191,55 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(guide), set(GuideComposerDraft.model_fields) | set(BACKEND_OWNED_FIELDS))
         self.assertEqual(guide["application"]["name"], "Example App")
         self.assertEqual(guide["managed_auth"]["availability"], "available")
+        self.assertEqual(guide["readiness"]["evidence_coverage"], "partial")
         self.assertEqual(guide["testing"]["checks_performed"], [])
         self.assertEqual(len(guide["testing"]["checks_not_performed"]), 1)
         self.assertIn("planned but not executed", guide["testing"]["checks_not_performed"][0]["reason"])
+
+    async def test_upstream_limitations_are_retained_in_final_guide(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "limitations": ["The provider documentation excerpt was truncated."],
+                }
+            }) if stage.stage_name == "documentation_discovery" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+
+        async def composer(context, schema):
+            return draft()
+
+        result = await compose_guide(current, composer)
+        descriptions = [item["description"] for item in result["guide_json"]["limitations"]]
+        self.assertIn("The provider documentation excerpt was truncated.", descriptions)
+
+    async def test_ambiguous_managed_oauth_does_not_block_guide_composition(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "lookup_status": "ambiguous",
+                    "toolkit": None,
+                    "provider_side_oauth_setup_required": None,
+                    "limitations": ["Composio could not confirm a unique managed OAuth match."],
+                }
+            }) if stage.stage_name == "managed_oauth_lookup" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+
+        async def composer(context, schema):
+            return draft()
+
+        result = await compose_guide(current, composer)
+        self.assertEqual(result["composition_status"], "completed")
+        self.assertEqual(result["guide_json"]["managed_auth"]["lookup_status"], "partial")
+        self.assertEqual(result["guide_json"]["managed_auth"]["availability"], "unknown")
+        self.assertTrue(result["guide_json"]["limitations"])
 
     async def test_composer_cannot_supply_backend_owned_sections(self):
         async def composer(context, schema):
