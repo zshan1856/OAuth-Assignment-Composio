@@ -1,5 +1,6 @@
 """API 9 atomic review completion, dismissal and replay tests on PostgreSQL 17."""
 
+import hashlib
 import os
 import unittest
 from uuid import UUID, uuid4
@@ -175,7 +176,10 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
             )
 
     def _repository(self):
-        return Api9Repository(self.database_url, connect=self._connect_api)
+        return Api9Repository(
+            self.database_url, connect=self._connect_api,
+            capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
+        )
 
     def _completion(self, submitted_inputs, summary="Selected access."):
         return ReviewResponseRequest.model_validate({
