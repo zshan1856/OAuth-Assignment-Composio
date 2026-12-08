@@ -259,7 +259,10 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "application_variants": [],
             },
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input=app_name,
+            candidate=candidate,
+        )
         repository, lease = self.claim(run_id)
         orchestrator = build_investigation_orchestrator(
             repository,
@@ -452,11 +455,13 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_synthetic_nine_stage_pipeline_persists_and_publishes_end_to_end(self):
         app_id = uuid4()
-        domain = f"e2e-{uuid4().hex[:10]}.example.com"
+        app_suffix = uuid4().hex[:8]
+        app_name = f"Example App {app_suffix}"
+        domain = f"e2e-{app_suffix}.example.com"
         candidate = {
             "id": app_id,
-            "canonical_name": "Example App",
-            "normalized_name": "example app",
+            "canonical_name": app_name,
+            "normalized_name": app_name.lower(),
             "identity_key": f"domain:v1:{domain}",
             "canonical_domain": domain,
             "website_url": f"https://{domain}/",
@@ -475,7 +480,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                     body = {
                         "items": [{
                             "slug": "example-app",
-                            "name": "Example App",
+                            "name": app_name,
                             "meta": {"app_url": f"https://{domain}"},
                         }],
                         "next_cursor": None,
@@ -483,7 +488,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     body = {
                         "slug": "example-app",
-                        "name": "Example App",
+                        "name": app_name,
                         "meta": {"app_url": f"https://{domain}"},
                         "composio_managed_auth_schemes": ["oauth2"],
                         "composio_managed_auth": [{
