@@ -31,9 +31,9 @@ def build_production_consumer(
 ) -> WorkerQueueConsumer:
     """Build the real queue-consumer path, failing before polling if incomplete.
 
-    Application Resolution is registered by the canonical orchestrator builder.
-    Stages 2–9 must be supplied by their approved implementations before this
-    function can return a consumer. No queue claim occurs during construction.
+    Application Resolution and Documentation Discovery are registered by the
+    canonical orchestrator builder. Stages 3–9 must be supplied by their approved
+    implementations before this function can return a consumer. No queue claim occurs during construction.
     """
     repository = WorkerLeaseRepository(
         settings.database_url,
