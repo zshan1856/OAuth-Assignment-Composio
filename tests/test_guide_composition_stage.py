@@ -257,7 +257,8 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError("A completed guide must not be regenerated.")
 
         with patch(
-            "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input"
+            "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+            return_value=current_snapshot,
         ) as loader:
             result = await GuideCompositionStage(
                 repository, composer=composer
