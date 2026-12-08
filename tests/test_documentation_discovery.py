@@ -269,6 +269,45 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             ["verified_developer_documentation_url_missing"],
         )
 
+    async def test_unverified_developer_url_blocks_without_fetching(self):
+        lease = WorkerLease(
+            run_id=uuid4(),
+            investigation_id=uuid4(),
+            run_number=1,
+            execution_mode="initial",
+            lease_generation=1,
+            lease_expires_at=datetime.now(timezone.utc),
+            lease_capability="d" * 64,
+        )
+
+        class NeverFetch:
+            async def __call__(self, *_args, **_kwargs):
+                raise AssertionError("Unverified documentation URLs must not be fetched.")
+
+        stage = DocumentationDiscoveryStage(object(), fetcher=NeverFetch())
+        snapshot = {
+            "application_id": uuid4(),
+            "canonical_name": "Example",
+            "canonical_domain": "example.test",
+            "developer_url": ROOT,
+            "developer_url_verified": False,
+            "investigation_id": lease.investigation_id,
+            "execution_mode": "initial",
+            "trace_id": uuid4(),
+        }
+        stage._begin_stage = lambda _lease: (
+            snapshot, uuid4(), 1, datetime.now(timezone.utc), uuid4(), None
+        )
+        persisted = {}
+        stage._persist_result = lambda *args, **kwargs: persisted.update(
+            {"output": args[7], "blocked": kwargs["blocked"]}
+        )
+
+        result = await stage.execute(lease)
+        self.assertEqual(result.status, "blocked")
+        self.assertEqual(result.reason, "verified_developer_documentation_evidence_missing")
+        self.assertTrue(persisted["blocked"])
+
     async def test_transport_failure_is_recorded_as_partial_discovery(self):
         lease = WorkerLease(
             run_id=uuid4(),
@@ -290,6 +329,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             "canonical_name": "Example",
             "canonical_domain": "example.test",
             "developer_url": ROOT,
+            "developer_url_verified": True,
             "investigation_id": lease.investigation_id,
             "execution_mode": "initial",
             "trace_id": uuid4(),
