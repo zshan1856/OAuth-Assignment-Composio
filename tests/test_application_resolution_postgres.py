@@ -452,7 +452,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_synthetic_nine_stage_pipeline_persists_and_publishes_end_to_end(self):
         app_id = uuid4()
-        domain = f"e2e-{uuid4().hex[:10]}.example"
+        domain = f"e2e-{uuid4().hex[:10]}.example.com"
         candidate = {
             "id": app_id,
             "canonical_name": "Example App",
@@ -622,7 +622,11 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 (investigation_id,),
             ).fetchall()
 
-        self.assertEqual(run[0], "completed")
+        self.assertEqual(
+            run[0],
+            "completed",
+            msg=f"stage_rows={[(row[0], row[1]) for row in stage_rows]}; events={[(row[0], row[1]) for row in events[-5:]]}",
+        )
         self.assertIsNotNone(run[1])
         self.assertIsNone(run[2])
         self.assertIsNone(run[3])
