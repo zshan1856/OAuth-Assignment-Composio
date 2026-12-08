@@ -203,7 +203,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
                         }
                         for item in context["sources"]
                     ],
-                    "coverage_gaps": ["approval"],
+                    "coverage_gaps": ["approval_and_verification"],
                     "research_questions": ["Is app review required?"],
                 },
                 "limitations": [],
@@ -254,7 +254,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             persisted["output"]["agent_assessment"]["proposal"]["coverage_gaps"],
-            ["approval"],
+            ["approval_and_verification"],
         )
         self.assertEqual(persisted["output"]["coverage"]["oauth_setup"], "found")
         self.assertEqual(persisted["output"]["coverage"]["application_registration"], "found")
