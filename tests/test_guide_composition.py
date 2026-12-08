@@ -330,6 +330,39 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         descriptions = [item["description"] for item in result["guide_json"]["limitations"]]
         self.assertIn("The provider documentation excerpt was truncated.", descriptions)
 
+    async def test_backend_upstream_limitation_severity_overrides_model_duplicate(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "limitations": ["The provider documentation excerpt was truncated."],
+                }
+            }) if stage.stage_name == "documentation_discovery" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+
+        async def composer(_context, _schema):
+            result = draft()
+            result["limitations"] = [{
+                "limitation_key": "model-authored",
+                "category": "other",
+                "description": "The provider documentation excerpt was truncated.",
+                "severity": "low",
+                "related_claim_keys": [],
+                "recommended_next_action": "Review the source.",
+            }]
+            return result
+
+        result = await compose_guide(current, composer)
+        limitation = next(
+            item for item in result["guide_json"]["limitations"]
+            if item["description"] == "The provider documentation excerpt was truncated."
+        )
+        self.assertEqual(limitation["category"], "documentation_gap")
+        self.assertEqual(limitation["severity"], "medium")
+
     async def test_ambiguous_managed_oauth_does_not_block_guide_composition(self):
         original = snapshot()
         stages = [
