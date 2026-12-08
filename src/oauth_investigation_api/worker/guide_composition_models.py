@@ -220,4 +220,4 @@ def assemble_guide_document(
 def validate_guide_document(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate a complete guide and return JSON-safe data without dropping fields."""
     validated = GuideDocument.model_validate(payload)
-    return validated.model_dump(mode="json")
+    return validated.model_dump(mode="json", exclude_unset=True)
