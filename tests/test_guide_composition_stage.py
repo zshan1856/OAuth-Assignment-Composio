@@ -30,6 +30,13 @@ def valid_guide(run_id):
     return guide
 
 
+def snapshot_for(current_lease):
+    return snapshot().model_copy(update={
+        "run_id": current_lease.run_id,
+        "investigation_id": current_lease.investigation_id,
+    })
+
+
 def lease() -> WorkerLease:
     return WorkerLease(
         run_id=uuid4(),
@@ -101,7 +108,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
-                return_value=snapshot(),
+                return_value=current_snapshot,
             ),
             patch(
                 "oauth_investigation_api.worker.guide_composition_stage.persist_stage7_draft",
@@ -110,7 +117,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = await GuideCompositionStage(
                 repository, composer=composer
-            ).execute(lease())
+            ).execute(current_lease)
 
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.detail["contract_version"], OUTPUT_CONTRACT)
@@ -118,11 +125,15 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             persisted["output"]["composition_status"], "completed"
         )
-        self.assertTrue(any("SET input_json=" in query for query, _ in repository.connection.queries))
+        input_insert = next(
+            params for query, params in repository.connection.queries
+            if "INSERT INTO private.oauth_investigation_stage_runs" in query
+        )
+        self.assertIn("input_snapshot_sha256", input_insert[3])
 
     async def test_completed_stage_is_recomposed_when_upstream_snapshot_changes(self):
         current_lease = lease()
-        current_snapshot = snapshot()
+        current_snapshot = snapshot_for(current_lease)
         existing_guide = valid_guide(current_lease.run_id)
         existing = {
             "contract_version": OUTPUT_CONTRACT,
@@ -217,7 +228,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch(
                 "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
-                return_value=snapshot(),
+                return_value=snapshot_for(current_lease),
             ),
             patch.object(stage, "_persist_terminal") as persist_terminal,
         ):
@@ -229,7 +240,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reuses_a_previously_completed_stage_without_regeneration(self):
         current_lease = lease()
-        current_snapshot = snapshot()
+        current_snapshot = snapshot_for(current_lease)
         existing_guide = valid_guide(current_lease.run_id)
         existing = {
             "contract_version": OUTPUT_CONTRACT,
@@ -311,7 +322,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
-                return_value=snapshot(),
+                return_value=snapshot_for(current_lease),
             ),
             patch(
                 "oauth_investigation_api.worker.guide_composition_stage.persist_stage7_draft",
@@ -319,7 +330,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(stage, "_persist_terminal") as persist_terminal,
         ):
-            result = await stage.execute(lease())
+            result = await stage.execute(current_lease)
 
         self.assertEqual(result.status, "failed")
         self.assertEqual(result.reason, "guide_document_too_large")
@@ -344,7 +355,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
-                return_value=snapshot(),
+                return_value=snapshot_for(current_lease),
             ),
             patch.object(stage, "_persist_terminal") as persist_terminal,
         ):
