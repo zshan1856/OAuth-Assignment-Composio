@@ -13,6 +13,7 @@ from oauth_investigation_api.worker.documentation_discovery import (
     _discover_links,
     _normalise_candidate_url,
     _parse_documentation,
+    remap_discovery_source_ids,
 )
 from oauth_investigation_api.worker.lease import WorkerLease
 from oauth_investigation_api.worker.safe_http import (
@@ -171,6 +172,46 @@ class DocumentationDiscoveryRedirectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source.retrieval_status, "failed")
         self.assertIsNone(source.content_hash)
         self.assertIsNone(source.excerpt)
+
+
+class DocumentationSourceIdRemappingTests(unittest.TestCase):
+    def test_persisted_source_ids_replace_temporary_ids_in_both_output_paths(self):
+        output = {
+            "sources": [
+                {"url": "https://developers.example.test/oauth", "source_id": "temporary-1"}
+            ],
+            "agent_assessment": {
+                "status": "completed",
+                "proposal": {
+                    "source_assessments": [
+                        {"source_id": "temporary-1", "relevance": "high"}
+                    ]
+                },
+            },
+        }
+        remap_discovery_source_ids(
+            output,
+            source_id_by_url={"https://developers.example.test/oauth": "persisted-uuid-1"},
+            source_id_by_internal_id={"temporary-1": "persisted-uuid-1"},
+        )
+        self.assertEqual(output["sources"][0]["source_id"], "persisted-uuid-1")
+        self.assertEqual(
+            output["agent_assessment"]["proposal"]["source_assessments"][0]["source_id"],
+            "persisted-uuid-1",
+        )
+
+    def test_unmapped_temporary_source_id_is_not_retained(self):
+        output = {
+            "sources": [{"url": "https://developers.example.test/missing"}],
+            "agent_assessment": {"proposal": {"source_assessments": [{"source_id": "unknown"}]}},
+        }
+        remap_discovery_source_ids(
+            output, source_id_by_url={}, source_id_by_internal_id={}
+        )
+        self.assertIsNone(output["sources"][0]["source_id"])
+        self.assertIsNone(
+            output["agent_assessment"]["proposal"]["source_assessments"][0]["source_id"]
+        )
 
 
 class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
