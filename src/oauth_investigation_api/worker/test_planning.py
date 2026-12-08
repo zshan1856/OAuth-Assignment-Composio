@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
 from .specialized_agent_contracts import (
+    build_agent_failure_assessment,
     validate_agent_envelope,
     validate_test_planning_proposal,
 )
@@ -469,10 +470,9 @@ class TestPlanningStage:
                                 }
                                 for item in matches[:3]
                             ]
-            except Exception:
+            except Exception as exc:
                 agent_assessment = {
-                    "status": "unavailable",
-                    "limitations": ["test_planner_agent_output_invalid_or_unavailable"],
+                    **build_agent_failure_assessment("test_planner", exc),
                     "proposals": [],
                     "omitted_checks": [],
                 }
