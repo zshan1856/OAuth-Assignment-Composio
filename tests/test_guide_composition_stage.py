@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,6 +20,13 @@ from oauth_investigation_api.worker.openai_structured_composer import (
     OpenAIStructuredGenerationError,
 )
 from test_guide_composition import draft, snapshot
+from test_guide_composition_models import SCHEMA_PATH, example_from_schema
+
+
+def valid_guide(run_id):
+    guide = example_from_schema(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
+    guide["metadata"]["investigation_run_id"] = str(run_id)
+    return guide
 
 
 def lease() -> WorkerLease:
@@ -106,10 +114,11 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("SET input_json=" in query for query, _ in repository.connection.queries))
 
     async def test_reuses_a_previously_completed_stage_without_regeneration(self):
+        current_lease = lease()
         existing = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "guide_json": {"schema_version": "1.0"},
+            "guide_json": valid_guide(current_lease.run_id),
         }
         repository = FakeRepository(
             FakeConnection(latest=(uuid4(), 1, "completed", existing))
@@ -123,7 +132,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         ) as loader:
             result = await GuideCompositionStage(
                 repository, composer=composer
-            ).execute(lease())
+            ).execute(current_lease)
 
         loader.assert_not_called()
         self.assertEqual(result.status, "completed")
@@ -191,7 +200,7 @@ class Stage7PersistenceTests(unittest.TestCase):
         output = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "guide_json": {"schema_version": "1.0"},
+            "guide_json": valid_guide(current_lease.run_id),
         }
 
         with patch(
