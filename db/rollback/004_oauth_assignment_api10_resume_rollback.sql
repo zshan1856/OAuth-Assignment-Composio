@@ -42,6 +42,8 @@ DROP TRIGGER oauth_runs_resume_requests_append_guard
   ON private.oauth_investigation_runs;
 DROP POLICY oauth_runs_api_resume_update
   ON private.oauth_investigation_runs;
+REVOKE INSERT (id)
+  ON private.oauth_investigation_runs FROM oauth_api;
 REVOKE SELECT (resume_requests)
   ON private.oauth_investigation_runs FROM oauth_api;
 REVOKE UPDATE (execution_mode,status,available_at,completed_at,updated_at,resume_requests)
