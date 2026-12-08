@@ -1,6 +1,5 @@
 """API 10 repository behavior against disposable PostgreSQL 17."""
 
-import hashlib
 import os
 import unittest
 from datetime import datetime, timezone
@@ -11,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api10_repository import (
     Api10Repository,
     ActiveRunExistsError,
@@ -108,7 +108,7 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
     def _repository(self):
         return Api10Repository(
             self.database_url, connect=self._connect_api,
-            capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
+            capability_hash=token_hash("A" * 43),
         )
 
     def test_resume_preserves_run_and_exact_idempotent_snapshot(self):
