@@ -28,6 +28,9 @@ class FakeConnection:
         if "FROM private.oauth_evidence_claims" in normalized:
             return FakeCursor(self.fixture["claims"])
         if "FROM private.oauth_test_runs" in normalized:
+            if len(params) >= 3:
+                rows = [row for row in self.fixture["tests"] if row[3] == params[2]]
+                return FakeCursor(rows)
             return FakeCursor(self.fixture["tests"])
         raise AssertionError(f"Unexpected SQL in loader test: {normalized}")
 
@@ -90,6 +93,12 @@ def database_fixture():
         )
         for test in value.tests
     ]
+    # A stale test from an earlier Stage 5 attempt must not leak into the latest snapshot.
+    tests.append((
+        uuid4(), value.investigation_id, value.run_id, uuid4(),
+        "Stale prior-attempt test", "documentation_verification", "planned",
+        {}, {}, [], [], {}, None, None,
+    ))
     return {
         "value": value,
         "run": [(
