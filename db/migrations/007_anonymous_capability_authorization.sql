@@ -33,6 +33,22 @@ WHERE current_setting('oauth.capability_scope', true)='guide'
 ALTER VIEW private.oauth_api_guide_access OWNER TO oauth_function_owner;
 GRANT SELECT ON private.oauth_api_guide_access TO oauth_api;
 
+-- Reject a guide-share bearer when it is presented to a management endpoint.
+-- This view reveals only a boolean-like row, never the investigation identifier.
+CREATE OR REPLACE VIEW private.oauth_api_reject_guide_token
+WITH (security_barrier=true) AS
+SELECT true AS is_guide_token
+FROM private.oauth_investigations
+WHERE current_setting('oauth.capability_scope', true)='workspace'
+  AND guide_share_token_hash =
+    CASE
+      WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
+      THEN decode(current_setting('oauth.capability_hash', true),'hex')
+    END
+LIMIT 1;
+ALTER VIEW private.oauth_api_reject_guide_token OWNER TO oauth_function_owner;
+GRANT SELECT ON private.oauth_api_reject_guide_token TO oauth_api;
+
 -- Remove Migration 003's broad public-prototype read policies.
 DROP POLICY IF EXISTS oauth_investigations_api_read ON private.oauth_investigations;
 DROP POLICY IF EXISTS oauth_investigation_runs_api_read ON private.oauth_investigation_runs;
