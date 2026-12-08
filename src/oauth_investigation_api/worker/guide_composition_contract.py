@@ -440,6 +440,11 @@ def _reconcile_stage_claims(
             "evidence_level", "confidence", "verification"
         )):
             raise ValueError(f"claim {claim_id} differs between stage output and normalized row")
+        if any(
+            item.get(key) != claim.metadata.get(key)
+            for key in ("claim_type", "evidence_status")
+        ):
+            raise ValueError(f"claim {claim_id} metadata differs between stage output and normalized row")
         refs = item.get("source_refs")
         if not isinstance(refs, list) or len(refs) != len(claim.source_refs):
             raise ValueError(f"claim {claim_id} source references do not reconcile")
