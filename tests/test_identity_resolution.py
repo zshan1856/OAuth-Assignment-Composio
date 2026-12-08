@@ -152,6 +152,15 @@ class OfficialEvidenceTests(unittest.TestCase):
         self.assertEqual(result.status, "resolved")
         self.assertEqual(result.canonical_domain, "www.example.com")
 
+    def test_www_is_not_collapsed_when_canonical_host_evidence_conflicts(self):
+        result = resolve_official_domain([
+            official("www.example.com", relationship="official_product_domain"),
+            official("example.com", relationship="official_canonical_host"),
+            official("example.org", relationship="official_canonical_host"),
+        ])
+        self.assertEqual(result.status, "needs_review")
+        self.assertEqual(result.reason, "conflicting_identity_evidence")
+
     def test_conflicting_verified_official_domains_require_review(self):
         result = resolve_official_domain(
             [official("example.com"), official("example.org")]
