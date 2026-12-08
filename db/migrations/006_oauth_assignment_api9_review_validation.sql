@@ -73,9 +73,6 @@ BEGIN
   ORDER BY r.run_number DESC LIMIT 1;
   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0002',MESSAGE='review not found'; END IF;
   SELECT * INTO v_run FROM private.oauth_investigation_runs WHERE id=v_run.id FOR UPDATE;
-  IF v_run.status NOT IN ('running','needs_review') THEN
-    RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='review cannot be resolved outside a running or needs_review run';
-  END IF;
 
   SELECT s.* INTO v_stage
   FROM private.oauth_investigation_stage_runs s,
@@ -105,6 +102,11 @@ BEGIN
     END IF;
     event_id:=v_existing.event_id; sequence_number:=v_existing.sequence_number; replayed:=true;
     RETURN NEXT; RETURN;
+  END IF;
+  -- A committed same-key replay must remain available even after the worker
+  -- advances the run to a terminal state. Check run eligibility only for new writes.
+  IF v_run.status NOT IN ('running','needs_review') THEN
+    RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='review cannot be resolved outside a running or needs_review run';
   END IF;
   IF v_review->>'status'<>'pending' THEN
     RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='review already resolved by another request';

@@ -91,6 +91,48 @@ class RuntimeFoundationTests(unittest.TestCase):
         self.assertNotIn(secret_dsn, log_output)
         self.assertNotIn("private-host", log_output)
 
+    def test_health_rejects_query_parameters_with_shared_422_envelope(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://api"}, clear=True):
+            with patch(
+                "oauth_investigation_api.health.check_database_connection",
+                return_value=True,
+            ) as probe:
+                with TestClient(create_app()) as client:
+                    response = client.get("/api/v1/health?verbose=true")
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["code"], "validation_error")
+        self.assertEqual(
+            set(response.json()["error"]),
+            {"code", "message", "details", "retryable", "request_id"},
+        )
+        self.assertIsNone(response.json()["error"]["details"])
+        self.assertFalse(response.json()["error"]["retryable"])
+        self.assertTrue(response.json()["error"]["request_id"])
+        probe.assert_not_called()
+
+    def test_health_rejects_request_body_before_database_probe(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://api"}, clear=True):
+            with patch(
+                "oauth_investigation_api.health.check_database_connection",
+                return_value=True,
+            ) as probe:
+                with TestClient(create_app()) as client:
+                    response = client.request(
+                        "GET",
+                        "/api/v1/health",
+                        content=b'{"unexpected":true}',
+                    )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["code"], "validation_error")
+        self.assertEqual(
+            set(response.json()["error"]),
+            {"code", "message", "details", "retryable", "request_id"},
+        )
+        self.assertTrue(response.json()["error"]["request_id"])
+        probe.assert_not_called()
+
     def test_package_metadata_failure_prevents_startup(self):
         with patch("oauth_investigation_api.app.installed_package_version", side_effect=RuntimeError):
             with self.assertRaises(RuntimeError):

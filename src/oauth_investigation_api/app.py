@@ -14,6 +14,14 @@ from fastapi.responses import JSONResponse
 
 from .api1_body_limit import Api1BodyLimitMiddleware
 from .api1_router import router as api1_router
+from .api2_router import router as api2_router
+from .api3_router import router as api3_router
+from .api4_router import router as api4_router
+from .api5_router import router as api5_router
+from .api6_8_router import router as api6_8_router
+from .api9_router import router as api9_router
+from .api10_router import router as api10_router
+from .api11_request_guard import Api11RequestGuardMiddleware
 from .config import ApiSettings
 from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
 from .health import router as health_router
@@ -45,7 +53,6 @@ def installed_package_version() -> str:
 
 
 def _safe_json_log(event: str, **fields: str) -> None:
-    # Only call sites with fixed, allowlisted field names/values use this helper.
     payload = {"service": SERVICE_NAME, "event": event, **fields}
     logger.info(json.dumps(payload, separators=(",", ":"), sort_keys=True))
 
@@ -53,7 +60,6 @@ def _safe_json_log(event: str, **fields: str) -> None:
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # API 11 requires package metadata to be valid before serving requests.
         app.state.package_version = installed_package_version()
         app.state.settings = ApiSettings.from_environment()
         app.state.log_safe_event = _safe_json_log
@@ -76,6 +82,7 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type", "Idempotency-Key"],
     )
     app.add_middleware(Api1BodyLimitMiddleware)
+    app.add_middleware(Api11RequestGuardMiddleware)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -85,10 +92,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError):
         request_id = getattr(request.state, "request_id", str(uuid4()))
-        return JSONResponse(
-            status_code=exc.status_code,
-            content=exc.public_payload(request_id),
-        )
+        return JSONResponse(status_code=exc.status_code, content=exc.public_payload(request_id))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError):
@@ -105,13 +109,17 @@ def create_app() -> FastAPI:
     async def unexpected_error_handler(request: Request, exc: Exception):
         request_id = getattr(request.state, "request_id", str(uuid4()))
         _safe_json_log("request_failed", request_id=request_id, code=INTERNAL_ERROR.code)
-        return JSONResponse(
-            status_code=INTERNAL_ERROR.status_code,
-            content=INTERNAL_ERROR.public_payload(request_id),
-        )
+        return JSONResponse(status_code=INTERNAL_ERROR.status_code, content=INTERNAL_ERROR.public_payload(request_id))
 
     app.include_router(health_router)
     app.include_router(api1_router)
+    app.include_router(api2_router)
+    app.include_router(api3_router)
+    app.include_router(api4_router)
+    app.include_router(api5_router)
+    app.include_router(api6_8_router)
+    app.include_router(api9_router)
+    app.include_router(api10_router)
     return app
 
 
@@ -120,13 +128,7 @@ app = create_app()
 
 def main() -> None:
     import uvicorn
-
-    uvicorn.run(
-        "oauth_investigation_api.app:app",
-        host="0.0.0.0",
-        port=8000,
-        log_config=None,
-    )
+    uvicorn.run("oauth_investigation_api.app:app", host="0.0.0.0", port=8000, log_config=None)
 
 
 if __name__ == "__main__":

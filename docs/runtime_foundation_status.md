@@ -22,7 +22,7 @@
 - No actual worker queue consumer or nine-stage orchestration.
 - No provider/Composio integration, URL fetching, DNS pinning, Playwright or artifact resolver.
 - API 1 write connections enforce the approved 2-second lock timeout, 5-second statement timeout and 10-second transaction timeout. API 11 retains its separate 2-second statement timeout.
-- No ingress/WAF rate limiting or API request/query controls beyond the already implemented API 1 body limit.
+- API 11 rejects query strings and request bodies at the ASGI boundary with the shared 422 validation envelope; it does not drain arbitrary request bodies. Ingress/WAF rate limiting remains unimplemented and must provide API 11 HTTP 429 responses using the shared error envelope and bounded Retry-After header.
 - No Railway service configuration, secrets, deployment, telemetry destination or log-retention configuration.
 - No WeWeb frontend or synthetic-only UI warning.
 

@@ -77,7 +77,7 @@ The following is the public HTTP contract for the 11 existing routes. It does no
 | 8 | `GET /api/v1/guide-versions/{guide_version_id}` | 200 OK | 404 `guide_version_not_found`; 422 `validation_error` for malformed UUID; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
 | 9 | `POST /api/v1/investigations/{investigation_id}/reviews/{review_id}/response` | 200 OK | 422 `validation_error`; 409 `idempotency_conflict` or `review_already_resolved`; 404 `review_not_found`; 403 `forbidden`; 429 `rate_limited` | 500 `internal_error` only for unexpected failure under the existing API 9 mapping |
 | 10 | `POST /api/v1/investigations/{investigation_id}/runs` | **202 Accepted** | 422 `validation_error`; 409 `idempotency_conflict`, `run_not_resumable`, or `active_run_exists`; 404 `investigation_not_found`; 429 `rate_limited` | 500 `internal_error`; 503 `service_unavailable` |
-| 11 | `GET /api/v1/health` | 200 OK when healthy | 429 `rate_limited` | 503 `service_unavailable` when readiness fails |
+| 11 | `GET /api/v1/health` | 200 OK when healthy | 422 `validation_error` for any query parameter or request body; 429 `rate_limited` | 503 `service_unavailable` when readiness fails |
 
 ### Endpoint clarifications
 
@@ -91,7 +91,7 @@ The following is the public HTTP contract for the 11 existing routes. It does no
 - **API 8:** A malformed guide-version UUID is 422; a valid UUID with no matching published version is 404.
 - **API 9:** Preserve its approved exact mapping: malformed/unsupported/invalid stored review input 422; idempotency conflict or already-resolved review 409; missing review 404; wrong database caller role 403; unexpected failure 500 with transaction rollback. **Do not add a new API 9 503 mapping in this decision.** The database function signature, atomicity and exact eight-field success response remain unchanged.
 - **API 10:** Both accepted resume and retry requests return HTTP 202 Accepted because execution is queued for asynchronous worker processing. The six-field success response and run/idempotency semantics remain unchanged. Eligibility and the deterministic compatibility/artifact-reuse algorithm are separately approved in the API 10 contracts; their implementation and runtime tests remain outstanding.
-- **API 11:** Readiness failure returns 503 with a safe error. Health does not imply worker health.
+- **API 11:** The endpoint is a parameterless `GET /api/v1/health`. Any query string or request body is rejected with the shared HTTP 422 `validation_error` envelope before the database readiness probe. A valid request returns the exact four-field healthy response only when the bounded database probe succeeds; missing database configuration, connectivity failure, or an unexpected database login role returns HTTP 503 `service_unavailable`. HTTP 429 `rate_limited` is an ingress/WAF responsibility and must use the shared error envelope plus a bounded `Retry-After` header. Health does not imply worker health.
 
 ## 4. Retryability and transaction behaviour
 
@@ -107,7 +107,7 @@ The following is the public HTTP contract for the 11 existing routes. It does no
 
 - No table, column, callable database function, endpoint, event type, stage, or persisted event-envelope field is added.
 - No database migration is required for this documentation-only contract.
-- FastAPI owns mapping internal exceptions/validation outcomes to this public registry.
+- FastAPI owns mapping internal exceptions/validation outcomes to this public registry. API 11 request-shape validation is enforced at the ASGI boundary without draining an unbounded request body. API 11 ingress rate limiting remains an infrastructure responsibility; this application does not claim to implement it.
 - Database SQLSTATEs are implementation inputs, not public API error codes. Never expose raw SQLSTATE, SQL message, constraint names, or database detail fields directly.
 - Worker/source retrieval outcomes remain durable investigation state/events; they are not automatically public HTTP errors after API 1 has accepted the work.
 - This contract does not claim FastAPI/worker implementation or runtime tests already exist.

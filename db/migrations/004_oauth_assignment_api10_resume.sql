@@ -51,6 +51,11 @@ ALTER TABLE private.oauth_investigation_runs
 GRANT SELECT (resume_requests)
   ON private.oauth_investigation_runs TO oauth_api;
 
+-- API 10 retry creates a new run with an application-generated UUID.
+-- Grant only the identity column in addition to Migration 003's existing INSERT list.
+GRANT INSERT (id)
+  ON private.oauth_investigation_runs TO oauth_api;
+
 -- API 10 may update only the fields required to queue an eligible failed run.
 -- Worker-owned lease/claim fields, run identity, event sequence, error and metadata
 -- remain unavailable for direct API updates.

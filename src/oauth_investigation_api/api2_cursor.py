@@ -1,0 +1,98 @@
+"""Integrity-protected opaque keyset cursors for API 2."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import re
+from datetime import datetime
+from uuid import UUID
+
+
+class InvalidCursorError(ValueError):
+    """Raised when an API 2 cursor is malformed or fails integrity validation."""
+
+
+class CursorSigningKeyError(RuntimeError):
+    """Raised when cursor signing is requested without a sufficiently strong key."""
+
+
+_SEGMENT = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _key_bytes(key: bytes) -> bytes:
+    if not isinstance(key, bytes) or len(key) < 32:
+        raise CursorSigningKeyError
+    return key
+
+
+def _b64url_encode(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(value: str) -> bytes:
+    if not value or not _SEGMENT.fullmatch(value):
+        raise InvalidCursorError
+    try:
+        decoded = base64.urlsafe_b64decode(value + ("=" * (-len(value) % 4)))
+    except (ValueError, binascii.Error):
+        raise InvalidCursorError from None
+    if _b64url_encode(decoded) != value:
+        raise InvalidCursorError
+    return decoded
+
+
+def encode_cursor(created_at: datetime, investigation_id: UUID, key: bytes) -> str:
+    """Sign the last row's exact descending sort tuple."""
+    secret = _key_bytes(key)
+    if created_at.tzinfo is None or created_at.utcoffset() is None:
+        raise ValueError("Cursor timestamp must be timezone-aware.")
+    payload = json.dumps(
+        {
+            "v": 1,
+            "created_at": created_at.isoformat(timespec="microseconds"),
+            "investigation_id": str(investigation_id),
+        },
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    signature = hmac.new(secret, payload, hashlib.sha256).digest()
+    return f"{_b64url_encode(payload)}.{_b64url_encode(signature)}"
+
+
+def decode_cursor(cursor: str, key: bytes) -> tuple[datetime, UUID]:
+    """Verify and decode a cursor without accepting non-canonical payloads."""
+    secret = _key_bytes(key)
+    if not isinstance(cursor, str) or len(cursor) > 2048:
+        raise InvalidCursorError
+    parts = cursor.split(".")
+    if len(parts) != 2:
+        raise InvalidCursorError
+    payload = _b64url_decode(parts[0])
+    supplied_signature = _b64url_decode(parts[1])
+    expected_signature = hmac.new(secret, payload, hashlib.sha256).digest()
+    if not hmac.compare_digest(supplied_signature, expected_signature):
+        raise InvalidCursorError
+    try:
+        value = json.loads(payload)
+        if not isinstance(value, dict) or set(value) != {"v", "created_at", "investigation_id"}:
+            raise InvalidCursorError
+        if type(value["v"]) is not int or value["v"] != 1:
+            raise InvalidCursorError
+        timestamp_text = value["created_at"]
+        identifier_text = value["investigation_id"]
+        if not isinstance(timestamp_text, str) or not isinstance(identifier_text, str):
+            raise InvalidCursorError
+        created_at = datetime.fromisoformat(timestamp_text)
+        investigation_id = UUID(identifier_text)
+        if created_at.tzinfo is None or created_at.utcoffset() is None:
+            raise InvalidCursorError
+        if str(investigation_id) != identifier_text:
+            raise InvalidCursorError
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+        raise InvalidCursorError from None
+    return created_at, investigation_id
