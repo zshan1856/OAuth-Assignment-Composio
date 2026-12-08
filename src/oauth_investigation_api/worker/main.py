@@ -157,7 +157,8 @@ def main() -> int:
     if os.environ.get("WORKER_ENABLE_INVESTIGATION_PIPELINE") != "1":
         sys.stderr.write(
             "Investigation execution is disabled. Set WORKER_ENABLE_INVESTIGATION_PIPELINE=1 "
-            "only after configuring the worker, OpenAI API key, evidence extraction model,\n            and guide model. Specialist agent proposals also require their configured model.\n"
+            "only after configuring the worker, OpenAI API key, evidence extraction model, "
+            "and guide model. Specialist agent proposals also require their configured model.\n"
         )
         return 2
 
