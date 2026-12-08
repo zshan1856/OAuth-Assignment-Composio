@@ -17,6 +17,7 @@ from .api1_router import router as api1_router
 from .api2_router import router as api2_router
 from .api3_router import router as api3_router
 from .api4_router import router as api4_router
+from .api5_router import router as api5_router
 from .config import ApiSettings
 from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
 from .health import router as health_router
@@ -118,6 +119,7 @@ def create_app() -> FastAPI:
     app.include_router(api2_router)
     app.include_router(api3_router)
     app.include_router(api4_router)
+    app.include_router(api5_router)
     return app
 
 
