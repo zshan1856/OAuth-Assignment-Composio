@@ -154,7 +154,10 @@ def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, An
             else:
                 category = "other"
             severity = "high" if any(word in lowered for word in ("failed", "blocked", "conflict", "unavailable")) else (
-                "medium" if any(word in lowered for word in ("partial", "missing", "truncated", "unknown")) else "low"
+                "medium" if any(word in lowered for word in (
+                    "partial", "missing", "truncated", "unknown", "refused",
+                    "not_configured", "rate_limited", "incomplete", "invalid",
+                )) else "low"
             )
             next_action = (
                 "Resolve the conflicting official statements before relying on this requirement."
