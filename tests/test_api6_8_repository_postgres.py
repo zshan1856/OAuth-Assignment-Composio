@@ -97,7 +97,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             repository = Api6To8Repository(
                 database_url, connect=connect_as_api,
                 capability_hash=token_hash(
-                    derive_guide_share_token("A" * 43, UUID(investigation_id))
+                    derive_guide_share_token("A" * 43, investigation_id)
                 ),
             )
             latest = repository.get_latest_guide(investigation_id)
