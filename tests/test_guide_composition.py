@@ -73,7 +73,7 @@ def snapshot() -> GuideCompositionInput:
             "canonical_application": {
                 "canonical_name": "Example App",
                 "canonical_domain": "example.com",
-                "website_url": "https://example.com/",
+                "website_url": "https://example.com",
                 "developer_url": "https://example.com/developers",
             },
         },
