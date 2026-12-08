@@ -15,7 +15,8 @@ from oauth_investigation_api.api5_repository import Api5Repository, RunNotFoundE
 from oauth_investigation_api.api9_models import ReviewResponseRequest
 from oauth_investigation_api.api9_repository import Api9Repository, ReviewNotFoundError
 from oauth_investigation_api.api10_repository import Api10Repository, InvestigationNotFoundError as Api10NotFound
-from oauth_investigation_api.capabilities import token_hash
+from oauth_investigation_api.capabilities import derive_guide_share_token, token_hash
+from oauth_investigation_api.errors import ApiError
 
 
 @unittest.skipUnless(os.environ.get("PGHOST") and os.environ.get("OAUTH_CAPABILITY_MIGRATION") == "1",
@@ -117,6 +118,21 @@ class CapabilityCrossWorkspacePostgresTests(unittest.TestCase):
         listed_ids = {item["investigation_id"] for item in listed["items"]}
         self.assertIn(str(self.investigation_a), listed_ids)
         self.assertNotIn(str(self.investigation_b), listed_ids)
+
+        # A valid guide-share bearer is not interchangeable with a workspace
+        # bearer on a management endpoint; API 2 deliberately returns 404.
+        guide_hash = token_hash(
+            derive_guide_share_token(self.workspace_a, self.investigation_a)
+        )
+        guide_as_workspace = Api2Repository(
+            self.database_url,
+            cursor_signing_key=b"ci-only-api2-cursor-signing-key-32-bytes",
+            connect=self.connect_as_api,
+            capability_hash=guide_hash,
+        )
+        with self.assertRaises(ApiError) as denied:
+            guide_as_workspace.list_investigations()
+        self.assertEqual(denied.exception.status_code, 404)
 
         api3 = Api3Repository(
             self.database_url, connect=self.connect_as_api,
