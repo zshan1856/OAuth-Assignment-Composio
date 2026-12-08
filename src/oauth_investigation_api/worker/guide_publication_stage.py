@@ -82,15 +82,19 @@ class GuidePublicationStage:
                 except Exception:
                     pass
             return GuidePublicationExecution("blocked", reason=str(exc))
-        except Exception:
+        except Exception as exc:
+            # Persist only a sanitized exception class, never raw database/provider text.
+            exception_type = type(exc).__name__.casefold()
+            safe_suffix = "".join(ch for ch in exception_type if ch.isalnum() or ch == "_")[:48]
+            failure_code = "guide_publication_internal_error_" + (safe_suffix or "unknown")
             if attempt is not None and attempt.get("existing_output") is None:
                 try:
                     await asyncio.to_thread(
-                        self._persist_failure, lease, attempt, "guide_publication_internal_error"
+                        self._persist_failure, lease, attempt, failure_code
                     )
                 except Exception:
                     pass
-            return GuidePublicationExecution("failed", reason="guide_publication_internal_error")
+            return GuidePublicationExecution("failed", reason=failure_code)
 
     def _load_eligible_guide(self, lease: WorkerLease) -> dict[str, Any]:
         """Read and reconcile Stage 7/8 terminal records under the current lease."""
