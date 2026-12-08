@@ -13,6 +13,7 @@ from oauth_investigation_api.api1_repository import Api1Repository
 from oauth_investigation_api.api10_repository import (
     Api10Repository,
     ActiveRunExistsError,
+    Api10UnavailableError,
     IdempotencyConflictError,
     RunNotResumableError,
 )
@@ -209,6 +210,20 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
         finally:
             self._cleanup(investigation_id, run_id)
 
+
+
+
+    def test_database_connection_failure_maps_to_service_unavailable(self):
+        def unavailable_connection(*args, **kwargs):
+            raise psycopg.OperationalError("synthetic connection failure")
+
+        repository = Api10Repository(
+            self.database_url, connect=unavailable_connection
+        )
+        with self.assertRaises(Api10UnavailableError):
+            repository.create_run(
+                uuid4(), "retry", "api10-connection-failure"
+            )
 
 
 
