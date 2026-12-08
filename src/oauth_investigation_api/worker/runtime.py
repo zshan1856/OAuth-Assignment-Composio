@@ -6,6 +6,7 @@ controlled smoke operation; production stage handlers are not yet available.
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -30,6 +31,7 @@ class WorkerRuntime:
         if (
             isinstance(poll_interval_seconds, bool)
             or not isinstance(poll_interval_seconds, (int, float))
+            or not math.isfinite(poll_interval_seconds)
             or poll_interval_seconds <= 0
         ):
             raise ValueError("Worker poll interval must be positive.")
