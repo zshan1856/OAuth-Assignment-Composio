@@ -128,3 +128,23 @@ def validate_test_planning_proposal(
         if not set(item.source_claim_ids).issubset(claim_ids):
             raise ValueError("agent_referenced_unknown_evidence_claim")
     return proposal
+
+
+def build_agent_failure_assessment(agent_name: str, error: Exception) -> dict[str, Any]:
+    """Preserve a safe, stable classification when an advisory agent fails."""
+    raw_code = getattr(error, "code", None)
+    code = raw_code if isinstance(raw_code, str) and raw_code else "agent_proposal_invalid"
+    lowered = code.casefold()
+    if "rate_limited" in lowered:
+        status = "rate_limited"
+    elif "transport" in lowered or "unavailable" in lowered or "request_rejected" in lowered:
+        status = "unavailable"
+    elif "incomplete" in lowered:
+        status = "incomplete"
+    else:
+        status = "invalid"
+    return {
+        "status": status,
+        "failure_code": code,
+        "limitations": [f"{agent_name}_agent_{status}"],
+    }
