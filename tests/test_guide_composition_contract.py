@@ -122,6 +122,20 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             GuideCompositionInput.model_validate(data)
 
+    def test_application_resolution_identity_must_match_application_record(self):
+        data = self.snapshot()
+        resolution = next(item for item in data["stages"] if item["stage_name"] == "application_resolution")
+        resolution["output_json"]["canonical_application"]["canonical_domain"] = "other.example"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(data)
+
+    def test_documentation_source_output_must_match_persisted_source(self):
+        data = self.snapshot()
+        discovery = next(item for item in data["stages"] if item["stage_name"] == "documentation_discovery")
+        discovery["output_json"]["sources"][0]["content_hash"] = "c" * 64
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(data)
+
     def test_missing_upstream_stage_rejected(self):
         value = self.snapshot()
         value["stages"] = value["stages"][:-1]
