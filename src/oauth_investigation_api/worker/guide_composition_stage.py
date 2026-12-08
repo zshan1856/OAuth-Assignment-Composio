@@ -357,7 +357,9 @@ class GuideCompositionStage:
                 category = "rate_limit_error"
             elif "provider" in code or "timeout" in code:
                 category = "provider_unavailable"
-            elif "validation" in code or "schema" in code or "output" in code:
+            elif any(token in code for token in (
+                "validation", "schema", "output", "too_large", "serialization", "identity"
+            )):
                 category = "schema_validation_error"
             else:
                 category = "internal_error"
