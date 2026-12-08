@@ -9,7 +9,7 @@ import asyncio
 import os
 import signal
 import sys
-from typing import Mapping
+from typing import Awaitable, Callable, Mapping, Any
 
 from .config import WorkerConfigurationError, WorkerSettings
 from .consumer import WorkerQueueConsumer
@@ -28,13 +28,15 @@ def build_production_consumer(
     settings: WorkerSettings,
     *,
     later_stage_handlers: Mapping[str, StageHandler] | None = None,
+    guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> WorkerQueueConsumer:
     """Build the real queue-consumer path, failing before polling if incomplete.
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup and
-    Evidence Extraction are registered by the canonical orchestrator builder. Stages 5–9 must be
-    supplied by their approved implementations before this function can return
-    a consumer. No queue claim occurs during construction.
+    Evidence Extraction and Test Planning/Browser Execution are registered by
+    the canonical orchestrator builder. Stage 7 is registered only when an
+    explicit composer is injected; Stages 8–9 must still be supplied before
+    this function can return a consumer. No queue claim occurs during construction.
     """
     repository = WorkerLeaseRepository(
         settings.database_url,
@@ -50,6 +52,7 @@ def build_production_consumer(
         repository,
         later_stage_handlers=later_stage_handlers,
         composio_api_key=settings.composio_api_key,
+        guide_composer=guide_composer,
     )
     orchestrator.assert_ready()
     return WorkerQueueConsumer(

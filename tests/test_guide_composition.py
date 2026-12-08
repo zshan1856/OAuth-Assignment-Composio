@@ -1,0 +1,432 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+import unittest
+
+from oauth_investigation_api.worker.guide_composition import (
+    GuideCompositionError, build_composer_context, compose_guide, _source_type,
+)
+from oauth_investigation_api.worker.guide_composition_contract import (
+    ApplicationIdentity, BrowserTestRecord, EvidenceClaimRecord, EvidenceReference,
+    GuideCompositionInput, GuideSourceRecord, UpstreamStage,
+)
+from oauth_investigation_api.worker.guide_composition_models import (
+    BACKEND_OWNED_FIELDS, GuideComposerDraft, load_guide_schema,
+)
+
+
+def snapshot() -> GuideCompositionInput:
+    run_id, investigation_id, app_id = uuid4(), uuid4(), uuid4()
+    stage_ids = {
+        name: uuid4() for name in (
+            "application_resolution", "documentation_discovery", "managed_oauth_lookup",
+            "evidence_extraction", "test_planning", "browser_execution",
+        )
+    }
+    app = ApplicationIdentity(
+        application_id=app_id, canonical_name="Example App", canonical_domain="example.com",
+        website_url="https://example.com", developer_url="https://example.com/developers",
+    )
+    source_id = uuid4()
+    source = GuideSourceRecord(
+        id=source_id, investigation_id=investigation_id, run_id=run_id,
+        stage_run_id=stage_ids["documentation_discovery"],
+        stage_name="documentation_discovery", source_url="https://example.com/oauth",
+        canonical_url="https://example.com/oauth", title="OAuth setup",
+        source_authority="official", retrieval_status="retrieved",
+        retrieved_at=datetime.now(timezone.utc), content_hash="a" * 64,
+        content_excerpt="OAuth applications must use an exact redirect URI.",
+        metadata={"document_category": "oauth_setup"},
+    )
+    claim_id = uuid4()
+    claim = EvidenceClaimRecord(
+        id=claim_id, investigation_id=investigation_id, run_id=run_id,
+        stage_run_id=stage_ids["evidence_extraction"], claim_key="redirect_uri.exact",
+        claim_text="Redirect URIs must match exactly.",
+        evidence_level="official_documentation", confidence="high", verification="verified",
+        source_refs=[EvidenceReference(
+            source_id=source_id, source_url=source.source_url, source_title=source.title,
+            content_hash=source.content_hash, quote="exact redirect URI", support_type="direct",
+        )],
+        metadata={
+            "contract_version": "evidence_extraction.output.v1",
+            "claim_type": "redirect_uri",
+            "evidence_status": "verified",
+        },
+    )
+    test = BrowserTestRecord(
+        id=uuid4(), investigation_id=investigation_id, run_id=run_id,
+        stage_run_id=stage_ids["test_planning"], test_name="Check redirect URI guidance",
+        test_type="documentation_verification", status="planned",
+        test_plan={
+            "description": "Check public redirect URI instructions.",
+            "source_claim_ids": [str(claim_id)],
+        },
+        execution_result={}, assertions=[], artifacts=[], browser_metadata={},
+    )
+    application_payload = {
+        "application_id": str(app_id),
+        "canonical_name": "Example App",
+        "canonical_domain": "example.com",
+    }
+    outputs = {
+        "application_resolution": {
+            "contract_version": "application_resolution.output.v1",
+            "resolution_status": "resolved",
+            "application_id": str(app_id),
+            "canonical_application": {
+                "canonical_name": "Example App",
+                "canonical_domain": "example.com",
+                "website_url": "https://example.com",
+                "developer_url": "https://example.com/developers",
+            },
+        },
+        "documentation_discovery": {
+            "contract_version": "documentation_discovery.output.v1",
+            "discovery_status": "completed",
+            "application": application_payload,
+            "sources": [{
+                "source_id": str(source_id),
+                "url": source.source_url,
+                "canonical_url": source.canonical_url,
+                "title": source.title,
+                "authority": "official",
+                "retrieval_status": "retrieved",
+                "content_hash": source.content_hash,
+            }],
+            "limitations": [],
+        },
+        "managed_oauth_lookup": {
+            "contract_version": "managed_oauth_lookup.output.v1",
+            "lookup_status": "supported",
+            "application": application_payload,
+            "toolkit": {"slug": "example", "name": "Example", "managed_auth_schemes": ["oauth2"]},
+            "provider_side_oauth_setup_required": True, "limitations": [],
+            "sources": [],
+        },
+        "evidence_extraction": {
+            "contract_version": "evidence_extraction.output.v1",
+            "extraction_status": "completed",
+            "coverage": {
+                "redirect_uri": {"status": "found", "summary": "Exact URI requirement found.", "source_ids": [str(source_id)]},
+                "approval": {"status": "missing", "summary": "No approval requirement was established.", "source_ids": []},
+            },
+            "application": {
+                "application_id": str(app_id), "canonical_name": "Example App",
+                "canonical_domain": "example.com",
+            },
+            "claims": [{
+                "claim_id": str(claim_id), "claim_key": "redirect_uri.exact",
+                "claim_text": claim.claim_text, "claim_type": "redirect_uri",
+                "evidence_status": "verified", "contradiction_group": None,
+                "evidence_level": "official_documentation", "confidence": "high",
+                "verification": "verified",
+                "source_refs": [{
+                    "source_id": str(source_id), "source_url": source.source_url,
+                    "source_title": source.title,
+                    "content_hash": source.content_hash, "quote": "exact redirect URI",
+                    "location": None, "support_type": "direct",
+                }],
+            }],
+        },
+        "test_planning": {
+            "contract_version": "test_planning.output.v1", "planning_status": "completed",
+            "evidence_extraction": {
+                "stage_run_id": str(stage_ids["evidence_extraction"]),
+                "contract_version": "evidence_extraction.output.v1",
+            },
+            "tests": [{
+                "test_run_id": str(test.id), "test_name": test.test_name,
+                "test_type": test.test_type, "plan": test.test_plan,
+            }],
+        },
+        "browser_execution": {
+            "contract_version": "browser_execution.output.v1", "execution_status": "partial",
+            "test_planning": {
+                "stage_run_id": str(stage_ids["test_planning"]),
+                "contract_version": "test_planning.output.v1",
+            },
+            "tests": [{
+                "test_run_id": str(test.id), "status": "planned",
+                "test_name": test.test_name, "test_type": test.test_type,
+                "execution_result": {}, "assertions": [], "artifacts": [],
+                "browser_metadata": {},
+            }],
+        },
+    }
+    stages = [
+        UpstreamStage(
+            run_id=run_id, stage_name=name, stage_run_id=stage_ids[name],
+            attempt_number=1, status="completed",
+            output_json=output,
+        )
+        for name, output in outputs.items()
+    ]
+    return GuideCompositionInput(
+        investigation_id=investigation_id, run_id=run_id, application=app,
+        scenario_input={"scenario_key": "basic_oauth", "environment": "development"},
+        stages=stages, sources=[source], claims=[claim], tests=[test],
+    )
+
+
+def snapshot_for_run(run_id, investigation_id):
+    base = snapshot()
+    return base.model_copy(update={
+        "run_id": run_id,
+        "investigation_id": investigation_id,
+        "stages": [
+            item.model_copy(update={"run_id": run_id}) for item in base.stages
+        ],
+        "sources": [
+            item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
+            for item in base.sources
+        ],
+        "claims": [
+            item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
+            for item in base.claims
+        ],
+        "tests": [
+            item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
+            for item in base.tests
+        ],
+    })
+
+
+def draft() -> dict:
+    return {
+        "overview": {
+            "summary": "Configure OAuth using the provider's documented process.",
+            "difficulty": "unknown",
+            "difficulty_reasons": [],
+        },
+        "estimates": {
+            "setup_effort": {
+                "minimum_hours": None, "maximum_hours": None,
+                "basis": "not_verified", "assumptions": [],
+            },
+            "approval_wait": {
+                "minimum_days": None, "maximum_days": None,
+                "status": "unknown", "basis": "not_verified", "notes": [],
+            },
+        },
+        "prerequisites": [],
+        "oauth_configuration": {
+            "supported_flows": [], "redirect_uri_requirements": [],
+            "required_scopes": [], "optional_scopes": [], "credentials_required": [],
+        },
+        "setup_steps": [],
+        "approval": {
+            "required": None, "status": "unknown", "review_stages": [],
+            "requirements": [], "possible_rejection_reasons": [], "recovery_actions": [],
+        },
+        "blockers": [],
+        "agent_vs_human": {
+            "agent_can_do": [], "agent_can_assist": [], "human_required": [],
+        },
+        "limitations": [],
+    }
+
+
+class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
+    def test_source_document_categories_map_to_frozen_guide_enum(self):
+        allowed = set(
+            load_guide_schema()["properties"]["sources"]["items"]["properties"]["source_type"]["enum"]
+        )
+        cases = {
+            "developer_overview": "developer_portal",
+            "oauth_setup": "oauth_documentation",
+            "provider_configuration": "oauth_documentation",
+            "application_registration": "developer_portal",
+            "approval_and_verification": "approval_documentation",
+            "api_reference": "api_reference",
+            "security_policy": "security_policy",
+            "pricing_documentation": "pricing_documentation",
+        }
+        source = snapshot().sources[0]
+        for category, expected in cases.items():
+            mapped = _source_type(
+                source.model_copy(update={"metadata": {"document_category": category}})
+            )
+            self.assertEqual(mapped, expected)
+            self.assertIn(mapped, allowed)
+
+    def test_composer_context_uses_reconciled_snapshot(self):
+        context = build_composer_context(snapshot())
+        self.assertEqual(context["application"]["canonical_name"], "Example App")
+        self.assertEqual(context["managed_auth"]["availability"], "available")
+        self.assertEqual(context["claims"][0]["claim_text"], "Redirect URIs must match exactly.")
+
+    async def test_composition_injects_backend_fields_and_validates_complete_guide(self):
+        calls = []
+
+        async def composer(context, schema):
+            calls.append((context, schema))
+            return draft()
+
+        result = await compose_guide(
+            snapshot(), composer,
+            generated_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
+        )
+        self.assertEqual(len(calls), 1)
+        guide = result["guide_json"]
+        self.assertEqual(result["contract_version"], "guide_composition.output.v1")
+        self.assertEqual(set(guide), set(GuideComposerDraft.model_fields) | set(BACKEND_OWNED_FIELDS))
+        self.assertEqual(guide["application"]["name"], "Example App")
+        self.assertEqual(guide["managed_auth"]["availability"], "available")
+        self.assertEqual(guide["readiness"]["evidence_coverage"], "partial")
+        self.assertEqual(guide["testing"]["checks_performed"], [])
+        self.assertEqual(len(guide["testing"]["checks_not_performed"]), 1)
+        self.assertIn("planned but not executed", guide["testing"]["checks_not_performed"][0]["reason"])
+
+    async def test_guide_preserves_claim_to_test_provenance(self):
+        original = snapshot()
+        test = original.tests[0]
+        completed_at = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+        execution_result = {"summary": "The cited excerpt was visible."}
+        assertions = [{"status": "passed", "check": "quote_visible"}]
+        completed_test = test.model_copy(update={
+            "status": "completed",
+            "execution_result": execution_result,
+            "assertions": assertions,
+            "completed_at": completed_at,
+        })
+        stages = []
+        for stage in original.stages:
+            if stage.stage_name == "browser_execution":
+                output = {
+                    **stage.output_json,
+                    "execution_status": "completed",
+                    "tests": [{
+                        "test_run_id": str(test.id),
+                        "status": "completed",
+                        "test_name": test.test_name,
+                        "test_type": test.test_type,
+                        "execution_result": execution_result,
+                        "assertions": assertions,
+                        "artifacts": [],
+                        "browser_metadata": {},
+                    }],
+                }
+                stages.append(stage.model_copy(update={"output_json": output}))
+            else:
+                stages.append(stage)
+        current = original.model_copy(update={
+            "tests": [completed_test],
+            "stages": stages,
+        })
+
+        async def composer(_context, _schema):
+            return draft()
+
+        result = await compose_guide(current, composer)
+        guide = result["guide_json"]
+        self.assertEqual(guide["evidence_summary"][0]["test_run_ids"], [str(test.id)])
+        self.assertEqual(
+            guide["testing"]["checks_performed"][0]["evidence_claim_keys"],
+            ["redirect_uri.exact"],
+        )
+        self.assertEqual(
+            datetime.fromisoformat(
+                guide["metadata"]["last_verified_at"].replace("Z", "+00:00")
+            ),
+            completed_at,
+        )
+
+    async def test_upstream_limitations_are_retained_in_final_guide(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "limitations": ["The provider documentation excerpt was truncated."],
+                }
+            }) if stage.stage_name == "documentation_discovery" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+
+        async def composer(context, schema):
+            return draft()
+
+        result = await compose_guide(current, composer)
+        descriptions = [item["description"] for item in result["guide_json"]["limitations"]]
+        self.assertIn("The provider documentation excerpt was truncated.", descriptions)
+
+    async def test_backend_upstream_limitation_severity_overrides_model_duplicate(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "limitations": ["The provider documentation excerpt was truncated."],
+                }
+            }) if stage.stage_name == "documentation_discovery" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+
+        async def composer(_context, _schema):
+            result = draft()
+            result["limitations"] = [{
+                "limitation_key": "model-authored",
+                "category": "other",
+                "description": "The provider documentation excerpt was truncated.",
+                "severity": "low",
+                "related_claim_keys": [],
+                "recommended_next_action": "Review the source.",
+            }]
+            return result
+
+        result = await compose_guide(current, composer)
+        limitation = next(
+            item for item in result["guide_json"]["limitations"]
+            if item["description"] == "The provider documentation excerpt was truncated."
+        )
+        self.assertEqual(limitation["category"], "documentation_gap")
+        self.assertEqual(limitation["severity"], "medium")
+
+    async def test_ambiguous_managed_oauth_does_not_block_guide_composition(self):
+        original = snapshot()
+        stages = [
+            stage.model_copy(update={
+                "output_json": {
+                    **stage.output_json,
+                    "lookup_status": "ambiguous",
+                    "toolkit": None,
+                    "provider_side_oauth_setup_required": None,
+                    "limitations": ["Composio could not confirm a unique managed OAuth match."],
+                }
+            }) if stage.stage_name == "managed_oauth_lookup" else stage
+            for stage in original.stages
+        ]
+        current = original.model_copy(update={"stages": stages})
+
+        async def composer(context, schema):
+            return draft()
+
+        result = await compose_guide(current, composer)
+        self.assertEqual(result["composition_status"], "completed")
+        self.assertEqual(result["guide_json"]["managed_auth"]["lookup_status"], "partial")
+        self.assertEqual(result["guide_json"]["managed_auth"]["availability"], "unknown")
+        self.assertTrue(result["guide_json"]["limitations"])
+
+    async def test_composer_cannot_supply_backend_owned_sections(self):
+        async def composer(context, schema):
+            return {**draft(), "application": {"name": "forged"}}
+
+        with self.assertRaises(GuideCompositionError):
+            await compose_guide(snapshot(), composer)
+
+    async def test_snapshot_is_revalidated_before_model_generation(self):
+        invalid = snapshot().model_copy(update={"claims": []})
+        called = False
+
+        async def composer(context, schema):
+            nonlocal called
+            called = True
+            return draft()
+
+        with self.assertRaises(GuideCompositionError):
+            await compose_guide(invalid, composer)
+        self.assertFalse(called)

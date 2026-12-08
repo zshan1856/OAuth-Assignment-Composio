@@ -1,0 +1,594 @@
+"""Stage 7 guide composition orchestration and lease-fenced draft persistence.
+
+This module composes from a reconciled Stage 1–6 snapshot. Model generation is
+injected so this boundary can be tested without network calls or credentials.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+from .application_resolution import _append_event, _timestamp
+from .guide_composition_contract import (
+    GuideCompositionInput,
+    UpstreamStage,
+    map_managed_oauth,
+)
+from .guide_composition_models import (
+    BACKEND_OWNED_FIELDS,
+    assemble_guide_document,
+    guide_composer_json_schema,
+    validate_guide_document,
+)
+from .lease import WorkerLease, WorkerLeaseRepository
+
+STAGE_NAME = "guide_composition"
+INPUT_CONTRACT = "guide_composition.input.v1"
+OUTPUT_CONTRACT = "guide_composition.output.v1"
+MAX_COMPOSER_CONTEXT_BYTES = 96 * 1024
+MAX_COMPOSER_OUTPUT_BYTES = 96 * 1024
+MAX_GUIDE_DOCUMENT_BYTES = 256 * 1024
+
+Composer = Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class GuideCompositionError(RuntimeError):
+    """Stable, non-sensitive Stage 7 composition failure."""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _slug(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+    return slug or "unknown-application"
+
+
+def _domain(value: str) -> str:
+    parsed = urlsplit(value)
+    return (parsed.hostname or "").lower()
+
+
+def _scenario_fields(snapshot: GuideCompositionInput) -> dict[str, Any]:
+    raw = snapshot.scenario_input
+    environment = raw.get("environment", "unknown")
+    if environment not in {"development", "testing", "production", "unknown"}:
+        environment = "unknown"
+    scopes = raw.get("requested_scopes", [])
+    if not isinstance(scopes, list) or any(not isinstance(item, str) for item in scopes):
+        scopes = []
+    return {
+        "id": raw.get("id"),
+        "scenario_key": str(raw.get("scenario_key") or "unknown"),
+        "title": str(raw.get("title") or raw.get("use_case") or "OAuth integration scenario"),
+        "oauth_app_type": str(raw.get("oauth_app_type") or "unknown"),
+        "distribution_model": str(raw.get("distribution_model") or "unknown"),
+        "environment": environment,
+        "use_case": raw.get("use_case") if isinstance(raw.get("use_case"), str) else None,
+        "description": raw.get("description") if isinstance(raw.get("description"), str) else None,
+        "requested_scopes": scopes,
+    }
+
+
+def _source_type(source: Any) -> str:
+    category = source.metadata.get("document_category")
+    mapping = {
+        "developer_overview": "developer_portal",
+        "oauth_setup": "oauth_documentation",
+        "provider_configuration": "oauth_documentation",
+        "application_registration": "developer_portal",
+        "approval_and_verification": "approval_documentation",
+        "security_policy": "security_policy",
+        "pricing_documentation": "pricing_documentation",
+        "api_reference": "api_reference",
+    }
+    return mapping.get(category, "other")
+
+
+def _evidence_coverage(snapshot: GuideCompositionInput) -> str:
+    """Derive coverage from Stage 4's persisted per-category coverage map."""
+    stage = next(item for item in snapshot.stages if item.stage_name == "evidence_extraction")
+    coverage = stage.output_json.get("coverage")
+    if not isinstance(coverage, dict) or not coverage:
+        return "unknown"
+    statuses = [
+        item.get("status") for item in coverage.values()
+        if isinstance(item, dict) and isinstance(item.get("status"), str)
+    ]
+    if len(statuses) != len(coverage):
+        return "unknown"
+    if all(status == "found" for status in statuses):
+        return "complete"
+    if any(status in {"found", "inferred", "unverified", "conflicting"} for status in statuses):
+        return "partial"
+    if all(status == "missing" for status in statuses):
+        return "limited"
+    return "unknown"
+
+
+def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, Any]]:
+    """Carry forward upstream limitations even if the narrative model omits them."""
+    result: list[dict[str, Any]] = []
+    for stage in snapshot.stages:
+        raw = stage.output_json.get("limitations", [])
+        if stage.stage_name == "managed_oauth_lookup":
+            raw = [*raw, *map_managed_oauth(stage).get("limitations", [])] if isinstance(raw, list) else map_managed_oauth(stage).get("limitations", [])
+        if not isinstance(raw, list):
+            continue
+        for index, item in enumerate(raw, start=1):
+            if not isinstance(item, str) or not item.strip():
+                continue
+            description = " ".join(item.split())
+            lowered = description.casefold()
+            if "conflict" in lowered or "contradict" in lowered:
+                category = "source_conflict"
+            elif "approval" in lowered or "review" in lowered:
+                category = "approval_uncertainty"
+            elif stage.stage_name == "managed_oauth_lookup":
+                category = "provider_policy_uncertainty"
+            elif stage.stage_name in {"test_planning", "browser_execution"}:
+                category = "testing_gap"
+            elif stage.stage_name in {"documentation_discovery", "evidence_extraction"}:
+                category = "documentation_gap"
+            else:
+                category = "other"
+            severity = "high" if any(word in lowered for word in ("failed", "blocked", "conflict", "unavailable")) else (
+                "medium" if any(word in lowered for word in ("partial", "missing", "truncated", "unknown")) else "low"
+            )
+            next_action = (
+                "Resolve the conflicting official statements before relying on this requirement."
+                if category == "source_conflict" else
+                "Confirm the current approval requirements with the provider."
+                if category == "approval_uncertainty" else
+                "Confirm managed OAuth availability and provider-side setup requirements."
+                if category == "provider_policy_uncertainty" else
+                "Complete the remaining read-only or human-owned verification steps."
+                if category == "testing_gap" else
+                "Locate or review authoritative documentation for this requirement."
+                if category == "documentation_gap" else
+                "Review this limitation before proceeding."
+            )
+            result.append({
+                "limitation_key": f"{stage.stage_name}-{index}",
+                "category": category,
+                "description": description,
+                "severity": severity,
+                "related_claim_keys": [],
+                "recommended_next_action": next_action,
+            })
+    return result
+
+
+def _merge_mandatory_limitations(
+    draft: dict[str, Any], snapshot: GuideCompositionInput
+) -> dict[str, Any]:
+    merged = dict(draft)
+    current = list(merged.get("limitations", []))
+    positions = {
+        " ".join(str(item.get("description", "")).split()).casefold(): index
+        for index, item in enumerate(current) if isinstance(item, dict)
+    }
+    for item in _mandatory_limitations(snapshot):
+        key = " ".join(item["description"].split()).casefold()
+        if key in positions:
+            index = positions[key]
+            existing = current[index]
+            related = set(existing.get("related_claim_keys", []))
+            related.update(item.get("related_claim_keys", []))
+            current[index] = {**existing, **item, "related_claim_keys": sorted(related)}
+        else:
+            positions[key] = len(current)
+            current.append(item)
+    merged["limitations"] = current
+    return merged
+
+
+def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> dict[str, Any]:
+    app = snapshot.application
+    latest_stages = {stage.stage_name: stage for stage in snapshot.stages}
+    managed_auth = map_managed_oauth(latest_stages["managed_oauth_lookup"])
+
+    source_keys = {str(source.id): str(source.id) for source in snapshot.sources}
+    claims = []
+    for claim in snapshot.claims:
+        refs = [ref for ref in claim.source_refs if str(ref.source_id) in source_keys]
+        conflicts = [
+            (other.claim_key or str(other.id)) for other in snapshot.claims
+            if claim.contradiction_group and other.id != claim.id
+            and other.contradiction_group == claim.contradiction_group
+        ]
+        related_test_ids = sorted(
+            str(test.id) for test in snapshot.tests
+            if str(claim.id) in test.test_plan.get("source_claim_ids", [])
+        )
+        claims.append({
+            "claim_key": claim.claim_key or str(claim.id),
+            "claim_text": claim.claim_text,
+            "claim_value": claim.metadata.get("claim_value"),
+            "claim_category": claim.metadata.get("claim_type") or "unknown",
+            "evidence_level": claim.evidence_level,
+            "confidence_level": claim.confidence,
+            "verification_status": claim.verification,
+            "source_keys": [str(ref.source_id) for ref in refs],
+            "test_run_ids": related_test_ids,
+            "applicability": (
+                claim.metadata.get("applicability")
+                if isinstance(claim.metadata.get("applicability"), dict) else {}
+            ),
+            "limitations": list(claim.metadata.get("limitations", []))
+            if isinstance(claim.metadata.get("limitations", []), list) else [],
+            "conflicts_with_claim_keys": conflicts,
+        })
+
+    sources = []
+    for source in snapshot.sources:
+        sources.append({
+            "source_key": str(source.id),
+            "title": source.title or source.source_url,
+            "url": source.canonical_url or source.source_url,
+            "domain": _domain(source.canonical_url or source.source_url),
+            "source_type": _source_type(source),
+            "authority_level": source.source_authority,
+            "relevance": (
+                "high" if source.source_authority == "official" and source.retrieval_status == "retrieved"
+                else "medium" if source.source_authority in {"official", "third_party"}
+                else "low"
+            ),
+            "retrieved_at": source.retrieved_at.isoformat() if source.retrieved_at else None,
+            "last_updated_at": None,
+            "supporting_claim_keys": [
+                claim.claim_key or str(claim.id)
+                for claim in snapshot.claims
+                if any(ref.source_id == source.id for ref in claim.source_refs)
+            ],
+        })
+
+    checks_performed: list[dict[str, Any]] = []
+    checks_not_performed: list[dict[str, Any]] = []
+    status_counts: Counter[str] = Counter()
+    for test in snapshot.tests:
+        result = test.execution_result if isinstance(test.execution_result, dict) else {}
+        assertions = test.assertions if isinstance(test.assertions, list) else []
+        passed = bool(assertions) and all(
+            isinstance(item, dict) and item.get("status") == "passed"
+            for item in assertions
+        )
+        failed = any(
+            isinstance(item, dict) and item.get("status") == "failed"
+            for item in assertions
+        )
+        executed = test.status in {"completed", "failed"}
+        if executed:
+            result_status = "passed" if test.status == "completed" and passed else (
+                "failed" if failed or test.status == "failed" else "inconclusive"
+            )
+            status_counts[result_status] += 1
+            checks_performed.append({
+                "test_key": str(test.id),
+                "title": test.test_name,
+                "description": str(test.test_plan.get("description") or test.test_name),
+                "test_type": test.test_type,
+                "status": result_status,
+                "executed_at": test.completed_at.isoformat() if test.completed_at else None,
+                "observed_result": str(result.get("summary") or result.get("reason") or result_status),
+                "test_run_id": str(test.id),
+                "evidence_claim_keys": [
+                    claim.claim_key or str(claim.id)
+                    for claim in snapshot.claims
+                    if str(claim.id) in test.test_plan.get("source_claim_ids", [])
+                ],
+                "limitations": list(result.get("limitations", []))
+                if isinstance(result.get("limitations", []), list) else [],
+            })
+        else:
+            status_counts["skipped"] += 1
+            checks_not_performed.append({
+                "test_key": str(test.id),
+                "title": test.test_name,
+                "reason": str(test.test_plan.get("reason") or "This test was planned but not executed."),
+                "execution_blocker": result.get("reason") if isinstance(result.get("reason"), str) else None,
+                "related_claim_keys": [
+                    claim.claim_key or str(claim.id)
+                    for claim in snapshot.claims
+                    if str(claim.id) in test.test_plan.get("source_claim_ids", [])
+                ],
+            })
+
+    total = len(snapshot.tests)
+    if not total:
+        overall = "not_started"
+    elif status_counts["failed"]:
+        overall = "failed"
+    elif status_counts["passed"] == total:
+        overall = "passed"
+    elif status_counts["passed"]:
+        overall = "partially_passed"
+    elif checks_performed:
+        overall = "blocked" if all(item["status"] == "inconclusive" for item in checks_performed) else "partially_passed"
+    else:
+        overall = "not_started"
+
+    coverage = _evidence_coverage(snapshot)
+    backend_fields = {
+        "schema_version": "1.0",
+        "application": {
+            "id": str(app.application_id),
+            "slug": _slug(app.canonical_name),
+            "name": app.canonical_name,
+            "provider_name": app.canonical_name,
+            "canonical_domain": app.canonical_domain,
+            "website_url": app.website_url,
+            "developer_portal_url": app.developer_url,
+            "logo_url": None,
+        },
+        "scenario": _scenario_fields(snapshot),
+        "managed_auth": managed_auth,
+        "readiness": {
+            "score": None,
+            "score_explanation": [],
+            "evidence_coverage": coverage,
+            "assessment_status": "provisional" if snapshot.claims or sources else "not_assessed",
+        },
+        "testing": {
+            "overall_status": overall,
+            "checks_performed": checks_performed,
+            "checks_not_performed": checks_not_performed,
+            "summary": {
+                "total": total,
+                "passed": status_counts["passed"],
+                "failed": status_counts["failed"],
+                "blocked": status_counts["blocked"],
+                "skipped": status_counts["skipped"],
+                "inconclusive": status_counts["inconclusive"],
+            },
+        },
+        "sources": sources,
+        "evidence_summary": claims,
+        "metadata": {
+            "guide_version": 1,
+            "generated_at": generated_at.isoformat(),
+            "last_verified_at": max(
+                (
+                    test.completed_at for test in snapshot.tests
+                    if test.completed_at
+                    and test.status == "completed"
+                    and bool(test.assertions)
+                    and all(
+                        isinstance(assertion, dict) and assertion.get("status") == "passed"
+                        for assertion in test.assertions
+                    )
+                ),
+                default=None,
+            ).isoformat() if any(
+                test.completed_at
+                and test.status == "completed"
+                and bool(test.assertions)
+                and all(
+                    isinstance(assertion, dict) and assertion.get("status") == "passed"
+                    for assertion in test.assertions
+                )
+                for test in snapshot.tests
+            ) else None,
+            "generation_method": "live_agent",
+            "investigation_run_id": str(snapshot.run_id),
+            "source_count": len(sources),
+            "claim_count": len(claims),
+        },
+    }
+    if set(backend_fields) != set(BACKEND_OWNED_FIELDS):
+        raise GuideCompositionError("backend_field_assembly_invalid")
+    return backend_fields
+
+
+def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
+    """Build bounded, JSON-safe model context from the reconciled snapshot."""
+    stages = {
+        stage.stage_name: {
+            "status": stage.status,
+            "output": stage.output_json,
+        }
+        for stage in snapshot.stages
+    }
+    context = {
+        "application": snapshot.application.model_dump(mode="json"),
+        "scenario": _scenario_fields(snapshot),
+        "managed_auth": map_managed_oauth(
+            next(stage for stage in snapshot.stages if stage.stage_name == "managed_oauth_lookup")
+        ),
+        "stages": stages,
+        "sources": [
+            {
+                "source_id": str(source.id),
+                "url": source.canonical_url or source.source_url,
+                "title": source.title,
+                "authority": source.source_authority,
+                "retrieval_status": source.retrieval_status,
+                "excerpt": source.content_excerpt,
+            }
+            for source in snapshot.sources
+        ],
+        "claims": [claim.model_dump(mode="json") for claim in snapshot.claims],
+        "tests": [test.model_dump(mode="json") for test in snapshot.tests],
+        "instructions": [
+            "Use only the supplied evidence and scenario.",
+            "Do not invent OAuth endpoints, scopes, redirect URI rules, approval requirements, or provider policies.",
+            "Distinguish confirmed facts, inferences, unknowns, and human actions.",
+            "Do not claim a planned test was executed.",
+            "Do not include secrets or credentials.",
+            "Return only the nine composer-owned Guide JSON sections.",
+        ],
+    }
+    encoded = json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_COMPOSER_CONTEXT_BYTES:
+        raise GuideCompositionError("composer_context_too_large")
+    return context
+
+
+async def compose_guide(
+    snapshot: GuideCompositionInput,
+    composer: Composer,
+    *,
+    generated_at: datetime | None = None,
+) -> dict[str, Any]:
+    """Run injected structured generation, then deterministically assemble the guide."""
+    if not isinstance(snapshot, GuideCompositionInput):
+        raise TypeError("A validated GuideCompositionInput is required.")
+    # Revalidate even an existing Pydantic instance: model_copy(update=...) can
+    # bypass validators, and Stage 7 must not trust a stale or mutated snapshot.
+    try:
+        snapshot = GuideCompositionInput.model_validate(snapshot.model_dump(mode="python"))
+    except Exception:
+        raise GuideCompositionError("composition_input_invalid") from None
+    if not callable(composer):
+        raise TypeError("A composer callable is required.")
+    context = build_composer_context(snapshot)
+    managed_auth = context["managed_auth"]
+    schema = guide_composer_json_schema()
+    draft = await composer(context, schema)
+    if not isinstance(draft, dict):
+        raise GuideCompositionError("composer_output_invalid")
+    if "limitations" not in draft:
+        raise GuideCompositionError("composer_output_invalid")
+    try:
+        draft_bytes = json.dumps(
+            draft, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise GuideCompositionError("composer_output_invalid") from None
+    if len(draft_bytes) > MAX_COMPOSER_OUTPUT_BYTES:
+        raise GuideCompositionError("composer_output_too_large")
+    backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
+    try:
+        draft = _merge_mandatory_limitations(draft, snapshot)
+        guide = assemble_guide_document(draft, backend_fields)
+    except Exception:
+        raise GuideCompositionError("guide_validation_failed") from None
+    return {
+        "contract_version": OUTPUT_CONTRACT,
+        "composition_status": "completed",
+        "guide_json": guide,
+        "generation": {
+            "provider": getattr(composer, "provider_name", None) or "injected_composer",
+            "model": getattr(composer, "model", None) or "unknown",
+            "structured_output": "composer_only_schema",
+            "schema_version": "oauth-guide-1.0",
+        },
+    }
+
+
+def persist_stage7_draft(
+    repository: WorkerLeaseRepository,
+    lease: WorkerLease,
+    *,
+    stage_run_id: UUID,
+    trace_id: UUID,
+    started_event_id: UUID,
+    attempt_number: int,
+    started_at: datetime,
+    output: dict[str, Any],
+) -> None:
+    """Persist the Stage 7 draft in output_json under the current lease.
+
+    The caller creates the stage row and stage.started event before invoking this
+    helper. No guide-version insert or publication function is called here.
+    """
+    if not isinstance(repository, WorkerLeaseRepository) or not isinstance(lease, WorkerLease):
+        raise TypeError("A worker repository and current lease are required.")
+    if not isinstance(output, dict):
+        raise GuideCompositionError("stage_output_invalid")
+    if output.get("contract_version") != OUTPUT_CONTRACT or not isinstance(output.get("guide_json"), dict):
+        raise GuideCompositionError("stage_output_invalid")
+    stage_status = output.get("composition_status")
+    if stage_status != "completed":
+        raise GuideCompositionError("stage_output_not_completed")
+    generation = output.get("generation")
+    if (
+        not isinstance(generation, dict)
+        or not all(
+            isinstance(generation.get(key), str) and generation.get(key).strip()
+            for key in ("provider", "model", "structured_output", "schema_version")
+        )
+        or generation.get("structured_output") != "composer_only_schema"
+        or generation.get("schema_version") != "oauth-guide-1.0"
+    ):
+        raise GuideCompositionError("stage_output_invalid")
+    try:
+        guide = validate_guide_document(output["guide_json"])
+    except Exception:
+        raise GuideCompositionError("guide_validation_failed") from None
+    metadata = guide.get("metadata")
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("investigation_run_id") != str(lease.run_id)
+        or not isinstance(metadata.get("generated_at"), str)
+    ):
+        raise GuideCompositionError("guide_run_identity_mismatch")
+    try:
+        guide_bytes = json.dumps(
+            guide, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise GuideCompositionError("guide_serialization_failed") from None
+    if len(guide_bytes) > MAX_GUIDE_DOCUMENT_BYTES:
+        raise GuideCompositionError("guide_document_too_large")
+    persisted_output = {**output, "guide_json": guide}
+    event_type = "stage.completed"
+    completed_at = _utc_now()
+    with repository.fenced_transaction(lease) as connection:
+        row = connection.execute(
+            """
+            SELECT id,status FROM private.oauth_investigation_stage_runs
+            WHERE id=%s AND run_id=%s AND stage_name=%s FOR UPDATE
+            """,
+            (stage_run_id, lease.run_id, STAGE_NAME),
+        ).fetchone()
+        if row is None or row[1] is not None:
+            raise GuideCompositionError("stage_row_not_writable")
+        duration_ms = max(0, int((completed_at - started_at).total_seconds() * 1000))
+        event = {
+            "event_id": str(uuid4()),
+            "event_version": "1.0",
+            "event_type": event_type,
+            "event_timestamp": _timestamp(completed_at),
+            "run_id": str(lease.run_id),
+            "trace_id": str(trace_id),
+            "stage_run_id": str(stage_run_id),
+            "parent_event_id": str(started_event_id),
+            "sequence_number": 1,
+            "producer": {
+                "producer_type": "deterministic_service",
+                "producer_name": STAGE_NAME,
+                "producer_version": "1.0",
+            },
+            "payload": {
+                "stage_name": STAGE_NAME,
+                "attempt_number": attempt_number,
+                "stage_status": stage_status,
+                "started_at": _timestamp(started_at),
+                "completed_at": _timestamp(completed_at),
+                "duration_ms": duration_ms,
+            },
+            "artifact_refs": [],
+            "error": None,
+            "metadata": {"idempotency_key": f"stage-{stage_status}:{stage_run_id}"},
+        }
+        _append_event(connection, lease, event)
+        updated = connection.execute(
+            """
+            UPDATE private.oauth_investigation_stage_runs
+            SET output_json=%s::jsonb,updated_at=clock_timestamp()
+            WHERE id=%s AND run_id=%s AND stage_name=%s
+            """,
+            (
+                json.dumps(persisted_output, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+                stage_run_id, lease.run_id, STAGE_NAME,
+            ),
+        )
+        if getattr(updated, "rowcount", 1) != 1:
+            raise GuideCompositionError("stage_row_not_writable")
