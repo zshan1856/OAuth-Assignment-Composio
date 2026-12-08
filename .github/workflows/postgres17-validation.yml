@@ -97,7 +97,7 @@ jobs:
       - name: Run Python contract and idempotency tests
         timeout-minutes: 7
         run: |
-          timeout --signal=TERM --kill-after=10s 5m python - 2>&1 <<'PY' | tee artifacts/python-tests.log
+          RUN_PLAYWRIGHT_BROWSER_TESTS=1 timeout --signal=TERM --kill-after=10s 5m python - 2>&1 <<'PY' | tee artifacts/python-tests.log
           import faulthandler
           import sys
           import unittest
