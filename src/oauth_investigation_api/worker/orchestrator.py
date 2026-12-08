@@ -69,8 +69,8 @@ class ApplicationResolutionHandler:
     """Adapt the approved ApplicationResolutionStage to the pipeline handler contract."""
 
     def __init__(self, stage: ApplicationResolutionStage) -> None:
-        if not isinstance(stage, ApplicationResolutionStage):
-            raise TypeError("An ApplicationResolutionStage instance is required.")
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("An ApplicationResolutionStage-compatible object is required.")
         self._stage = stage
 
     async def __call__(self, lease: WorkerLease) -> ResolutionExecution:
