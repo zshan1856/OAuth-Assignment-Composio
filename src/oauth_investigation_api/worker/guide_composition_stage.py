@@ -67,6 +67,13 @@ class GuideCompositionStage:
         except Exception:
             snapshot_error = GuideCompositionError("composition_snapshot_load_failed")
 
+        if snapshot is not None and (
+            snapshot.run_id != lease.run_id
+            or snapshot.investigation_id != lease.investigation_id
+        ):
+            snapshot = None
+            snapshot_error = GuideCompositionError("composition_snapshot_run_identity_mismatch")
+
         attempt = await asyncio.to_thread(self._begin_stage, lease, snapshot)
         if attempt.get("existing_output") is not None:
             return GuideCompositionExecution(
