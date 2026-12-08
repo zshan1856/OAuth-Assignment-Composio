@@ -128,9 +128,9 @@ class BrowserExecutionPolicyTests(unittest.TestCase):
 
 
     def test_pending_count_ignores_prior_terminal_results(self):
-        active_plans = [
+        agent_plans = [
             {"test_run_id": f"test-{number}"}
-            for number in range(3, 9)
+            for number in range(1, 9)
         ]
         results = [
             {"test_run_id": "test-1", "status": "completed"},
@@ -140,7 +140,7 @@ class BrowserExecutionPolicyTests(unittest.TestCase):
                 for number in range(3, 7)
             ],
         ]
-        self.assertEqual(_pending_agent_test_count(active_plans, results), 2)
+        self.assertEqual(_pending_agent_test_count(agent_plans, results), 2)
 
 
 if __name__ == "__main__":
