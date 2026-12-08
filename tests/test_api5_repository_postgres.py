@@ -49,6 +49,7 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
                 for index in range(3):
                     event_id = uuid4()
                     event_ids.append(event_id)
+                    event_idempotency_key = f"api5-event-idempotency-{index}-{uuid4()}"
                     connection.execute(
                         """
                         INSERT INTO private.oauth_investigation_events (
@@ -90,11 +91,11 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
                                 "retry_after_seconds": 5,
                             }) if index == 2 else None,
                             psycopg.types.json.Jsonb({
-                                "idempotency_key": f"api5-metadata-{index}",
+                                "idempotency_key": event_idempotency_key,
                                 "request_hash": SENTINEL,
                                 "lease_capability_digest": SENTINEL,
                             }),
-                            f"api5-event-idempotency-{uuid4()}",
+                            event_idempotency_key,
                         ),
                     )
 
