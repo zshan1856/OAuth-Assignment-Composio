@@ -504,6 +504,12 @@ def _reconcile_stage_tests(
             or item.get("browser_metadata") != test.browser_metadata
         ):
             raise ValueError(f"browser_execution result {key} differs from normalized test row")
+    required_results = {
+        key for key, test in tests_by_id.items()
+        if test.status in {"completed", "failed", "skipped"}
+    }
+    if not required_results.issubset(seen):
+        raise ValueError("browser_execution omits a terminal test result")
 
 
 GUIDE_ROOT_PROPERTIES = (
