@@ -41,3 +41,28 @@ See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validat
 - Do not apply migrations to shared Supabase without explicit approval.
 - Do not deploy to Railway, provision secrets, enable production worker execution in a hosted environment, or perform real OAuth actions without explicit approval.
 - Keep the production execution flag disabled until the CI result has been reviewed and the live environment has been separately approved and configured.
+
+## Railway runtime configuration
+
+The API and worker are separate Railway services backed by this repository.
+
+### API service
+
+- Builder: Railpack (Python project autodetection).
+- Start command: `uvicorn oauth_investigation_api.app:app --host 0.0.0.0 --port $PORT`.
+- Healthcheck path: `/api/v1/health`.
+- Root directory: repository root.
+- Required service variables: `DATABASE_URL` using the dedicated `oauth_api` login, and `OAUTH_CURSOR_SIGNING_KEY` (a private random secret of at least 32 bytes).
+- Do not use the Supabase `postgres` owner login for the API.
+
+### Worker service
+
+- Builder: Dockerfile.
+- Dockerfile path: `/Dockerfile.worker`.
+- Root directory: repository root.
+- The image installs the project and the matching Chromium browser/system dependencies at build time.
+- Required service variables: `WORKER_DATABASE_URL` using the dedicated `oauth_worker` login and a stable `WORKER_ID`.
+- OpenAI model/API variables are required before enabling the full investigation pipeline. `COMPOSIO_API_KEY` is optional for startup but required for successful managed OAuth directory lookup.
+- The image defaults `WORKER_ENABLE_INVESTIGATION_PIPELINE=0` and `WORKER_SMOKE_MODE=0`. Keep the execution flag disabled until database access, startup, browser availability and the approved runtime checks have been validated.
+
+Do not commit secret values. Configure them only through Railway's secret variables. A successful CI run against disposable PostgreSQL is not proof of live Railway/Supabase connectivity or provider integration.

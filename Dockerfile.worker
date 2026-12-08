@@ -1,0 +1,34 @@
+# Dedicated worker image. Chromium is installed at build time so Stage 6
+# does not depend on a runtime browser download.
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    WORKER_ENABLE_INVESTIGATION_PIPELINE=0 \
+    WORKER_SMOKE_MODE=0
+
+WORKDIR /app
+
+# Install the application and the exact Chromium build matching the pinned
+# Playwright Python dependency in pyproject.toml.
+COPY pyproject.toml README.md ./
+COPY src ./src
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && python -m pip install --upgrade pip \
+    && python -m pip install . \
+    && mkdir -p /ms-playwright \
+    && python -m playwright install --with-deps chromium \
+    && groupadd --system app \
+    && useradd --system --gid app --home-dir /app app \
+    && chown -R app:app /app /ms-playwright \
+    && rm -rf /var/lib/apt/lists/*
+
+USER app
+
+# The worker process remains fail-closed unless an operator separately enables
+# the investigation pipeline after all runtime checks and approvals.
+CMD ["oauth-investigation-worker"]
