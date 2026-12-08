@@ -120,6 +120,42 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(any("SET input_json=" in query for query, _ in repository.connection.queries))
 
+    async def test_completed_stage_is_recomposed_when_upstream_snapshot_changes(self):
+        current_lease = lease()
+        current_snapshot = snapshot()
+        existing_guide = valid_guide(current_lease.run_id)
+        existing = {
+            "contract_version": OUTPUT_CONTRACT,
+            "composition_status": "completed",
+            "generation": {
+                "provider": "test_provider",
+                "model": "test_model",
+                "structured_output": "composer_only_schema",
+                "schema_version": "oauth-guide-1.0",
+            },
+            "guide_json": existing_guide,
+        }
+        stale_input = {
+            "contract_version": INPUT_CONTRACT,
+            "upstream_stages": [],
+            "input_snapshot_sha256": "0" * 64,
+        }
+        connection = FakeConnection(
+            latest=(uuid4(), 1, "completed", existing, datetime.now(timezone.utc), stale_input)
+        )
+        repository = FakeRepository(connection)
+        stage = GuideCompositionStage(repository, composer=lambda _context, _schema: None)
+
+        with patch(
+            "oauth_investigation_api.worker.guide_composition_stage._append_event",
+            return_value=(uuid4(), 1, False),
+        ):
+            attempt = stage._begin_stage(current_lease, current_snapshot)
+
+        self.assertNotIn("existing_output", attempt)
+        self.assertEqual(attempt["attempt_number"], 2)
+        self.assertEqual(attempt["stage_run_id"], connection.inserted_stage_id)
+
     async def test_resumes_active_stage_attempt_without_creating_another(self):
         current_lease = lease()
         stage_run_id = uuid4()
@@ -193,6 +229,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reuses_a_previously_completed_stage_without_regeneration(self):
         current_lease = lease()
+        current_snapshot = snapshot()
         existing_guide = valid_guide(current_lease.run_id)
         existing = {
             "contract_version": OUTPUT_CONTRACT,
@@ -205,8 +242,15 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             },
             "guide_json": existing_guide,
         }
+        existing_input = {
+            "contract_version": INPUT_CONTRACT,
+            "upstream_stages": GuideCompositionStage._upstream_stage_refs(current_snapshot),
+            "input_snapshot_sha256": GuideCompositionStage._snapshot_fingerprint(current_snapshot),
+        }
         repository = FakeRepository(
-            FakeConnection(latest=(uuid4(), 1, "completed", existing))
+            FakeConnection(
+                latest=(uuid4(), 1, "completed", existing, datetime.now(timezone.utc), existing_input)
+            )
         )
 
         async def composer(_context, _schema):
