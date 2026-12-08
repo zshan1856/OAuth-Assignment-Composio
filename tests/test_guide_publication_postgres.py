@@ -61,8 +61,25 @@ class GuidePublicationPostgresTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(application_id, persisted_application_id)
         snapshot = snapshot_for_run(lease.run_id, lease.investigation_id)
+        reconciled_stages = []
+        for upstream in snapshot.stages:
+            output = dict(upstream.output_json)
+            if upstream.stage_name == "application_resolution":
+                output["application_id"] = str(persisted_application_id)
+            elif upstream.stage_name in {"documentation_discovery", "managed_oauth_lookup"}:
+                output["application"] = {
+                    **output["application"],
+                    "application_id": str(persisted_application_id),
+                }
+            elif upstream.stage_name == "evidence_extraction":
+                output["application"] = {
+                    **output["application"],
+                    "application_id": str(persisted_application_id),
+                }
+            reconciled_stages.append(upstream.model_copy(update={"output_json": output}))
         snapshot = snapshot.model_copy(update={
-            "application": snapshot.application.model_copy(update={"application_id": persisted_application_id})
+            "application": snapshot.application.model_copy(update={"application_id": persisted_application_id}),
+            "stages": reconciled_stages,
         })
 
         async def composer(_context, _schema):
