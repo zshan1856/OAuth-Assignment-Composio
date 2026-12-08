@@ -5,6 +5,7 @@ import unittest
 from pydantic import ValidationError
 
 from oauth_investigation_api.worker.specialized_agent_contracts import (
+    build_agent_failure_assessment,
     validate_agent_envelope,
     validate_application_resolution_proposal,
     validate_documentation_assessment,
@@ -13,6 +14,24 @@ from oauth_investigation_api.worker.specialized_agent_contracts import (
 
 
 class SpecializedAgentContractTests(unittest.TestCase):
+
+    def test_agent_failure_assessment_preserves_failure_classes(self):
+        cases = [
+            ("specialized_agent_transport_error", "unavailable"),
+            ("specialized_agent_rate_limited", "rate_limited"),
+            ("specialized_agent_output_incomplete", "incomplete"),
+            ("specialized_agent_output_invalid", "invalid"),
+            ("agent_proposal_invalid", "invalid"),
+        ]
+        for code, expected in cases:
+            with self.subTest(code=code):
+                assessment = build_agent_failure_assessment(
+                    "test_planner", RuntimeError(code)
+                )
+                self.assertEqual(assessment["status"], expected)
+                self.assertEqual(assessment["failure_code"], code)
+                self.assertTrue(assessment["limitations"])
+
     def test_agent_envelope_rejects_wrong_version_and_agent(self):
         raw = {
             "contract_version": "agent.output.v2",
