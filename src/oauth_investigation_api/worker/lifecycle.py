@@ -1,4 +1,4 @@
-"""Reusable graceful-shutdown primitive for the future worker claim loop."""
+"""Reusable graceful-shutdown primitive for the worker claim loop."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -13,8 +13,8 @@ async def run_worker_lifecycle(
 ) -> None:
     """Run an injected worker loop and cancel it cleanly when shutdown is requested.
 
-    No queue consumer is registered in Runtime Foundation. The production entry
-    point therefore fails closed until a lease-fenced worker loop is implemented.
+    The supplied loop may be the controlled smoke runtime or the production
+    PostgreSQL queue consumer. The caller owns configuration and fail-closed startup.
     """
     if worker_loop is None:
         raise RuntimeError("No worker execution loop is registered.")
