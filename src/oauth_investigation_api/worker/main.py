@@ -33,9 +33,10 @@ def build_production_consumer(
     """Build the real queue-consumer path, failing before polling if incomplete.
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup and
-    Evidence Extraction are registered by the canonical orchestrator builder. Stages 5–9 must be
-    supplied by their approved implementations before this function can return
-    a consumer. No queue claim occurs during construction.
+    Evidence Extraction and Test Planning/Browser Execution are registered by
+    the canonical orchestrator builder. Stage 7 is registered only when an
+    explicit composer is injected; Stages 8–9 must still be supplied before
+    this function can return a consumer. No queue claim occurs during construction.
     """
     repository = WorkerLeaseRepository(
         settings.database_url,
