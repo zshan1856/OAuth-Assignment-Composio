@@ -110,6 +110,29 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["validation_status"], "needs_review")
         self.assertEqual(result["findings"][0]["code"], "conflicting_evidence_claim")
 
+    def test_unsupported_redirect_rule_requires_review(self):
+        guide = dict(self.stage7["guide_json"])
+        oauth = dict(guide["oauth_configuration"])
+        oauth["redirect_uri_requirements"] = [{
+            "environment": "all",
+            "requirement": "Redirect URI must match exactly.",
+            "https_required": True,
+            "exact_match_required": True,
+            "localhost_allowed": False,
+            "trailing_slash_sensitive": False,
+            "additional_rules": [],
+            "evidence_claim_keys": [],
+        }]
+        guide["oauth_configuration"] = oauth
+        result = validate_guide_semantics(
+            guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+        )
+        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertTrue(any(
+            finding["code"] == "unsupported_redirect_uri_rule"
+            for finding in result["findings"]
+        ))
+
     def test_setup_dependency_cycle_is_rejected(self):
         guide = dict(self.stage7["guide_json"])
         base = {
