@@ -223,7 +223,11 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             "domain": _domain(source.canonical_url or source.source_url),
             "source_type": _source_type(source),
             "authority_level": source.source_authority,
-            "relevance": "high" if source.source_authority == "official" else "medium",
+            "relevance": (
+                "high" if source.source_authority == "official" and source.retrieval_status == "retrieved"
+                else "medium" if source.source_authority in {"official", "third_party"}
+                else "low"
+            ),
             "retrieved_at": source.retrieved_at.isoformat() if source.retrieved_at else None,
             "last_updated_at": None,
             "supporting_claim_keys": [
