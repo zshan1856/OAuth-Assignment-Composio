@@ -174,9 +174,11 @@ class Api1BodyLimitTests(unittest.TestCase):
                 content=body,
                 headers={"Content-Type": "application/json"},
             )
-        # API 1 is intentionally not registered in this increment. A 404 proves
-        # the exact-limit body passed the size guard and reached route dispatch.
-        self.assertEqual(response.status_code, 404)
+        # The route is now registered. This blank, non-JSON body reaches FastAPI
+        # parsing and is rejected by the shared validation envelope, not the
+        # middleware's oversized-body branch.
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["code"], "validation_error")
 
     def test_body_one_byte_over_8_kib_is_rejected_before_route_dispatch(self):
         body = b" " * (API1_BODY_LIMIT_BYTES + 1)

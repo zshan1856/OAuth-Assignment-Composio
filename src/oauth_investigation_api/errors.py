@@ -41,3 +41,9 @@ VALIDATION_ERROR = ApiError(
     message="The request is invalid.",
     retryable=False,
 )
+IDEMPOTENCY_CONFLICT = ApiError(
+    status_code=409,
+    code="idempotency_conflict",
+    message="The idempotency key was already used for a different request.",
+    retryable=False,
+)
