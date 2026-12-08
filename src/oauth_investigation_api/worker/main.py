@@ -142,7 +142,7 @@ async def _run_idle() -> int:
     shutdown_event = asyncio.Event()
     _install_shutdown_handlers(shutdown_event)
     sys.stderr.write(
-        "Investigation execution is disabled; worker is idle and will not claim jobs.\\n"
+        "Investigation execution is disabled; worker is idle and will not claim jobs.\n"
     )
     await shutdown_event.wait()
     return 0
@@ -160,13 +160,13 @@ def main() -> int:
         except KeyboardInterrupt:
             return 0
         except Exception:
-            sys.stderr.write("Worker idle runtime failed; inspect protected worker logs.\\n")
+            sys.stderr.write("Worker idle runtime failed; inspect protected worker logs.\n")
             return 1
 
     try:
         settings = WorkerSettings.from_environment()
     except WorkerConfigurationError:
-        sys.stderr.write("Worker configuration is incomplete; refusing to start.\\n")
+        sys.stderr.write("Worker configuration is incomplete; refusing to start.\n")
         return 2
 
     if os.environ.get("WORKER_SMOKE_MODE") == "1":
@@ -176,7 +176,7 @@ def main() -> int:
             return 0
         except Exception:
             # Never print a DSN, lease capability, driver exception, or provider payload.
-            sys.stderr.write("Worker smoke runtime failed; inspect protected worker logs.\\n")
+            sys.stderr.write("Worker smoke runtime failed; inspect protected worker logs.\n")
             return 1
 
     try:
@@ -186,7 +186,7 @@ def main() -> int:
     except Exception:
         # Do not expose configuration values, provider responses, or database details.
         sys.stderr.write(
-            "Investigation worker failed closed; inspect protected worker logs.\\n"
+            "Investigation worker failed closed; inspect protected worker logs.\n"
         )
         return 1
 
