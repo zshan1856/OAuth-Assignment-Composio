@@ -226,6 +226,48 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted["output"]["coverage"]["approval_and_verification"], "found")
         self.assertTrue(all(item["authority"] == "official" for item in persisted["output"]["sources"]))
 
+    async def test_missing_verified_developer_url_blocks_without_fetching(self):
+        lease = WorkerLease(
+            run_id=uuid4(),
+            investigation_id=uuid4(),
+            run_number=1,
+            execution_mode="initial",
+            lease_generation=1,
+            lease_expires_at=datetime.now(timezone.utc),
+            lease_capability="c" * 64,
+        )
+
+        class NeverFetch:
+            async def __call__(self, *_args, **_kwargs):
+                raise AssertionError("No request is allowed without a verified developer URL.")
+
+        stage = DocumentationDiscoveryStage(object(), fetcher=NeverFetch())
+        snapshot = {
+            "application_id": uuid4(),
+            "canonical_name": "Example",
+            "canonical_domain": "example.test",
+            "developer_url": None,
+            "investigation_id": lease.investigation_id,
+            "execution_mode": "initial",
+            "trace_id": uuid4(),
+        }
+        stage._begin_stage = lambda _lease: (
+            snapshot, uuid4(), 1, datetime.now(timezone.utc), uuid4(), None
+        )
+        persisted = {}
+        stage._persist_result = lambda *args, **kwargs: persisted.update(
+            {"output": args[7], "blocked": kwargs["blocked"]}
+        )
+
+        result = await stage.execute(lease)
+        self.assertEqual(result.status, "blocked")
+        self.assertEqual(result.discovery_status, "blocked")
+        self.assertTrue(persisted["blocked"])
+        self.assertEqual(
+            persisted["output"]["limitations"],
+            ["verified_developer_documentation_url_missing"],
+        )
+
     async def test_transport_failure_is_recorded_as_partial_discovery(self):
         lease = WorkerLease(
             run_id=uuid4(),
