@@ -474,8 +474,8 @@ async def compose_guide(
         "composition_status": "completed",
         "guide_json": guide,
         "generation": {
-            "provider": getattr(composer, "provider_name", "injected_composer"),
-            "model": getattr(composer, "model", None),
+            "provider": getattr(composer, "provider_name", None) or "injected_composer",
+            "model": getattr(composer, "model", None) or "unknown",
             "structured_output": "composer_only_schema",
             "schema_version": "oauth-guide-1.0",
         },
@@ -507,15 +507,17 @@ def persist_stage7_draft(
     stage_status = output.get("composition_status")
     if stage_status != "completed":
         raise GuideCompositionError("stage_output_not_completed")
-    provider = output.get("provider")
-    model = output.get("model")
-    generated_at = output.get("generated_at")
-    if not all(isinstance(value, str) and value.strip() for value in (provider, model, generated_at)):
+    generation = output.get("generation")
+    if (
+        not isinstance(generation, dict)
+        or not all(
+            isinstance(generation.get(key), str) and generation.get(key).strip()
+            for key in ("provider", "model", "structured_output", "schema_version")
+        )
+        or generation.get("structured_output") != "composer_only_schema"
+        or generation.get("schema_version") != "oauth-guide-1.0"
+    ):
         raise GuideCompositionError("stage_output_invalid")
-    try:
-        datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
-    except ValueError:
-        raise GuideCompositionError("stage_output_invalid") from None
     try:
         guide = validate_guide_document(output["guide_json"])
     except Exception:
@@ -524,9 +526,7 @@ def persist_stage7_draft(
     if (
         not isinstance(metadata, dict)
         or metadata.get("investigation_run_id") != str(lease.run_id)
-        or metadata.get("provider") != provider
-        or metadata.get("model") != model
-        or metadata.get("generated_at") != generated_at
+        or not isinstance(metadata.get("generated_at"), str)
     ):
         raise GuideCompositionError("guide_run_identity_mismatch")
     try:
@@ -589,7 +589,7 @@ def persist_stage7_draft(
             """,
             (
                 json.dumps(persisted_output, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
-                started_at, completed_at, stage_run_id, lease.run_id, STAGE_NAME,
+                stage_run_id, lease.run_id, STAGE_NAME,
             ),
         )
         if getattr(updated, "rowcount", 1) != 1:
