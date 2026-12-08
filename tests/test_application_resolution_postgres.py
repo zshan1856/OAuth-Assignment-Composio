@@ -22,6 +22,7 @@ from oauth_investigation_api.worker.config import WorkerSettings
 from oauth_investigation_api.worker.main import build_production_consumer
 from oauth_investigation_api.worker.managed_oauth_lookup import ComposioManagedOAuthClient
 from test_guide_composition import draft
+from test_browser_execution_postgres import FakeBrowserExecutor
 from oauth_investigation_api.worker.orchestrator import (
     STAGE_ORDER,
     StageExecutionResult,
@@ -497,18 +498,50 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                     "content_type": "application/json",
                 })()
 
-        class FakeBrowserExecutor:
-            def __init__(self, *, fetcher):
-                self.fetcher = fetcher
+        class FakeOAuthDocumentationFetcher:
+            async def __call__(self, url, *, budget, allowed_redirect_hosts):
+                return WorkerFetchResult(
+                    requested_url=url,
+                    final_url=url,
+                    status_code=200,
+                    headers={"content-type": "text/html; charset=utf-8"},
+                    body=(
+                        b"<html><head><title>Example OAuth Setup</title></head><body>"
+                        b"Use the OAuth 2.0 authorization code flow. "
+                        b"Register the callback URL https://app.example.com/callback. "
+                        b'<a href="/oauth/setup">OAuth setup</a></body></html>'
+                    ),
+                    redirects_followed=0,
+                )
 
-            async def __aenter__(self):
-                return self
+        class EvidenceExtractorWithSyntheticClaim:
+            api_key = "synthetic-ci-key"
+            fetcher = None
+            model = "synthetic-evidence-extractor"
 
-            async def __aexit__(self, exc_type, exc, tb):
-                return None
-
-            async def execute_test(self, item, *, allowed_hosts, budget):
-                raise AssertionError("No evidence claims means no agent browser test should run.")
+            async def extract(self, _application, sources):
+                self_source = sources[0]
+                source_id = str(self_source.source_id)
+                quote = "Use the OAuth 2.0 authorization code flow."
+                return {
+                    "claims": [{
+                        "claim_key": "oauth_flow.authorization_code",
+                        "claim_type": "oauth_flow",
+                        "claim_text": quote,
+                        "evidence_status": "verified",
+                        "evidence_level": "official_documentation",
+                        "confidence": "high",
+                        "verification": "verified",
+                        "contradiction_group": "",
+                        "source_evidence": [{
+                            "source_id": source_id,
+                            "quote": quote,
+                            "location": "OAuth setup",
+                            "support_type": "direct",
+                        }],
+                    }],
+                    "limitations": [],
+                }
 
         async def synthetic_guide_composer(_context, _schema):
             return draft()
@@ -528,9 +561,9 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         )
         consumer = build_production_consumer(
             worker_settings,
-            fetcher=FakeDocumentationFetcher(),
+            fetcher=FakeOAuthDocumentationFetcher(),
             composio_client=composio_client,
-            evidence_client=FakeEvidenceExtractor(),
+            evidence_client=EvidenceExtractorWithSyntheticClaim(),
             browser_executor_factory=FakeBrowserExecutor,
             guide_composer=synthetic_guide_composer,
         )
@@ -571,6 +604,13 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 """,
                 (run_id,),
             ).fetchall()
+            test_rows = connection.execute(
+                """
+                SELECT status FROM private.oauth_test_runs
+                WHERE run_id=%s ORDER BY created_at,id
+                """,
+                (run_id,),
+            ).fetchall()
             published = connection.execute(
                 """
                 SELECT version_number,source_run_id,guide_json,content_hash
@@ -608,6 +648,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(event_types[-1], "investigation.completed")
         self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER))
+        self.assertTrue(any(row[0] == "completed" for row in test_rows))
+        self.assertIn("test.completed", event_types)
 
         self.assertEqual(len(published), 1)
         self.assertEqual(published[0][0], 1)
@@ -617,6 +659,9 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(guide_json["application"]["id"], str(app_id))
         self.assertEqual(guide_json["metadata"]["guide_version"], 1)
         self.assertEqual(guide_json["metadata"]["investigation_run_id"], str(run_id))
+        self.assertEqual(len(guide_json["evidence_summary"]), 1)
+        self.assertGreaterEqual(guide_json["testing"]["summary"]["passed"], 1)
+        self.assertNotIn("must-not-be-persisted", json.dumps(guide_json))
         self.assertTrue(published[0][3])
 
 
