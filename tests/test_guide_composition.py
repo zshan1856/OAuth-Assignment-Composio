@@ -170,6 +170,26 @@ def snapshot() -> GuideCompositionInput:
     )
 
 
+def snapshot_for_run(run_id, investigation_id):
+    base = snapshot()
+    return base.model_copy(update={
+        "run_id": run_id,
+        "investigation_id": investigation_id,
+        "sources": [
+            item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
+            for item in base.sources
+        ],
+        "claims": [
+            item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
+            for item in base.claims
+        ],
+        "tests": [
+            item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
+            for item in base.tests
+        ],
+    })
+
+
 def draft() -> dict:
     return {
         "overview": {
