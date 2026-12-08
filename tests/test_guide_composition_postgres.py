@@ -96,7 +96,11 @@ class GuideCompositionPostgresTests(unittest.TestCase):
         self.assertEqual(stage_row[0], "completed")
         self.assertIsNotNone(stage_row[1])
         self.assertIsNotNone(stage_row[2])
-        self.assertEqual(stage_row[3], output)
+        self.assertEqual(
+            stage_row[3]["guide_json"]["metadata"]["investigation_run_id"],
+            str(run_id),
+        )
+        self.assertEqual(stage_row[3]["contract_version"], OUTPUT_CONTRACT)
         self.assertIsNone(stage_row[4])
         self.assertEqual([row[0] for row in events], ["stage.started", "stage.completed"])
         self.assertEqual(events[1][1], attempt["started_event_id"])
