@@ -204,4 +204,25 @@ class WorkerLeaseRepository:
                     lease.lease_capability,
                 ),
             )
+
+            # Lock the authoritative run row for the lifetime of this short
+            # transaction. The row lock prevents oauth_claim_next_run from
+            # reclaiming/reassigning the run while protected writes are in flight.
+            # Use clock_timestamp(), not now(), because now() is fixed at
+            # transaction start and can remain apparently valid after expiry.
+            row = connection.execute(
+                """
+                SELECT id
+                FROM private.oauth_investigation_runs
+                WHERE id = %s
+                  AND lease_expires_at > clock_timestamp()
+                FOR SHARE
+                """,
+                (lease.run_id,),
+            ).fetchone()
+            if row is None or not isinstance(row, (tuple, list)) or len(row) != 1:
+                raise WorkerLeaseProtocolError(
+                    "The worker lease is no longer valid for protected writes."
+                )
+
             yield connection
