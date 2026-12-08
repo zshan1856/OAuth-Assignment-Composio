@@ -8,6 +8,7 @@ from oauth_investigation_api.worker.orchestrator import (
     PipelineNotReadyError,
     STAGE_ORDER,
     StageExecutionResult,
+    build_investigation_orchestrator,
 )
 
 
@@ -23,14 +24,25 @@ def settings():
 
 
 class ProductionConsumerFactoryTests(unittest.TestCase):
+    def test_documentation_discovery_is_canonical_stage_two(self):
+        orchestrator = build_investigation_orchestrator(object())
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[2:])
+        with self.assertRaises(ValueError):
+            build_investigation_orchestrator(
+                object(),
+                later_stage_handlers={
+                    "documentation_discovery": lambda _lease: None
+                },
+            )
+
     def test_production_consumer_refuses_incomplete_pipeline_before_claiming(self):
         with self.assertRaises(PipelineNotReadyError) as raised:
             build_production_consumer(settings())
-        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[1:])
+        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[2:])
 
     def test_production_consumer_uses_orchestrator_when_all_handlers_exist(self):
         later = {}
-        for stage_name in STAGE_ORDER[1:]:
+        for stage_name in STAGE_ORDER[2:]:
             async def completed(_lease, _name=stage_name):
                 return StageExecutionResult(status="completed", detail=_name)
             later[stage_name] = completed

@@ -227,6 +227,24 @@ def _normalize_https_target(value: str) -> str:
     return classification.normalized_url
 
 
+def _normalize_redirect_target(
+    current_url: str,
+    location: str,
+    allowed_redirect_hosts: frozenset[str] | None,
+) -> str:
+    """Normalize a redirect and enforce the caller's host boundary before fetch."""
+    try:
+        redirect_target = urljoin(current_url, location)
+    except ValueError:
+        raise WorkerFetchError("destination_rejected") from None
+    normalized_target = _normalize_https_target(redirect_target)
+    if allowed_redirect_hosts is not None:
+        redirect_host = urlsplit(normalized_target).hostname
+        if not redirect_host or normalize_dns_hostname(redirect_host) not in allowed_redirect_hosts:
+            raise WorkerFetchError("redirect_host_not_allowed")
+    return normalized_target
+
+
 def _safe_headers(headers: Any) -> dict[str, str]:
     return {
         name.lower(): value
@@ -243,6 +261,7 @@ async def fetch_https_url(
     per_request_timeout_seconds: float = PER_REQUEST_TIMEOUT_SECONDS,
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     max_redirects: int = MAX_REDIRECTS,
+    allowed_redirect_hosts: frozenset[str] | set[str] | None = None,
 ) -> WorkerFetchResult:
     """Fetch an explicit HTTPS URL with a fresh validated pin for every hop.
 
@@ -262,6 +281,16 @@ async def fetch_https_url(
         or max_redirects > MAX_REDIRECTS
     ):
         raise ValueError("Fetch limits exceed the approved bounds.")
+
+    if allowed_redirect_hosts is not None:
+        if not isinstance(allowed_redirect_hosts, (set, frozenset)):
+            raise ValueError("Redirect host allowlist must be a set of hostnames.")
+        try:
+            allowed_redirect_hosts = frozenset(
+                normalize_dns_hostname(host) for host in allowed_redirect_hosts
+            )
+        except (TypeError, ValueError):
+            raise ValueError("Redirect host allowlist contains an invalid hostname.") from None
 
     if not isinstance(budget, SourceFetchBudget):
         raise ValueError("A shared SourceFetchBudget is required.")
@@ -313,13 +342,12 @@ async def fetch_https_url(
                             if response.status in _REDIRECT_STATUSES and location:
                                 if redirects_followed >= max_redirects:
                                     raise WorkerFetchError("redirect_limit_exceeded")
-                                try:
-                                    redirect_target = urljoin(current_url, location)
-                                except ValueError:
-                                    raise WorkerFetchError("destination_rejected") from None
-                                # Reject downgrade, non-HTTPS, userinfo, IP literals,
-                                # non-default ports, and malformed redirect authorities.
-                                current_url = _normalize_https_target(redirect_target)
+                                # Reject unsafe destinations and enforce any
+                                # caller-supplied same-host boundary before a new
+                                # DNS lookup or network connection is attempted.
+                                current_url = _normalize_redirect_target(
+                                    current_url, location, allowed_redirect_hosts
+                                )
                                 redirects_followed += 1
                                 continue
 
