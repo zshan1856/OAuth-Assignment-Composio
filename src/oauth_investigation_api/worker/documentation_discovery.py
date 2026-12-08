@@ -310,6 +310,26 @@ def _has_verified_developer_documentation_url(
     return False
 
 
+def remap_discovery_source_ids(
+    output: dict[str, Any],
+    *,
+    source_id_by_url: dict[str, str],
+    source_id_by_internal_id: dict[str, str],
+) -> None:
+    """Replace temporary retrieval IDs with persisted IDs in both output paths."""
+    for output_source in output.get("sources", []):
+        if isinstance(output_source, dict):
+            output_source["source_id"] = source_id_by_url.get(output_source.get("url"))
+
+    assessment = output.get("agent_assessment")
+    proposal = assessment.get("proposal") if isinstance(assessment, dict) else None
+    source_assessments = proposal.get("source_assessments") if isinstance(proposal, dict) else None
+    if isinstance(source_assessments, list):
+        for item in source_assessments:
+            if isinstance(item, dict):
+                item["source_id"] = source_id_by_internal_id.get(item.get("source_id"))
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -910,23 +930,11 @@ class DocumentationDiscoveryStage:
                     ),
                 )
 
-            for output_source in output.get("sources", []):
-                if isinstance(output_source, dict):
-                    output_source["source_id"] = source_id_by_url.get(output_source.get("url"))
-
-            # The model assessed temporary retrieval IDs before persistence.
-            # Rewrite those references to the canonical database source IDs so
-            # downstream stages never receive stale or unresolvable references.
-            assessment = output.get("agent_assessment")
-            proposal = assessment.get("proposal") if isinstance(assessment, dict) else None
-            source_assessments = (
-                proposal.get("source_assessments")
-                if isinstance(proposal, dict) else None
+            remap_discovery_source_ids(
+                output,
+                source_id_by_url=source_id_by_url,
+                source_id_by_internal_id=source_id_by_internal_id,
             )
-            if isinstance(source_assessments, list):
-                for item in source_assessments:
-                    if isinstance(item, dict):
-                        item["source_id"] = source_id_by_internal_id.get(item.get("source_id"))
 
             connection.execute(
                 """
