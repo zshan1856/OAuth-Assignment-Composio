@@ -169,8 +169,15 @@ class Api6To8Repository:
                 set_capability_context(connection, self._capability_hash, "guide")
             self._verify_api_role(connection)
             exists = connection.execute(
-                "SELECT id FROM private.oauth_investigations WHERE id = %s",
-                (investigation_id,),
+                """
+                SELECT id FROM private.oauth_investigations WHERE id = %s
+                UNION ALL
+                SELECT investigation_id AS id
+                FROM private.oauth_api_guide_access
+                WHERE investigation_id = %s
+                LIMIT 1
+                """,
+                (investigation_id, investigation_id),
             ).fetchone()
             if exists is None:
                 raise InvestigationNotFoundError
@@ -209,8 +216,15 @@ class Api6To8Repository:
             )
             self._verify_api_role(connection)
             exists = connection.execute(
-                "SELECT id FROM private.oauth_investigations WHERE id = %s",
-                (investigation_id,),
+                """
+                SELECT id FROM private.oauth_investigations WHERE id = %s
+                UNION ALL
+                SELECT investigation_id AS id
+                FROM private.oauth_api_guide_access
+                WHERE investigation_id = %s
+                LIMIT 1
+                """,
+                (investigation_id, investigation_id),
             ).fetchone()
             if exists is None:
                 raise InvestigationNotFoundError
