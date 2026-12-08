@@ -119,7 +119,19 @@ class LeaseSupervisor:
                 cleanup_failed = await self._cancel_and_wait(operation_task)
                 raise LeaseLostError(cleanup_failed=cleanup_failed)
 
-            return await operation_task
+            result = await operation_task
+            # The operation may have completed just before the heartbeat
+            # failed. Recheck without yielding so a simultaneous lease-loss
+            # signal cannot be silently discarded with the operation result.
+            if heartbeat_task.done():
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    raise LeaseLostError() from None
+                raise LeaseLostError()
+            return result
         except asyncio.CancelledError:
             await self._cancel_and_wait(operation_task)
             raise
