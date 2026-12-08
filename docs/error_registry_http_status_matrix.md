@@ -33,7 +33,7 @@ Rules:
 ## 2. Stable error-code registry
 
 | Stable code | HTTP status | Retryable | Meaning and use |
-|---|---:|---|---|
+|---|---:|---|---|\n| `unauthorized` | 401 | No | Missing, malformed, or invalid anonymous workspace/guide bearer capability. Does not reveal whether a resource exists. |
 | `validation_error` | 422 | No | Invalid request body, path UUID, query parameter, required header, unsupported input, malformed URL, or API 1 URL/SSRF policy rejection. |
 | `investigation_not_found` | 404 | No | The requested investigation does not exist. |
 | `run_not_found` | 404 | No | The requested run does not exist. |
@@ -63,7 +63,7 @@ Rules:
 
 ## 3. Endpoint-specific HTTP status matrix
 
-The following is the public HTTP contract for the 11 existing routes. It does not create new routes.
+APIs 1–10 additionally return HTTP 401 `unauthorized` when the required bearer capability is missing or invalid. API 11 remains public.\n\nThe following is the public HTTP contract for the 11 existing routes. It does not create new routes.
 
 | API | Route | Success | 4xx responses | 5xx responses |
 |---:|---|---:|---|---|
