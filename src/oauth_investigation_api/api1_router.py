@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from .api1_dns_preflight import Api1DnsPreflightError, preflight_public_hostname
 from .api1_models import InvestigationCreateRequest
 from .api1_repository import Api1Repository
+from .capabilities import workspace_bearer
 from .errors import ApiError, SERVICE_UNAVAILABLE, VALIDATION_ERROR
 
 router = APIRouter()
@@ -19,6 +20,7 @@ async def create_investigation(
     body: InvestigationCreateRequest,
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    authorization: str | None = Header(None, alias="Authorization"),
 ):
     """Validate, preflight explicit HTTPS URLs, then atomically enqueue a run."""
     if not idempotency_key.strip():
@@ -29,6 +31,7 @@ async def create_investigation(
             retryable=False,
         )
 
+    bearer = workspace_bearer(request)
     classification = body.application_input_classification
     if classification.kind == "url":
         # Only explicitly supplied HTTPS URLs reach DNS. Names such as
@@ -62,6 +65,7 @@ async def create_investigation(
             repository.create_investigation,
             body,
             idempotency_key,
+            bearer,
             package_version=request.app.state.package_version,
         )
     except psycopg.OperationalError:
