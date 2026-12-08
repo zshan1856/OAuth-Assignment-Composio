@@ -7,6 +7,8 @@ from typing import Any
 
 import psycopg
 
+from .errors import ApiError
+
 from .api2_cursor import decode_cursor, encode_cursor
 from .capabilities import set_capability_context
 
@@ -117,6 +119,15 @@ class Api2Repository:
             )
             if self._capability_hash is not None:
                 set_capability_context(connection, self._capability_hash, "workspace")
+                if connection.execute(
+                    "SELECT is_guide_token FROM private.oauth_api_reject_guide_token LIMIT 1"
+                ).fetchone() is not None:
+                    raise ApiError(
+                        status_code=404,
+                        code="investigation_not_found",
+                        message="Investigation not found.",
+                        retryable=False,
+                    )
             role = connection.execute("SELECT session_user").fetchone()
             if role != ("oauth_api",):
                 raise psycopg.OperationalError(
