@@ -26,8 +26,8 @@ async def get_investigation(investigation_id: UUID, request: Request):
         )
 
     repository = Api3Repository(
-        capability_hash=workspace_capability(request),
         settings.database_url,
+        capability_hash=workspace_capability(request),
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=settings.database_statement_timeout_ms,
     )
