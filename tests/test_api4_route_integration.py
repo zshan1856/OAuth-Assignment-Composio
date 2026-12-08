@@ -35,6 +35,7 @@ class Api4RouteIntegrationTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.context = TestClient(create_app())
         self.client = self.context.__enter__()
+        self.client.headers.update({"Authorization": "Bearer " + "A" * 43})
         self.addCleanup(self.context.__exit__, None, None, None)
 
     def test_latest_run_route_returns_exact_empty_run_shape(self):
