@@ -5,9 +5,11 @@ import unittest
 from uuid import uuid4
 
 from oauth_investigation_api.worker.application_resolution import ResolutionExecution
+from oauth_investigation_api.worker.evidence_extraction import EvidenceExtractionExecution
 from oauth_investigation_api.worker.lease import WorkerLease
 from oauth_investigation_api.worker.orchestrator import (
     ApplicationResolutionHandler,
+    EvidenceExtractionHandler,
     InvestigationOrchestrator,
     PipelineNotReadyError,
     StageExecutionResult,
@@ -51,7 +53,36 @@ class FakeApplicationResolutionStage:
 class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
     async def test_canonical_builder_registers_stage_three_without_optional_api_key(self):
         orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
-        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[3:])
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[4:])
+
+    async def test_evidence_extraction_partial_is_a_completed_stage_execution(self):
+        expected = EvidenceExtractionExecution("partial", 2, "coverage_incomplete")
+
+        class FakeStage:
+            async def execute(self, _lease):
+                return expected
+
+        result = await EvidenceExtractionHandler(FakeStage())(make_lease())
+        self.assertEqual(result.status, "completed")
+        self.assertIs(result.detail, expected)
+
+    async def test_evidence_extraction_blocked_halts_pipeline(self):
+        expected = EvidenceExtractionExecution("blocked", 0, "openai_api_key_missing")
+
+        class FakeStage:
+            async def execute(self, _lease):
+                return expected
+
+        result = await EvidenceExtractionHandler(FakeStage())(make_lease())
+        self.assertEqual(result.status, "blocked")
+        self.assertIs(result.detail, expected)
+
+    async def test_canonical_builder_does_not_allow_evidence_stage_override(self):
+        with self.assertRaises(ValueError):
+            build_investigation_orchestrator(
+                object(),
+                later_stage_handlers={"evidence_extraction": lambda _lease: None},
+            )
 
     async def test_incomplete_registry_fails_before_any_stage_runs(self):
         calls = []

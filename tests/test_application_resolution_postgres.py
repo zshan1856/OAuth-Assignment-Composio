@@ -74,9 +74,9 @@ def official_evidence(domain="example.com"):
 
 
 def completed_later_stage_handlers():
-    """Test-only placeholders for Stages 4–9; Stage 3 stays canonical."""
+    """Test-only placeholders for Stages 5–9; Stages 3 and 4 stay canonical."""
     handlers = {}
-    for stage_name in STAGE_ORDER[3:]:
+    for stage_name in STAGE_ORDER[4:]:
         async def completed(_lease, _stage_name=stage_name):
             return StageExecutionResult(status="completed", detail=_stage_name)
         handlers[stage_name] = completed
@@ -94,7 +94,7 @@ class FakeDocumentationFetcher:
             headers={"content-type": "text/html; charset=utf-8"},
             body=(
                 b"<html><head><title>Example Developer Documentation</title></head>"
-                b"<body>OAuth developer setup documentation.</body></html>"
+                b'<body>OAuth developer setup documentation. <a href="/oauth/setup">OAuth setup</a></body></html>'
             ),
             redirects_followed=0,
         )
@@ -116,6 +116,20 @@ def official_developer_evidence(domain="example.com"):
         "content_hash": None,
         "notes": "Synthetic official developer documentation fixture.",
     }
+
+
+class FakeEvidenceExtractor:
+    """No-network Stage 4 fixture for tests focused on identity and discovery."""
+
+    api_key = "synthetic-ci-key"
+    fetcher = None
+    model = "synthetic-evidence-extractor"
+
+    async def extract(self, _application, _sources):
+        return {
+            "claims": [],
+            "limitations": ["Synthetic fixture intentionally returns no evidence claims."],
+        }
 
 
 class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
@@ -246,6 +260,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
             fetcher=FakeDocumentationFetcher(),
+            evidence_client=FakeEvidenceExtractor(),
         )
 
         result = await orchestrator.run(lease)
@@ -289,6 +304,10 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.started",
                 "source.discovered",
                 "source.retrieved",
+                "source.discovered",
+                "source.retrieved",
+                "stage.completed",
+                "stage.started",
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
@@ -389,6 +408,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             later_stage_handlers=completed_later_stage_handlers(),
             identity_verifier=lambda context: identity,
             fetcher=FakeDocumentationFetcher(),
+            evidence_client=FakeEvidenceExtractor(),
         )
 
         result = await orchestrator.run(lease)
