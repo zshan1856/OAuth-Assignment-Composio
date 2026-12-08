@@ -189,7 +189,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                         candidate["identity_key"],
                         candidate["canonical_domain"],
                         candidate["website_url"],
-                        candidate["developer_url"],
+                        candidate.get("developer_url"),
                         json.dumps(candidate["metadata"]),
                     ),
                 )
@@ -292,8 +292,11 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.completed",
             ],
         )
-        self.assertEqual(events[-1][3], events[-2][0])
-        self.assertEqual(events[-1][2], events[-2][2])
+        stage_two_started = next(
+            row for row in events if row[1] == "stage.started" and row[2] != events[2][2]
+        )
+        self.assertEqual(events[-1][3], stage_two_started[0])
+        self.assertEqual(events[-1][2], stage_two_started[2])
 
     async def test_unverified_candidate_goes_to_existing_blocking_review(self):
         app_id = uuid4()
