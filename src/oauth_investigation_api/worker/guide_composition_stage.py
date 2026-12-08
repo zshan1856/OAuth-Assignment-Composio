@@ -103,6 +103,24 @@ class GuideCompositionStage:
             )
             return GuideCompositionExecution("blocked", reason=code)
 
+        expected_upstream = attempt.get("input_json", {}).get("upstream_stages", [])
+        current_upstream = self._upstream_stage_refs(snapshot)
+        if expected_upstream and expected_upstream != current_upstream:
+            code = "upstream_snapshot_changed"
+            await asyncio.to_thread(
+                self._persist_terminal,
+                lease,
+                stage_run_id,
+                trace_id,
+                started_event_id,
+                attempt_number,
+                started_at,
+                "blocked",
+                code,
+                False,
+            )
+            return GuideCompositionExecution("blocked", reason=code)
+
         try:
             await asyncio.to_thread(
                 self._persist_input_reference, lease, stage_run_id, snapshot
@@ -241,6 +259,18 @@ class GuideCompositionStage:
         )
 
     @staticmethod
+    def _upstream_stage_refs(snapshot: GuideCompositionInput) -> list[dict[str, Any]]:
+        return [
+            {
+                "stage_name": stage.stage_name,
+                "stage_run_id": str(stage.stage_run_id),
+                "attempt_number": stage.attempt_number,
+                "status": stage.status,
+            }
+            for stage in snapshot.stages
+        ]
+
+    @staticmethod
     def _error_code(error: Exception, fallback: str) -> str:
         raw = getattr(error, "code", None)
         if not isinstance(raw, str) or not raw:
@@ -253,7 +283,7 @@ class GuideCompositionStage:
         with self.repository.fenced_transaction(lease) as connection:
             latest = connection.execute(
                 """
-                SELECT id,attempt_number,status,output_json,started_at
+                SELECT id,attempt_number,status,output_json,started_at,input_json
                 FROM private.oauth_investigation_stage_runs
                 WHERE run_id=%s AND stage_name=%s
                 ORDER BY attempt_number DESC,created_at DESC,id DESC
@@ -285,6 +315,11 @@ class GuideCompositionStage:
                 stage_run_id = UUID(str(latest[0]))
                 attempt_number = int(latest[1])
                 started_at = latest[4] or started_at
+                active_input = latest[5]
+                if isinstance(active_input, str):
+                    active_input = json.loads(active_input)
+                if not isinstance(active_input, dict) or active_input.get("contract_version") != INPUT_CONTRACT:
+                    raise GuideCompositionError("active_stage_input_contract_mismatch")
                 started_event = connection.execute(
                     """
                     SELECT event_id,trace_id
@@ -303,6 +338,7 @@ class GuideCompositionStage:
                     "started_event_id": UUID(str(started_event[0])),
                     "attempt_number": attempt_number,
                     "started_at": started_at,
+                    "input_json": active_input,
                 }
 
             attempt_number = int(latest[1]) + 1 if latest is not None else 1
@@ -374,6 +410,11 @@ class GuideCompositionStage:
             "started_event_id": started_event_id,
             "attempt_number": attempt_number,
             "started_at": started_at,
+            "input_json": {
+                "contract_version": INPUT_CONTRACT,
+                "upstream_selection": "latest_attempts",
+                "guide_schema_version": "1.0",
+            },
         }
 
     def _persist_input_reference(
