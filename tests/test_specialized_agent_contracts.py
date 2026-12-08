@@ -4,6 +4,7 @@ import unittest
 
 from pydantic import ValidationError
 
+from oauth_investigation_api.worker.openai_structured_composer import OpenAIStructuredGenerationError
 from oauth_investigation_api.worker.specialized_agent_contracts import (
     build_agent_failure_assessment,
     validate_agent_envelope,
@@ -26,7 +27,7 @@ class SpecializedAgentContractTests(unittest.TestCase):
         for code, expected in cases:
             with self.subTest(code=code):
                 assessment = build_agent_failure_assessment(
-                    "test_planner", RuntimeError(code)
+                    "test_planner", OpenAIStructuredGenerationError(code)
                 )
                 self.assertEqual(assessment["status"], expected)
                 self.assertEqual(assessment["failure_code"], code)
