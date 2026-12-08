@@ -7,6 +7,7 @@ from oauth_investigation_api.worker.browser_execution import (
     BrowserExecutionError,
     _agent_plan_is_eligible,
     _normalise_visible_text,
+    _pending_agent_test_count,
     _plan_claim_sources_valid,
     _safe_browser_url,
     _validate_plan_sources,
@@ -124,6 +125,22 @@ class BrowserExecutionPolicyTests(unittest.TestCase):
             _normalise_visible_text("Use OAuth 2.0\n  authorization   code flow."),
             "Use OAuth 2.0 authorization code flow.",
         )
+
+
+    def test_pending_count_ignores_prior_terminal_results(self):
+        active_plans = [
+            {"test_run_id": f"test-{number}"}
+            for number in range(3, 9)
+        ]
+        results = [
+            {"test_run_id": "test-1", "status": "completed"},
+            {"test_run_id": "test-2", "status": "failed"},
+            *[
+                {"test_run_id": f"test-{number}", "status": "completed"}
+                for number in range(3, 7)
+            ],
+        ]
+        self.assertEqual(_pending_agent_test_count(active_plans, results), 2)
 
 
 if __name__ == "__main__":
