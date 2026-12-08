@@ -246,6 +246,7 @@ class InvestigationOrchestrator:
 
         completed: list[str] = []
         for stage_name in STAGE_ORDER:
+            halted: InvestigationExecutionResult | None = None
             try:
                 result = await self._handlers[stage_name](lease)
                 status = getattr(result, "status", None)
@@ -259,15 +260,14 @@ class InvestigationOrchestrator:
                         completed.append(stage_name)
                         continue
                     if status == "needs_review":
-                        halted = InvestigationExecutionResult(
+                        # Stage 1 atomically wrote investigation.needs_review and
+                        # cleared the lease. Do not attempt another fenced write.
+                        return InvestigationExecutionResult(
                             status="needs_review",
                             completed_stages=tuple(completed),
                             halted_stage=stage_name,
                             stage_result=result,
                         )
-                        # Stage 1 atomically wrote investigation.needs_review and
-                        # cleared the lease. Do not attempt another fenced write.
-                        return halted
                     raise StageHandlerContractError(
                         "Application Resolution must return resolved or needs_review."
                     )
@@ -282,11 +282,10 @@ class InvestigationOrchestrator:
                         halted_stage=stage_name,
                         stage_result=result,
                     )
-                    self._finalize_run(lease, halted)
-                    return halted
-                raise StageHandlerContractError(
-                    f"Stage {stage_name} returned an invalid execution status."
-                )
+                else:
+                    raise StageHandlerContractError(
+                        f"Stage {stage_name} returned an invalid execution status."
+                    )
             except Exception as exc:
                 failed = InvestigationExecutionResult(
                     status="failed",
@@ -299,6 +298,10 @@ class InvestigationOrchestrator:
                 )
                 self._finalize_run(lease, failed)
                 return failed
+
+            if halted is not None:
+                self._finalize_run(lease, halted)
+                return halted
 
         completed_result = InvestigationExecutionResult(
             status="completed",
