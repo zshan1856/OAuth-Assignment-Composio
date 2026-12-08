@@ -393,7 +393,11 @@ def map_managed_oauth(stage: UpstreamStage) -> dict[str, Any]:
     limitations = output.get("limitations")
     if not isinstance(limitations, list) or any(not isinstance(item, str) for item in limitations):
         limitations = ["Managed OAuth lookup returned malformed limitations."]
-    if lookup_status in {"partial", "error"} and not limitations:
+    if lookup_status == "not_found" and not limitations:
+        limitations = [
+            "No identity-matched Composio toolkit was found; this does not establish whether the provider supports OAuth."
+        ]
+    elif lookup_status in {"partial", "error"} and not limitations:
         limitations = ["Managed OAuth availability could not be conclusively established."]
 
     return {
