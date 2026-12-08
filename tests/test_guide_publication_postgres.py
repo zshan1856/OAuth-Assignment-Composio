@@ -84,7 +84,7 @@ class GuidePublicationPostgresTests(unittest.TestCase):
         investigation_id, run_id, repository, lease, _stage7_attempt = self._prepare_validated_guide()
         stage = GuidePublicationStage(repository)
         first = asyncio.run(stage.execute(lease))
-        self.assertEqual(first.status, "completed")
+        self.assertEqual(first.status, "completed", first.reason)
         self.assertEqual(first.detail["publication_status"], "published")
         self.assertEqual(first.detail["version_number"], 1)
         self.assertIsInstance(first.detail["guide_json"], dict)
