@@ -145,11 +145,11 @@ class Api3Repository:
                         review->>'review_type',
                         review->>'title',
                         review->>'prompt',
-                        review->>'reason_code',
-                        review->>'requested_action',
+                        review#>>'{context,reason_code}',
+                        review#>>'{context,requested_action}',
                         COALESCE(review#>'{required_input,inputs}', '[]'::jsonb),
-                        review->>'blocking_scope',
-                        review->>'can_continue_without_resolution',
+                        review#>>'{context,blocking_scope}',
+                        review#>>'{context,can_continue_without_resolution}',
                         review->>'created_at'
                     FROM (
                         SELECT item AS review
