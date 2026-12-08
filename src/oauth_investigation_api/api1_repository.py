@@ -12,6 +12,7 @@ import psycopg
 
 from .api1_models import InvestigationCreateRequest
 from .errors import ApiError, IDEMPOTENCY_CONFLICT
+from .capabilities import derive_guide_share_token, set_capability_context, token_hash
 
 
 API1_LOCK_TIMEOUT_MS = 2_000
@@ -19,11 +20,12 @@ API1_STATEMENT_TIMEOUT_MS = 5_000
 API1_TRANSACTION_TIMEOUT_MS = 10_000
 
 
-def canonical_request_hash(body: InvestigationCreateRequest) -> str:
+def canonical_request_hash(body: InvestigationCreateRequest, workspace_hash: bytes) -> str:
     """Hash the semantic request while preserving the exact submitted input."""
     canonical = {
         "application_input": body.application_input,
         "scenario_description": body.scenario_description,
+        "workspace_token_hash": workspace_hash.hex(),
     }
     encoded = json.dumps(
         canonical,
@@ -60,17 +62,22 @@ class Api1Repository:
         self,
         body: InvestigationCreateRequest,
         idempotency_key: str,
+        workspace_token: str,
         *,
         package_version: str,
     ) -> dict[str, Any]:
         """Return the immutable creation snapshot or replay the stored snapshot."""
-        request_hash = canonical_request_hash(body)
+        workspace_hash = token_hash(workspace_token)
+        request_hash = canonical_request_hash(body, workspace_hash)
         investigation_id = uuid4()
         run_id = uuid4()
         trace_id = uuid4()
         event_id = uuid4()
         created_at = datetime.now(timezone.utc)
         created_at_text = created_at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+        guide_share_token = derive_guide_share_token(workspace_token, investigation_id)
+        guide_share_hash = token_hash(guide_share_token)
 
         response_snapshot = {
             "investigation_id": str(investigation_id),
@@ -100,6 +107,7 @@ class Api1Repository:
         ) as connection:
             # Verify the authenticated login for every write transaction. Health
             # readiness is not a substitute for checking the actual write session.
+            set_capability_context(connection, workspace_hash, "workspace")
             database_role = connection.execute("SELECT session_user").fetchone()
             if database_role != ("oauth_api",):
                 raise psycopg.OperationalError("API database connection must authenticate as oauth_api.")
@@ -109,7 +117,7 @@ class Api1Repository:
                 INSERT INTO private.oauth_investigations (
                     id, submitted_input, submitted_url, scenario_input,
                     create_idempotency_key, create_request_hash,
-                    create_response_json
+                    create_response_json, workspace_token_hash, guide_share_token_hash
                 )
                 VALUES (
                     %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb
@@ -127,6 +135,8 @@ class Api1Repository:
                     idempotency_key,
                     request_hash,
                     json.dumps(response_snapshot, separators=(",", ":")),
+                    workspace_hash,
+                    guide_share_hash,
                 ),
             ).fetchone()
 
@@ -142,7 +152,9 @@ class Api1Repository:
                 if existing is None:
                     # This indicates a violated DB/transaction assumption, not a
                     # user conflict. Let the shared handler return safe HTTP 500.
-                    raise RuntimeError("API 1 idempotency row could not be reloaded.")
+                    # A conflicting key may belong to a different workspace and
+                    # is intentionally hidden by RLS. Return the same conflict.
+                    raise IDEMPOTENCY_CONFLICT
                 existing_hash, existing_response = existing
                 if existing_hash != request_hash:
                     raise IDEMPOTENCY_CONFLICT
