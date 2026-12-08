@@ -5,11 +5,14 @@ import unittest
 from uuid import UUID, uuid4
 
 import psycopg
+from fastapi.testclient import TestClient
+from unittest.mock import patch
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
 from oauth_investigation_api.capabilities import derive_guide_share_token, token_hash
 from oauth_investigation_api.api6_8_repository import Api6To8Repository
+from oauth_investigation_api.app import create_app
 
 
 GUIDE_V1 = {
@@ -54,6 +57,15 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
         )
         investigation_id = UUID(created["investigation_id"])
         run_id = UUID(created["run_id"])
+        foreign_created = Api1Repository(database_url, connect=connect_as_api).create_investigation(
+            InvestigationCreateRequest(application_input=f"Foreign synthetic API 6–8 fixture {uuid4()}"),
+            f"ci-api6-8-foreign-{uuid4()}",
+            "B" * 43,
+            package_version="0.1.0",
+        )
+        foreign_investigation_id = UUID(foreign_created["investigation_id"])
+        foreign_run_id = UUID(foreign_created["run_id"])
+        foreign_guide_id = uuid4()
         guide_ids = [uuid4(), uuid4()]
         try:
             with psycopg.connect(database_url) as connection:
@@ -70,6 +82,22 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
                     (
                         run_id, psycopg.types.json.Jsonb(VALIDATION_REPORT),
                         completed_at, completed_at, completed_at,
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO private.oauth_guide_versions (
+                        id, investigation_id, source_run_id, version_number,
+                        schema_version, guide_json, readiness_score,
+                        readiness_breakdown, content_hash, published_at, metadata
+                    )
+                    VALUES (%s, %s, %s, 1, '1.0', %s::jsonb, 70,
+                            %s::jsonb, %s, %s, '{}'::jsonb)
+                    """,
+                    (
+                        foreign_guide_id, foreign_investigation_id, foreign_run_id,
+                        psycopg.types.json.Jsonb(GUIDE_V1),
+                        psycopg.types.json.Jsonb({"score": 70}), "c" * 64, completed_at,
                     ),
                 )
                 for version_number, guide_id, guide in (
@@ -132,11 +160,36 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             self.assertEqual(exact["guide_json"], GUIDE_V1)
             self.assertEqual(len(exact["guide_json"]), 18)
             self.assertEqual(exact["source_run_id"], str(run_id))
+
+            # Exercise the actual HTTP routes, not only repository/RLS projections.
+            # A share token for Workspace A must not reveal Workspace B's IDs.
+            share_token = derive_guide_share_token("A" * 43, investigation_id)
+            with patch.dict(os.environ, {"DATABASE_URL": database_url}, clear=True):
+                with TestClient(create_app()) as client:
+                    headers = {"Authorization": f"Bearer {share_token}"}
+                    foreign_paths = (
+                        f"/api/v1/investigations/{foreign_investigation_id}/guide",
+                        f"/api/v1/investigations/{foreign_investigation_id}/guide-versions",
+                        f"/api/v1/guide-versions/{foreign_guide_id}",
+                    )
+                    for path in foreign_paths:
+                        with self.subTest(foreign_path=path):
+                            response = client.get(path, headers=headers)
+                            self.assertEqual(response.status_code, 404)
+                            self.assertEqual(set(response.json()["error"]), {
+                                "code", "message", "details", "retryable", "request_id",
+                            })
+                            self.assertNotIn(str(foreign_investigation_id), response.text)
+                            self.assertNotIn(str(foreign_guide_id), response.text)
         finally:
             with psycopg.connect(database_url) as connection:
                 connection.execute(
                     "DELETE FROM private.oauth_guide_versions WHERE id = ANY(%s)",
                     (guide_ids,),
+                )
+                connection.execute(
+                    "DELETE FROM private.oauth_guide_versions WHERE id = %s",
+                    (foreign_guide_id,),
                 )
                 connection.execute(
                     "DELETE FROM private.oauth_investigation_stage_runs WHERE run_id = %s",
@@ -152,6 +205,18 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
                 connection.execute(
                     "DELETE FROM private.oauth_investigations WHERE id = %s",
                     (investigation_id,),
+                )
+                connection.execute(
+                    "DELETE FROM private.oauth_investigation_events WHERE run_id = %s",
+                    (foreign_run_id,),
+                )
+                connection.execute(
+                    "DELETE FROM private.oauth_investigation_runs WHERE id = %s",
+                    (foreign_run_id,),
+                )
+                connection.execute(
+                    "DELETE FROM private.oauth_investigations WHERE id = %s",
+                    (foreign_investigation_id,),
                 )
 
 
