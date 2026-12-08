@@ -103,9 +103,40 @@ class GuideCompositionStage:
             )
             return GuideCompositionExecution("blocked", reason=code)
 
-        await asyncio.to_thread(
-            self._persist_input_reference, lease, stage_run_id, snapshot
-        )
+        try:
+            await asyncio.to_thread(
+                self._persist_input_reference, lease, stage_run_id, snapshot
+            )
+        except GuideCompositionError as exc:
+            code = self._error_code(exc, "stage_input_persistence_failed")
+            await asyncio.to_thread(
+                self._persist_terminal,
+                lease,
+                stage_run_id,
+                trace_id,
+                started_event_id,
+                attempt_number,
+                started_at,
+                "failed",
+                code,
+                False,
+            )
+            return GuideCompositionExecution("failed", reason=code)
+        except Exception:
+            code = "stage_input_persistence_failed"
+            await asyncio.to_thread(
+                self._persist_terminal,
+                lease,
+                stage_run_id,
+                trace_id,
+                started_event_id,
+                attempt_number,
+                started_at,
+                "failed",
+                code,
+                True,
+            )
+            return GuideCompositionExecution("failed", reason=code)
 
         try:
             output = await compose_guide(snapshot, self.composer)
@@ -186,6 +217,21 @@ class GuideCompositionStage:
                 "failed",
                 code,
                 False,
+            )
+            return GuideCompositionExecution("failed", reason=code)
+        except Exception:
+            code = "stage_persistence_failed"
+            await asyncio.to_thread(
+                self._persist_terminal,
+                lease,
+                stage_run_id,
+                trace_id,
+                started_event_id,
+                attempt_number,
+                started_at,
+                "failed",
+                code,
+                True,
             )
             return GuideCompositionExecution("failed", reason=code)
         return GuideCompositionExecution(
