@@ -1,6 +1,6 @@
 # API 1 — Application identity resolution contract
 
-Status: Phase A.4.1 Blocker 2 approved contract. This is a contract and test candidate; it does not change Migration 003 or any deployed database.
+Status: **Approved API 1 application-identity and URL/input/SSRF contract.** Migration 005 adds the narrow generated-ID INSERT grants required by this contract. The migration and API 1 smoke test passed in disposable PostgreSQL 17 CI (Run #45); the earlier consolidated documentation revision passed PostgreSQL 17 CI Run #78, and the cross-contract revision at commit `7b90c35d2ee11319f703b9acf35cddd92a3e2b7d` passed PostgreSQL 17 CI Run #83. Later wording-only documentation updates did not change SQL or application code; no shared Supabase database was changed. The URL/input/SSRF policy was explicitly approved on 2026-12-07. Runtime fetch/browser egress controls and adversarial security tests remain outstanding; no shared Supabase database was changed.
 
 ## Decision
 
@@ -24,6 +24,62 @@ For a newly created investigation, `application_id` is explicitly JSON null. It 
 
 The investigation stores the original submitted value in `submitted_input`; a parsed URL, when present, is stored in `submitted_url`. The original value is preserved for traceability. Scenario context is stored in `scenario_input`.
 
+## Approved input, URL normalization and SSRF policy
+
+Status: **approved by the user on 2026-12-07**. This section freezes API 1 request validation and the outbound-fetch security requirements. It does not implement fetching or claim that the current runtime already enforces these controls.
+
+### Input classification and limits
+
+- `application_input` is required, trimmed for validation, and limited to 2,048 characters. Preserve the exact submitted value in `submitted_input`; do not replace it with a normalized value.
+- `scenario_description` is optional and limited to 4,000 characters.
+- The complete API 1 JSON request body is limited to 8 KiB. Reject oversized bodies before parsing/processing.
+- An ordinary application name remains a name. A scheme-less value such as `example.com` is not fetched as a URL; it proceeds through the existing application-resolution stage as submitted name input.
+- An explicitly schemed URL is parsed as a URL and must pass the URL policy below. Do not guess that arbitrary dotted text is a URL.
+- Explicit `https://` is the only accepted fetchable scheme. Explicit `http://` is rejected; do not silently upgrade it.
+- Reject all other schemes, including `file:`, `ftp:`, `javascript:`, `data:`, and `gopher:`.
+- Reject malformed/ambiguous URLs, URLs containing username/password user information, and IP-literal hosts (IPv4 or IPv6), including otherwise public IP literals.
+- Permit only the default HTTPS port 443. Reject non-standard ports.
+- Normalize the hostname for comparison using lowercase and IDNA processing; normalize the URL for fetch use without changing the original submitted input. Remove the fragment from the fetch URL because it is not sent in HTTP requests. Do not log full query strings.
+- Store the parsed/normalized HTTPS URL in `submitted_url` when applicable. Keep `submitted_input` unchanged for traceability.
+
+### DNS and address policy
+
+Before every outbound connection, resolve the hostname and inspect every returned IPv4 and IPv6 address. Reject the hostname if any answer is loopback, private, link-local, multicast, reserved, unspecified, or otherwise non-public. Reject resolution failures and ambiguous/mixed public-private answers. Do not allow IP-literal hosts as an alternate path around DNS checks.
+
+DNS validation alone is insufficient. To prevent DNS rebinding, the HTTP transport must connect to a validated address from the same resolution decision while retaining the original hostname for TLS SNI, certificate verification, and the HTTP Host header. It must not perform an unchecked second DNS resolution between validation and connection. If the selected HTTP transport cannot enforce this property, the fetch must fail closed.
+
+### Redirects and browser egress
+
+- Follow at most five redirects.
+- Validate each redirect target from the beginning, including scheme, hostname, port, DNS answers, and address policy, before following it.
+- Reject HTTPS-to-HTTP downgrade redirects and redirects to IP literals or prohibited addresses.
+- Apply the same destination policy to every browser-originated request, including navigations, redirects, subresources, popups, downloads, and subsequent navigations.
+- Playwright request interception alone is not sufficient if the browser/network stack can independently resolve or connect to a destination. The runtime must also enforce network-level egress restrictions so private, loopback, link-local, reserved, and metadata-service destinations cannot be reached if application-level validation is bypassed.
+- If the browser runtime cannot guarantee the same controls for a request, block that request rather than allowing it.
+
+### Fetch budgets and content handling
+
+- Per-request timeout: 15 seconds.
+- Maximum cumulative source-fetch budget: 60 seconds.
+- Maximum response body: 10 MiB; stop reading and classify oversized responses without buffering the full body.
+- Accept only explicitly supported web/document content types needed by the investigation pipeline. Unsupported, executable, or unrecognized binary content is not executed; classify it as unsupported/inaccessible using existing retrieval outcomes.
+- Do not forward user-supplied cookies, authorization headers, credentials, or other sensitive headers to discovered destinations.
+
+### Public errors and observability
+
+- Invalid input, unsupported schemes, malformed URLs, and URL-policy rejections return HTTP 422 with stable code `validation_error` through the shared sanitized error envelope. The complete approved code catalogue and endpoint matrix are in `docs/error_registry_http_status_matrix.md`.
+- Remote retrieval failures/timeouts after a valid request are represented by the existing investigation/source retrieval outcomes, not by exposing internal network details in the API response.
+- Logs may record the request/correlation ID, normalized hostname, and policy outcome. Never log URL user information, full query strings, authorization headers, cookies, secrets, resolved private addresses, or raw transport exception details.
+- Public errors must not disclose DNS answers, internal IP addresses, network topology, provider secrets, or connection internals.
+
+### Architecture and persistence boundary
+
+This policy introduces no table, column, callable database function, public endpoint, event type, investigation stage, or event-envelope field. The existing `submitted_input` and `submitted_url` fields are sufficient. FastAPI validates request shape and URL syntax; the worker's fetch transport and Playwright runtime independently enforce outbound network controls. Canonical identity remains the responsibility of the existing `application_resolution` stage. No provisional canonical application is created.
+
+### Required implementation tests
+
+Before enabling outbound fetching, tests must cover at least: name versus URL classification; exact length/body boundaries; malformed URLs; all prohibited schemes; user information; IPv4/IPv6 literals; public and prohibited DNS answers; mixed DNS answers; DNS rebinding/connection pinning; redirect count and per-hop validation; HTTPS downgrade; non-standard ports; redirects to private/metadata destinations; browser subresource/pop-up/download egress; timeout and cumulative budget; response-size enforcement; unsupported content types; and redaction of query strings, credentials, private addresses, and transport details. These are future runtime tests; approval of this contract is not evidence that they have passed.
+
 ## API 1 idempotency
 
 Creation, initial run insertion, and the exact response snapshot are one database transaction.
@@ -31,7 +87,7 @@ Creation, initial run insertion, and the exact response snapshot are one databas
 - Same `Idempotency-Key` and same canonical request hash: replay the exact persisted response, including `application_id: null`, even if the worker has resolved the application since the original request.
 - Same key and different request hash: HTTP 409.
 - Concurrent submissions with the same key: the unique investigation idempotency index is authoritative. The losing transaction reloads the persisted row and applies the same replay/hash comparison.
-- The API response is a creation-time snapshot; it is not rewritten after background identity resolution. To persist that exact response atomically, FastAPI must generate the investigation and initial run UUIDs before insertion and include them in the INSERT statements. Migration 003 currently does not grant `oauth_api` INSERT privilege on either table's `id` column. This is a separate API 1 permission gap; the contract is not implementation-ready until the narrow `id` column grants are approved and validated.
+- The API response is a creation-time snapshot; it is not rewritten after background identity resolution. To persist that exact response atomically, FastAPI generates the investigation and initial run UUIDs before insertion and includes them in the INSERT statements. Migration 005 grants `oauth_api` INSERT privilege on only the `id` column of these two tables. The grants and API 1 smoke test passed in disposable PostgreSQL 17 CI Run #45.
 
 A later investigation read/status response or existing event history exposes the resolved application identity. API 2/3 response contracts must include the current `application_id` when available; those response shapes remain a separate A.4.1 blocker and must not be silently inferred here.
 
@@ -80,7 +136,7 @@ No additional grant or RLS policy is required for this contract.
 - `oauth_investigations.create_idempotency_key`: unique when non-null.
 - `oauth_investigations.create_request_hash` and `create_response_json`: persist request identity and exact response replay.
 
-No table or column schema change is required to support the approved behavior. However, the API 1 idempotency implementation requires a narrow privilege change: add `id` to the existing `oauth_api` INSERT column grants on `oauth_investigations` and `oauth_investigation_runs`. The API will generate UUIDs in FastAPI and persist the complete response snapshot in the same transaction. This grant change is not yet approved or implemented.
+No table or column schema change is required. Migration 005 supplies the narrow privilege change: add `id` to the existing `oauth_api` INSERT column grants on `oauth_investigations` and `oauth_investigation_runs`. FastAPI generates UUIDs and persists the complete response snapshot in the same transaction. This candidate grant migration has passed disposable PostgreSQL 17 CI; it has not been applied to shared Supabase.
 
 ## Required validation
 

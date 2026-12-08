@@ -186,7 +186,7 @@ HTTP status mapping:
 | Caller is not the API role | 403 | None |
 | Unexpected internal failure | 500 | Transaction rolls back |
 
-All 4xx responses are non-retryable without changing the request or state. Transient infrastructure failures may be retryable. The shared error-code registry remains authoritative for the literal `error.code` strings; this blocker does not introduce a new global error-code catalogue.
+All 4xx responses are non-retryable without changing the request or state. The approved shared registry maps malformed/unsupported/invalid review input to `validation_error` (422), same-key/different-hash to `idempotency_conflict` (409), already-resolved review to `review_already_resolved` (409), missing review to `review_not_found` (404), wrong database caller role to `forbidden` (403), and unexpected failure to `internal_error` (500). **Preserve this API 9 mapping: do not add a new HTTP 503 mapping for API 9 in this decision.** Unexpected failures roll back the transaction. The full registry and endpoint matrix are in `docs/error_registry_http_status_matrix.md`.
 
 ## Existing database behavior retained
 

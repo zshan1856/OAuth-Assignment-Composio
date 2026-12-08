@@ -1,6 +1,6 @@
 # API 10 — Explicit same-run resume contract
 
-Status: Phase A.4.1 implementation candidate; pending PostgreSQL 17 CI validation and later A.4.2 contract freeze.
+Status: **Approved API 10 database/API and eligibility contract.** Migration 004, API 10 smoke tests, concurrent resume tests and rollback passed in disposable PostgreSQL 17 CI Run #45; the earlier consolidated documentation revision passed PostgreSQL 17 CI Run #78, and the cross-contract revision at commit `7b90c35d2ee11319f703b9acf35cddd92a3e2b7d` passed PostgreSQL 17 CI Run #83. Later wording-only documentation updates did not change SQL or application code; no shared Supabase database was changed. The user approved HTTP 202, the resume eligibility mapping, and the deterministic fingerprint/artifact-reuse algorithm on 2026-12-07. The approved algorithm is documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`; implementation and runtime validation remain outstanding. No shared Supabase database was changed.
 
 ## Frozen public contract
 
@@ -15,6 +15,8 @@ Request:
 \`\`\`
 
 Required header: \`Idempotency-Key\`.
+
+Successful resume and retry requests return **HTTP 202 Accepted**. The request accepts/queues execution for asynchronous worker processing; 202 does not mean the run has completed.
 
 The response retains the existing run identity:
 
@@ -87,7 +89,7 @@ All steps below must run in one PostgreSQL transaction.
 8. Commit. Return the persisted response.
 9. The existing worker claim function claims the queued run, rotates its lease generation, and continues the same run. New stage attempts receive new stage-run records. The worker emits the existing \`investigation.started\` event with \`execution_mode='resume'\`; no new event type is introduced.
 
-The partial unique index on active runs is the final database protection against two competing executions. The row lock serializes requests against the same run. A losing incompatible transition returns HTTP 409.
+The partial unique index on active runs is the final database protection against two competing executions. The row lock serializes requests against the same run. A losing incompatible transition returns HTTP 409 using `active_run_exists` when another active run blocks the operation, or `run_not_resumable` when the selected run's state/eligibility is incompatible. Missing investigation returns 404 `investigation_not_found`; malformed request/path/header input returns 422 `validation_error`. Unexpected failures use 500 `internal_error`; known temporary service failures may use 503 `service_unavailable`.
 
 ## Database-enforced safeguards
 
@@ -107,11 +109,11 @@ RLS and column grants restrict the API role. The trigger is an additional integr
 
 ## Retry remains distinct
 
-\`execution_mode='retry'\` continues to create a new run with a new \`run_id\`. The prior run remains unchanged. The existing run INSERT grant, per-investigation idempotency uniqueness, run-number uniqueness, and one-active-run index support this path. FastAPI must serialize run-number allocation by locking the current latest run before inserting.
+`execution_mode='retry'` creates a new run with a new `run_id` and incremented run number. The prior run remains unchanged. In v1, retry performs no cross-run reuse of stage outputs, stage-run records, source/evidence/test rows or artifact references; it starts the nine-stage pipeline fresh. The existing run INSERT grant, per-investigation idempotency uniqueness, run-number uniqueness, and one-active-run index support this path. FastAPI must serialize run-number allocation by locking the current latest run before inserting.
 
-## Eligibility interpretation to freeze in A.4.2
+## Approved eligibility mapping (user approval recorded 2026-12-07)
 
-The source contracts distinguish explicit resume, automatic expired-lease recovery, and human-review resumption. They do not unambiguously map every run status to API 10 eligibility. The implementation candidate uses:
+The source contracts distinguish explicit resume, automatic expired-lease recovery, and human-review resumption. The user-approved mapping below resolves how each run status is handled by API 10:
 
 | Existing state | API 10 resume handling |
 |---|---|
@@ -124,15 +126,20 @@ The source contracts distinguish explicit resume, automatic expired-lease recove
 | \`partial\` | Use explicit retry if otherwise eligible; do not convert the same run to resume |
 | \`completed\` or \`cancelled\` | Reject |
 
-This status mapping is a proposed implementation rule and must be explicitly frozen during A.4.2.
+This status mapping is approved and frozen. A failed run is eligible for same-run resume only when it is the latest run, `last_error.retryable=true`, no unresolved review exists, and the input/artifact compatibility checks pass. Expired leases are recovered by the worker claim path, human review uses API 9 and its existing continuation path, and partial runs use retry rather than same-run resume.
 
 ## Remaining application-level requirement
 
-The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The exact fingerprint fields and comparison algorithm remain an A.4.2 contract item; no assumption should be treated as already implemented.
+The database can verify run state and pending-review state, but it cannot independently determine whether every stage artifact remains semantically valid for the current source inputs and configuration. FastAPI/worker code must validate persisted stage input snapshots and artifact references before reusing them. The user-approved fingerprint fields, stage dependency graph, artifact integrity/reuse algorithm, freshness rules, browser side-effect safeguards and guide-publication reconciliation are documented in `docs/api10_resume_compatibility_and_artifact_reuse.md`. Both the eligibility mapping and compatibility algorithm are approved; implementation and runtime tests remain outstanding.
+
+## Approved compatibility algorithm contract
+
+See `docs/api10_resume_compatibility_and_artifact_reuse.md`. Its fingerprint, stage dependencies, artifact resolver/integrity, freshness/side-effect and publication-reconciliation rules are user-approved. Do not treat approval as evidence of implementation; all required runtime and adversarial tests remain outstanding.
 
 ## Validation and deployment boundary
 
 - This deliverable freezes the database/API contract only; FastAPI and worker implementation has not started.
+- The approved shared error registry and all endpoint status mappings are in `docs/error_registry_http_status_matrix.md`.
 - Migration 003 remains unchanged.
 - Migration 004 must run only after Migration 003 in the disposable PostgreSQL 17 validation workflow.
 - The workflow applies Migration 004, runs schema/security assertions, API 10 smoke tests, concurrency tests, existing runtime tests, then rolls back Migration 004 before Migration 003.
