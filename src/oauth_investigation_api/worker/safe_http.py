@@ -14,7 +14,7 @@ import ipaddress
 import math
 import socket
 from typing import Any, Callable
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import aiohttp
 import dns.asyncresolver
@@ -231,13 +231,26 @@ def _normalize_redirect_target(
     current_url: str,
     location: str,
     allowed_redirect_hosts: frozenset[str] | None,
+    reject_sensitive_query: bool = False,
 ) -> str:
-    """Normalize a redirect and enforce the caller's host boundary before fetch."""
+    """Normalize a redirect and enforce host and sensitive-query boundaries before fetch."""
     try:
         redirect_target = urljoin(current_url, location)
     except ValueError:
         raise WorkerFetchError("destination_rejected") from None
     normalized_target = _normalize_https_target(redirect_target)
+    if reject_sensitive_query:
+        sensitive_keys = {
+            "access_token", "refresh_token", "id_token", "token", "code",
+            "client_secret", "secret", "password", "api_key", "apikey",
+            "authorization", "signature", "sig", "key", "access_key",
+            "state", "nonce", "assertion", "jwt",
+        }
+        if any(
+            key.strip().casefold() in sensitive_keys
+            for key, _ in parse_qsl(urlsplit(normalized_target).query, keep_blank_values=True)
+        ):
+            raise WorkerFetchError("sensitive_redirect_query_rejected")
     if allowed_redirect_hosts is not None:
         redirect_host = urlsplit(normalized_target).hostname
         if not redirect_host or normalize_dns_hostname(redirect_host) not in allowed_redirect_hosts:
@@ -262,6 +275,7 @@ async def fetch_https_url(
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     max_redirects: int = MAX_REDIRECTS,
     allowed_redirect_hosts: frozenset[str] | set[str] | None = None,
+    reject_sensitive_redirect_queries: bool = False,
 ) -> WorkerFetchResult:
     """Fetch an explicit HTTPS URL with a fresh validated pin for every hop.
 
@@ -346,7 +360,10 @@ async def fetch_https_url(
                                 # caller-supplied same-host boundary before a new
                                 # DNS lookup or network connection is attempted.
                                 current_url = _normalize_redirect_target(
-                                    current_url, location, allowed_redirect_hosts
+                                    current_url,
+                                    location,
+                                    allowed_redirect_hosts,
+                                    reject_sensitive_query=reject_sensitive_redirect_queries,
                                 )
                                 redirects_followed += 1
                                 continue
