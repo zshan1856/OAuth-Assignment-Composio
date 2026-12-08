@@ -167,7 +167,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
 
             # Exercise the actual HTTP routes, not only repository/RLS projections.
             # A share token for Workspace A must not reveal Workspace B's IDs.
-            share_token = derive_guide_share_token("A" * 43, investigation_id)
+            share_token = derive_guide_share_token(workspace_token, investigation_id)
             with patch.dict(os.environ, {"DATABASE_URL": database_url}, clear=True):
                 with TestClient(create_app()) as client:
                     headers = {"Authorization": f"Bearer {share_token}"}
