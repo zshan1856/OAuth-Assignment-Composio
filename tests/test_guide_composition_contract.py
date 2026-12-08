@@ -109,6 +109,19 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         self.assertEqual(mapped["lookup_status"], "error")
         self.assertEqual(mapped["availability"], "unknown")
 
+    def test_upstream_needs_review_stage_cannot_be_composed(self):
+        data = self.snapshot()
+        browser = next(item for item in data["stages"] if item["stage_name"] == "browser_execution")
+        browser["status"] = "needs_review"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(data)
+
+    def test_running_test_cannot_be_composed(self):
+        data = self.snapshot()
+        data["tests"][0]["status"] = "running"
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(data)
+
     def test_missing_upstream_stage_rejected(self):
         value = self.snapshot()
         value["stages"] = value["stages"][:-1]
