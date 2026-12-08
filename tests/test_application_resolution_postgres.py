@@ -17,6 +17,7 @@ from psycopg.conninfo import make_conninfo
 
 from oauth_investigation_api.worker.application_resolution import VerifiedApplicationIdentity
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
+from oauth_investigation_api.worker.safe_http import WorkerFetchResult
 from oauth_investigation_api.worker.orchestrator import (
     STAGE_ORDER,
     StageExecutionResult,
@@ -73,13 +74,48 @@ def official_evidence(domain="example.com"):
 
 
 def completed_later_stage_handlers():
-    """Test-only placeholders; never registered by the production worker."""
+    """Test-only placeholders for Stages 3–9; never production handlers."""
     handlers = {}
-    for stage_name in STAGE_ORDER[1:]:
+    for stage_name in STAGE_ORDER[2:]:
         async def completed(_lease, _stage_name=stage_name):
             return StageExecutionResult(status="completed", detail=_stage_name)
         handlers[stage_name] = completed
     return handlers
+
+
+class FakeDocumentationFetcher:
+    """Synthetic docs response used by orchestrator integration tests."""
+
+    async def __call__(self, url, *, budget, allowed_redirect_hosts):
+        return WorkerFetchResult(
+            requested_url=url,
+            final_url=url,
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=(
+                b"<html><head><title>Example Developer Documentation</title></head>"
+                b"<body>OAuth developer setup documentation.</body></html>"
+            ),
+            redirects_followed=0,
+        )
+
+
+def official_developer_evidence(domain="example.com"):
+    docs_host = f"docs.{domain}"
+    return {
+        "evidence_id": "official-developer-docs-1",
+        "evidence_type": "official_developer_documentation",
+        "source_url": f"https://{docs_host}/",
+        "source_title": "Example official developer documentation",
+        "source_authority": "official",
+        "verification_status": "verified",
+        "supports": "developer_portal",
+        "observed_value": docs_host,
+        "relationship": "officially_linked_developer_documentation",
+        "retrieved_at": "2026-12-07T10:00:00Z",
+        "content_hash": None,
+        "notes": "Synthetic official developer documentation fixture.",
+    }
 
 
 class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
@@ -196,9 +232,10 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "identity_key": "domain:v1:example.com",
             "canonical_domain": "example.com",
             "website_url": "https://example.com/",
+            "developer_url": "https://docs.example.com/",
             "metadata": {
                 "identity_policy_version": "domain.v1",
-                "identity_evidence": official_evidence(),
+                "identity_evidence": official_evidence() + [official_developer_evidence()],
                 "application_variants": [],
             },
         }
@@ -207,7 +244,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         orchestrator = build_investigation_orchestrator(
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
-            fetcher=lambda *args, **kwargs: self.fail("No network fetch expected."),
+            fetcher=FakeDocumentationFetcher(),
         )
 
         result = await orchestrator.run(lease)
@@ -323,14 +360,18 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         identity = VerifiedApplicationIdentity(
             canonical_name="Brand New App",
             website_url="https://brandnew.example/",
-            evidence=tuple(official_evidence("brandnew.example")),
+            evidence=tuple(
+                official_evidence("brandnew.example")
+                + [official_developer_evidence("brandnew.example")]
+            ),
+            developer_url="https://docs.brandnew.example/",
             aliases=("Brand New",),
         )
         orchestrator = build_investigation_orchestrator(
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
             identity_verifier=lambda context: identity,
-            fetcher=lambda *args, **kwargs: self.fail("No user URL was submitted."),
+            fetcher=FakeDocumentationFetcher(),
         )
 
         result = await orchestrator.run(lease)
