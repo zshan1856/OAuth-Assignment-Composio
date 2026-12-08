@@ -125,7 +125,8 @@ class ApplicationResolverAgentIntegrationTests(unittest.IsolatedAsyncioTestCase)
 
         self.assertEqual(result.status, "needs_review")
         self.assertIsNone(persisted["verified_identity"])
-        self.assertEqual(persisted["assessment"]["status"], "unavailable")
+        self.assertEqual(persisted["assessment"]["status"], "invalid")
+        self.assertEqual(persisted["assessment"]["failure_code"], "agent_proposal_invalid")
         self.assertNotIn("proposal", persisted["assessment"])
 
 
