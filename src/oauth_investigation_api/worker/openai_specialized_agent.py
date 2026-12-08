@@ -175,6 +175,8 @@ class OpenAISpecializedAgentClient:
             )
         except (TypeError, ValueError):
             raise OpenAIStructuredGenerationError("specialized_agent_context_invalid") from None
+        if len(encoded.encode("utf-8")) > 128 * 1024:
+            raise OpenAIStructuredGenerationError("specialized_agent_context_too_large")
 
         payload = {
             "model": self.model,
