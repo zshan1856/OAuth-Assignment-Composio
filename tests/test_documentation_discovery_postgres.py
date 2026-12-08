@@ -87,35 +87,54 @@ class DocumentationDiscoveryPostgresTests(unittest.IsolatedAsyncioTestCase):
             raise unittest.SkipTest("Disposable PostgreSQL CI environment is not configured.")
         cls.worker_database_url = worker_dsn()
 
-    def create_run(self):
+    def create_run(self, domain="stage2.test", developer_url=ROOT):
         investigation_id, run_id, application_id = uuid4(), uuid4(), uuid4()
         trace_id, event_id = uuid4(), uuid4()
-        identity_evidence = [{
-            "evidence_id": "official-site",
-            "evidence_type": "official_website",
-            "source_url": "https://stage2.test/",
-            "source_title": "Example official website",
-            "source_authority": "official",
-            "verification_status": "verified",
-            "supports": "canonical_domain",
-            "observed_value": "stage2.test",
-            "relationship": "official_product_domain",
-            "retrieved_at": "2026-12-07T10:00:00Z",
-            "content_hash": None,
-            "notes": "Synthetic verified identity fixture.",
-        }]
+        identity_evidence = [
+            {
+                "evidence_id": "official-site",
+                "evidence_type": "official_website",
+                "source_url": f"https://{domain}/",
+                "source_title": "Example official website",
+                "source_authority": "official",
+                "verification_status": "verified",
+                "supports": "canonical_domain",
+                "observed_value": domain,
+                "relationship": "official_product_domain",
+                "retrieved_at": "2026-12-07T10:00:00Z",
+                "content_hash": None,
+                "notes": "Synthetic verified identity fixture.",
+            },
+            {
+                "evidence_id": "official-developer-docs",
+                "evidence_type": "official_developer_documentation",
+                "source_url": developer_url,
+                "source_title": "Example official developer documentation",
+                "source_authority": "official",
+                "verification_status": "verified",
+                "supports": "canonical_domain",
+                "observed_value": domain,
+                "relationship": "officially_linked_developer_documentation",
+                "retrieved_at": "2026-12-07T10:00:00Z",
+                "content_hash": None,
+                "notes": "Synthetic developer documentation linked from the official website.",
+            },
+        ]
         with admin_connection() as connection:
             connection.execute(
                 """
                 INSERT INTO private.oauth_applications
                     (id,canonical_name,normalized_name,identity_key,canonical_domain,
                      website_url,developer_url,aliases,metadata)
-                VALUES (%s,'Example Stage Two','example stage two','domain:v1:stage2.test',
-                        'stage2.test','https://stage2.test/',%s,'[]'::jsonb,%s::jsonb)
+                VALUES (%s,'Example Stage Two','example stage two',%s,%s,%s,%s,
+                        '[]'::jsonb,%s::jsonb)
                 """,
                 (
                     application_id,
-                    ROOT,
+                    f"domain:v1:{domain}",
+                    domain,
+                    f"https://{domain}/",
+                    developer_url,
                     json.dumps({
                         "identity_policy_version": "domain.v1",
                         "identity_evidence": identity_evidence,
@@ -250,7 +269,10 @@ class DocumentationDiscoveryPostgresTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_partially_retrieved_source_uses_its_own_event_type(self):
-        investigation_id, run_id = self.create_run()
+        investigation_id, run_id = self.create_run(
+            domain="stage2-partial.test",
+            developer_url="https://developers.stage2-partial.test/docs",
+        )
         worker_id = f"ci-doc-partial-{uuid4().hex[:12]}"
         repository = WorkerLeaseRepository(
             self.worker_database_url, worker_id, lease_duration_seconds=3600
