@@ -52,7 +52,7 @@ if [[ ! "$run_id" =~ ^[0-9a-fA-F-]{36}$ ]]; then
   exit 1
 fi
 
-WORKER_DATABASE_URL="postgresql://oauth_worker:$worker_password@\${PGHOST:-localhost}:\${PGPORT:-5432}/\${PGDATABASE:-oauth_validation}" \
+WORKER_DATABASE_URL="postgresql://oauth_worker:$worker_password@${PGHOST:-localhost}:${PGPORT:-5432}/${PGDATABASE:-oauth_validation}" \
 WORKER_ID="$worker_id" \
 WORKER_SMOKE_MODE=1 \
 WORKER_LEASE_DURATION_SECONDS=30 \
