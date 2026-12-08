@@ -520,6 +520,7 @@ def persist_stage7_draft(
         or metadata.get("investigation_run_id") != str(lease.run_id)
         or metadata.get("provider") != provider
         or metadata.get("model") != model
+        or metadata.get("generated_at") != generated_at
     ):
         raise GuideCompositionError("guide_run_identity_mismatch")
     try:
