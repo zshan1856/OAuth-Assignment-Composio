@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -113,10 +114,20 @@ class GuideCompositionStage:
             )
             return GuideCompositionExecution("blocked", reason=code)
 
-        expected_upstream = attempt.get("input_json", {}).get("upstream_stages", [])
+        active_input = attempt.get("input_json", {})
+        expected_upstream = active_input.get("upstream_stages", [])
         current_upstream = self._upstream_stage_refs(snapshot)
+        expected_hash = active_input.get("input_snapshot_sha256")
+        current_hash = self._snapshot_fingerprint(snapshot)
         if expected_upstream and expected_upstream != current_upstream:
             code = "upstream_snapshot_changed"
+        elif not expected_hash:
+            code = "active_stage_snapshot_missing"
+        elif expected_hash != current_hash:
+            code = "upstream_snapshot_changed"
+        else:
+            code = None
+        if code is not None:
             await asyncio.to_thread(
                 self._persist_terminal,
                 lease,
@@ -234,6 +245,14 @@ class GuideCompositionStage:
         )
 
     @staticmethod
+    def _snapshot_fingerprint(snapshot: GuideCompositionInput) -> str:
+        payload = snapshot.model_dump(mode="json")
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
     def _upstream_stage_refs(snapshot: GuideCompositionInput) -> list[dict[str, Any]]:
         return [
             {
@@ -299,7 +318,15 @@ class GuideCompositionStage:
                         or not isinstance(metadata.get("generated_at"), str)
                     ):
                         raise GuideCompositionError("existing_stage_output_invalid")
-                    return {"existing_output": {**existing, "guide_json": guide}}
+                    existing_input = latest[5]
+                    if isinstance(existing_input, str):
+                        existing_input = json.loads(existing_input)
+                    if (
+                        snapshot is not None
+                        and isinstance(existing_input, dict)
+                        and existing_input.get("input_snapshot_sha256") == self._snapshot_fingerprint(snapshot)
+                    ):
+                        return {"existing_output": {**existing, "guide_json": guide}}
                 raise GuideCompositionError("existing_stage_output_invalid")
 
             if latest is not None and latest[2] is None and latest[4] is not None:
@@ -355,6 +382,8 @@ class GuideCompositionStage:
                 "claim_count": len(snapshot.claims) if snapshot is not None else 0,
                 "test_count": len(snapshot.tests) if snapshot is not None else 0,
             }
+            if snapshot is not None:
+                stage_input["input_snapshot_sha256"] = self._snapshot_fingerprint(snapshot)
             inserted = connection.execute(
                 """
                 INSERT INTO private.oauth_investigation_stage_runs(
