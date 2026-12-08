@@ -501,12 +501,26 @@ def persist_stage7_draft(
     stage_status = output.get("composition_status")
     if stage_status != "completed":
         raise GuideCompositionError("stage_output_not_completed")
+    provider = output.get("provider")
+    model = output.get("model")
+    generated_at = output.get("generated_at")
+    if not all(isinstance(value, str) and value.strip() for value in (provider, model, generated_at)):
+        raise GuideCompositionError("stage_output_invalid")
+    try:
+        datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+    except ValueError:
+        raise GuideCompositionError("stage_output_invalid") from None
     try:
         guide = validate_guide_document(output["guide_json"])
     except Exception:
         raise GuideCompositionError("guide_validation_failed") from None
     metadata = guide.get("metadata")
-    if not isinstance(metadata, dict) or metadata.get("investigation_run_id") != str(lease.run_id):
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("investigation_run_id") != str(lease.run_id)
+        or metadata.get("provider") != provider
+        or metadata.get("model") != model
+    ):
         raise GuideCompositionError("guide_run_identity_mismatch")
     try:
         guide_bytes = json.dumps(
