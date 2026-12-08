@@ -206,7 +206,7 @@ class Api9Repository:
                     """
                     WITH review_candidates AS (
                         SELECT r.run_number, 0 AS source_priority, r.id AS run_id,
-                               entry.review
+                               r.status AS run_status, entry.review
                         FROM private.oauth_investigation_run_review_state AS v
                         JOIN private.oauth_investigation_runs AS r ON r.id = v.run_id
                         CROSS JOIN LATERAL jsonb_array_elements(
@@ -218,7 +218,7 @@ class Api9Repository:
                         UNION ALL
 
                         SELECT r.run_number, 1 AS source_priority, r.id AS run_id,
-                               entry.review
+                               r.status AS run_status, entry.review
                         FROM private.oauth_investigation_stage_runs AS s
                         JOIN private.oauth_investigation_runs AS r ON r.id = s.run_id
                         CROSS JOIN LATERAL jsonb_array_elements(
@@ -227,7 +227,7 @@ class Api9Repository:
                         WHERE r.investigation_id = %s
                           AND entry.review->>'review_id' = %s
                     )
-                    SELECT run_id, review->'required_input'
+                    SELECT run_id, run_status, review->>'status', review->'required_input'
                     FROM review_candidates
                     ORDER BY run_number DESC, source_priority DESC
                     LIMIT 1
@@ -237,10 +237,10 @@ class Api9Repository:
                 if stored_review is None:
                     raise ReviewNotFoundError
 
-                run_id, required_input = stored_review
+                run_id, run_status, review_status, required_input = stored_review
 
-                # Preserve the contract's conflict precedence: a reused key with
-                # a different hash is a 409 even if the new answer is itself invalid.
+                # Conflict detection precedes input validation, as required by the
+                # stable idempotency contract.
                 existing = connection.execute(
                     """
                     SELECT metadata->>'request_hash'
@@ -250,22 +250,42 @@ class Api9Repository:
                     (run_id, idempotency_key),
                 ).fetchone()
                 if existing is not None and existing[0] != request_hash:
-                    raise ReviewIdempotencyConflictError
+                    raise ReviewIdempotencyConflictError()
+                if existing is None and (
+                    review_status != "pending"
+                    or run_status not in {"running", "needs_review"}
+                ):
+                    raise ReviewAlreadyResolvedError()
 
                 normalized_response = None
                 if body.action == "complete":
                     public_response = body.response.model_dump(mode="python")
-                    definitions = (
-                        required_input.get("inputs")
-                        if isinstance(required_input, dict)
-                        else None
-                    )
-                    normalized_response = _normalize_completion(
-                        definitions, public_response["submitted_inputs"]
-                    )
-                    normalized_response["resolution_summary"] = (
-                        public_response["resolution_summary"]
-                    )
+                    if existing is not None:
+                        # A matching hash proves this is the original request.
+                        # The SQL function returns its persisted response before
+                        # checking mutable review/run state.
+                        submitted_inputs = public_response["submitted_inputs"]
+                        normalized_response = {
+                            "resolution": (
+                                "selected_option" if submitted_inputs
+                                else "provided_information"
+                            ),
+                            "decision": dict(submitted_inputs),
+                            "submitted_inputs": dict(submitted_inputs),
+                            "resolution_summary": public_response["resolution_summary"],
+                        }
+                    else:
+                        definitions = (
+                            required_input.get("inputs")
+                            if isinstance(required_input, dict)
+                            else None
+                        )
+                        normalized_response = _normalize_completion(
+                            definitions, public_response["submitted_inputs"]
+                        )
+                        normalized_response["resolution_summary"] = (
+                            public_response["resolution_summary"]
+                        )
 
                 db_response = None if normalized_response is None else Jsonb(normalized_response)
                 result = connection.execute(

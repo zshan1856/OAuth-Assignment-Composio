@@ -207,6 +207,19 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
                 response["latest_run"]["last_sequence_number"],
             )
 
+            # Simulate the worker finishing the run after the response was
+            # committed. A same-key replay must still return the saved snapshot.
+            with psycopg.connect(self.database_url) as connection:
+                connection.execute(
+                    """
+                    UPDATE private.oauth_investigation_runs
+                    SET status='completed', completed_at=clock_timestamp(),
+                        updated_at=clock_timestamp()
+                    WHERE id=%s
+                    """,
+                    (run_id,),
+                )
+
             replay = repository.respond_to_review(
                 investigation_id, review_id, body, "api9-complete-idem"
             )
@@ -260,6 +273,7 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
         cases = [
             (None, {}),
             (None, {"not_a_real_input": "read"}),
+            ([], {}),
             ([{
                 "input_key": "scope",
                 "input_type": "text",
