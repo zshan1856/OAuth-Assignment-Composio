@@ -342,6 +342,12 @@ class OpenAIEvidenceExtractor:
             raise EvidenceExtractionError("openai_network_unavailable") from None
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError, socket.gaierror):
             raise EvidenceExtractionError("openai_network_unavailable") from None
+        finally:
+            # ClientSession closes the connector, but a caller-supplied resolver
+            # is not owned by TCPConnector. Close both explicitly on every path.
+            if not connector.closed:
+                await connector.close()
+            await resolver.close()
 
 
 async def _read_openai_http_response(response: Any) -> dict[str, Any]:

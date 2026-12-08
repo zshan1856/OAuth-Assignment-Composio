@@ -381,6 +381,22 @@ class OpenAIEvidenceExtractorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.reason_code, "openai_api_key_missing")
 
 
+class _FakeResolver:
+    def __init__(self):
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+class _FakeConnector:
+    def __init__(self):
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
 class OpenAITransportValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_redirects_without_following_them(self):
         with self.assertRaises(EvidenceExtractionError) as raised:
@@ -419,13 +435,32 @@ class OpenAITransportValidationTests(unittest.IsolatedAsyncioTestCase):
                     await _read_openai_http_response(_FakeResponse(status=status))
                 self.assertEqual(raised.exception.reason_code, expected)
 
+    async def test_resolver_and_connector_are_closed_after_transport_failure(self):
+        from oauth_investigation_api.worker import evidence_extraction as module
+        from oauth_investigation_api.worker.safe_http import WorkerFetchError
+
+        resolver = _FakeResolver()
+        connector = _FakeConnector()
+        with (
+            patch.object(module, "PinnedPublicResolver", return_value=resolver),
+            patch.object(module.aiohttp, "TCPConnector", return_value=connector),
+            patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
+                WorkerFetchError("dns_resolution_failed")
+            )),
+        ):
+            client = OpenAIEvidenceExtractor("test-key")
+            with self.assertRaises(EvidenceExtractionError):
+                await client._fetch(b"{}")
+        self.assertTrue(connector.closed)
+        self.assertTrue(resolver.closed)
+
     async def test_dns_failure_is_converted_to_controlled_network_error(self):
         from oauth_investigation_api.worker import evidence_extraction as module
         from oauth_investigation_api.worker.safe_http import WorkerFetchError
 
         fake_connector = type("FakeConnector", (), {"closed": True})()
         with (
-            patch.object(module, "PinnedPublicResolver", return_value=object()),
+            patch.object(module, "PinnedPublicResolver", return_value=_FakeResolver()),
             patch.object(module.aiohttp, "TCPConnector", return_value=fake_connector),
             patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
                 WorkerFetchError("dns_resolution_failed")
