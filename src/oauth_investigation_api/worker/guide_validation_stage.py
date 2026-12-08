@@ -118,10 +118,10 @@ def validate_guide_semantics(
         for test_id in claim["test_run_ids"]:
             if not isinstance(test_id, str):
                 raise GuideValidationError("claim_test_reference_invalid")
-        if claim["verification_status"] == "conflicting":
+        if claim["verification_status"] == "conflicting" or claim["conflicts_with_claim_keys"]:
             _add_finding(findings, "conflicting_evidence_claim", "high",
                          "evidence_summary/" + str(index),
-                         "This claim is marked as conflicting and must be resolved before publication.")
+                         "This claim conflicts with other evidence and must be resolved before publication.")
         elif claim["verification_status"] in {"unknown", "not_verified", "partially_verified"}:
             _add_finding(findings, "unverified_evidence_claim", "medium",
                          "evidence_summary/" + str(index),
@@ -273,6 +273,55 @@ def validate_guide_semantics(
     if [s["step_number"] for s in steps] != sorted(s["step_number"] for s in steps):
         _add_finding(findings, "setup_step_order_not_sorted", "low", "setup_steps",
                      "Setup steps are not ordered by their step_number.")
+
+    # Material OAuth instructions must cite at least one persisted evidence claim.
+    oauth = guide["oauth_configuration"]
+    def require_claim_support(entries: list[dict[str, Any]], path: str, severity: str, code: str) -> None:
+        for index, item in enumerate(entries):
+            if not item.get("evidence_claim_keys"):
+                _add_finding(
+                    findings, code, severity, path + "/" + str(index),
+                    "This instruction has no linked evidence claim and must not be treated as provider-confirmed.",
+                )
+
+    require_claim_support(
+        [item for item in oauth["supported_flows"] if item["supported"]],
+        "oauth_configuration/supported_flows", "high", "unsupported_oauth_flow",
+    )
+    require_claim_support(
+        oauth["redirect_uri_requirements"],
+        "oauth_configuration/redirect_uri_requirements", "high", "unsupported_redirect_uri_rule",
+    )
+    require_claim_support(
+        oauth["required_scopes"],
+        "oauth_configuration/required_scopes", "high", "unsupported_required_scope",
+    )
+    require_claim_support(
+        oauth["optional_scopes"],
+        "oauth_configuration/optional_scopes", "medium", "unsupported_optional_scope",
+    )
+    require_claim_support(
+        [item for item in oauth["credentials_required"] if item["required"]],
+        "oauth_configuration/credentials_required", "high", "unsupported_required_credential",
+    )
+    if guide["approval"]["status"] != "unknown":
+        require_claim_support(
+            guide["approval"]["requirements"],
+            "approval/requirements", "high", "unsupported_approval_requirement",
+        )
+    for index, step in enumerate(guide["setup_steps"]):
+        if step["action_type"] in {
+            "oauth_configuration", "redirect_uri_configuration",
+            "scope_configuration", "credential_generation", "approval_submission",
+        } and not step["evidence_claim_keys"]:
+            _add_finding(
+                findings, "unsupported_setup_instruction", "medium",
+                "setup_steps/" + str(index),
+                "This OAuth setup instruction has no linked evidence claim.",
+            )
+    require_claim_support(
+        guide["blockers"], "blockers", "medium", "unsupported_blocker",
+    )
 
     required_scopes = [item["scope"] for item in guide["oauth_configuration"]["required_scopes"]]
     optional_scopes = [item["scope"] for item in guide["oauth_configuration"]["optional_scopes"]]
