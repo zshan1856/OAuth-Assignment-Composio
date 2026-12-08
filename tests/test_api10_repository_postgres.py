@@ -1,5 +1,6 @@
 """API 10 repository behavior against disposable PostgreSQL 17."""
 
+import hashlib
 import os
 import unittest
 from datetime import datetime, timezone
@@ -105,7 +106,10 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
             )
 
     def _repository(self):
-        return Api10Repository(self.database_url, connect=self._connect_api)
+        return Api10Repository(
+            self.database_url, connect=self._connect_api,
+            capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
+        )
 
     def test_resume_preserves_run_and_exact_idempotent_snapshot(self):
         investigation_id, run_id = self._create_run()
