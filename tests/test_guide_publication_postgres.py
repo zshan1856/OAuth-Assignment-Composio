@@ -40,7 +40,7 @@ class GuidePublicationPostgresTests(unittest.TestCase):
 
     def _prepare_validated_guide(self):
         fixture = planning_fixture.TestPlanningPostgresTests()
-        investigation_id, run_id, _application_id = fixture.create_run()
+        investigation_id, run_id, application_id = fixture.create_run()
         with self.admin_connection() as connection:
             connection.execute(
                 "UPDATE private.oauth_investigation_runs SET available_at='1800-01-01T00:00:00Z' WHERE id=%s",
@@ -55,6 +55,9 @@ class GuidePublicationPostgresTests(unittest.TestCase):
         self.assertIsNotNone(lease)
         self.assertEqual(lease.run_id, run_id)
         snapshot = snapshot_for_run(lease.run_id, lease.investigation_id)
+        snapshot = snapshot.model_copy(update={
+            "application": snapshot.application.model_copy(update={"application_id": application_id})
+        })
 
         async def composer(_context, _schema):
             return draft()
