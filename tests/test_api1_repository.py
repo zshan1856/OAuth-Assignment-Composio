@@ -158,7 +158,7 @@ class Api1RepositoryTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(caught.exception.code, "idempotency_conflict")
-        self.assertEqual(len(connection.calls), 3)
+        self.assertEqual(len(connection.calls), 4)
 
     def test_conflict_row_hidden_by_rls_returns_idempotency_conflict(self):
         connection = FakeConnection(insert_row=None, existing_row=None)
