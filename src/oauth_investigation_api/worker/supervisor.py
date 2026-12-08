@@ -1,14 +1,14 @@
-"""Lease renewal supervision for one active worker operation.
+"""Lease renewal supervision for cancellable worker operations.
 
-The repository is responsible for performing the authoritative, fenced
-PostgreSQL renewal. This module only supervises that operation and stops it
-when renewal can no longer be confirmed.
+The supervisor does not claim work or implement stage orchestration. It wraps one
+already-claimed lease and prevents an operation from continuing after renewal loss.
 """
+from __future__ import annotations
 
 import asyncio
 import math
 from collections.abc import Awaitable
-from typing import Protocol, TypeVar
+from typing import Any, TypeVar
 
 from .lease import WorkerLease
 
@@ -16,126 +16,129 @@ from .lease import WorkerLease
 T = TypeVar("T")
 
 
-class LeaseRepository(Protocol):
-    """Synchronous repository contract used by the lease supervisor."""
-
-    def renew(self, lease: WorkerLease) -> object:
-        """Renew the lease or raise when ownership can no longer be proven."""
-
-
 class LeaseLostError(RuntimeError):
-    """Safe public error raised after lease ownership can no longer be proven."""
+    """The worker could not prove that it still owns its lease."""
 
-    def __init__(self, *, cleanup_failed: bool = False) -> None:
-        self.cleanup_failed = cleanup_failed
-        super().__init__("Worker lease was lost; execution was stopped.")
+    def __init__(self) -> None:
+        super().__init__(
+            "Worker lease renewal failed; the active operation was cancelled."
+        )
+        self.cleanup_failed = False
 
 
 class LeaseSupervisor:
-    """Run an operation while periodically renewing its worker lease.
+    """Renew a lease while one cancellable operation is active.
 
-    Renewal is delegated to a worker repository in a thread so that a
-    synchronous database driver cannot block the asyncio event loop.
+    The repository's synchronous Psycopg renewal call runs in a thread so a slow
+    database call cannot block the event loop from cancelling the work task.
+    Cancelling the await does not stop an already-running thread; a late renewal
+    may complete, but the supervised operation is still cancelled and cannot
+    continue. Worker stage code must cooperate with asyncio cancellation, and
+    any subprocesses it starts must be terminated and awaited during cleanup.
     """
 
     def __init__(
         self,
-        repository: LeaseRepository,
+        repository: Any,
         *,
-        renewal_interval_seconds: float,
-        renewal_timeout_seconds: float,
+        renewal_interval_seconds: float | None = None,
+        renewal_timeout_seconds: float | None = None,
     ) -> None:
-        for name, value in (
-            ("renewal_interval_seconds", renewal_interval_seconds),
-            ("renewal_timeout_seconds", renewal_timeout_seconds),
+        duration = getattr(repository, "lease_duration_seconds", None)
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, int)
+            or duration < 30
+            or duration > 3600
         ):
-            if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-                raise ValueError(f"{name} must be a positive finite number.")
+            raise ValueError("Repository lease duration is invalid.")
+
+        interval = duration / 3 if renewal_interval_seconds is None else renewal_interval_seconds
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
+            or not math.isfinite(interval)
+            or interval <= 0
+            or interval >= duration
+        ):
+            raise ValueError("Lease renewal interval must be positive and shorter than the lease.")
+
+        timeout = min(10.0, float(interval) / 2) if renewal_timeout_seconds is None else renewal_timeout_seconds
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+            or timeout >= interval
+        ):
+            raise ValueError("Lease renewal timeout must be positive and shorter than its interval.")
+
+        renew = getattr(repository, "renew", None)
+        if not callable(renew):
+            raise ValueError("A worker lease repository with renew() is required.")
 
         self._repository = repository
-        self._renewal_interval_seconds = float(renewal_interval_seconds)
-        self._renewal_timeout_seconds = float(renewal_timeout_seconds)
+        self.renewal_interval_seconds = float(interval)
+        self.renewal_timeout_seconds = float(timeout)
 
     async def _heartbeat(self, lease: WorkerLease) -> None:
-        """Renew until cancelled or the repository reports an unsuccessful renewal."""
         while True:
-            await asyncio.sleep(self._renewal_interval_seconds)
-            renewed = await asyncio.wait_for(
-                asyncio.to_thread(self._repository.renew, lease),
-                timeout=self._renewal_timeout_seconds,
-            )
-            # Repositories may return None on success and signal failure by
-            # raising. Explicit False is also treated as a rejected renewal.
-            if renewed is False:
-                raise RuntimeError("Lease renewal was rejected.")
-
-    @staticmethod
-    async def _cancel_and_wait(task: asyncio.Task[object]) -> bool:
-        """Cancel a task and report whether its cancellation cleanup failed."""
-        if not task.done():
-            task.cancel()
-
-        try:
-            await task
-        except asyncio.CancelledError:
-            return False
-        except Exception:
-            return True
-        return False
+            await asyncio.sleep(self.renewal_interval_seconds)
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(self._repository.renew, lease),
+                    timeout=self.renewal_timeout_seconds,
+                )
+            except Exception:
+                # Do not propagate driver details, DSNs, or capability material.
+                raise LeaseLostError() from None
 
     async def run(self, lease: WorkerLease, operation: Awaitable[T]) -> T:
-        """Run an awaitable while the lease heartbeat remains healthy.
+        """Run one operation, cancelling it if renewal fails or caller shuts down."""
+        if not isinstance(lease, WorkerLease):
+            if hasattr(operation, "close"):
+                operation.close()
+            raise TypeError("A valid in-memory worker lease is required.")
 
-        A renewal error or timeout cancels the protected operation and raises
-        a sanitised LeaseLostError. Caller cancellation is preserved after
-        both child tasks have been asked to stop.
-        """
-        operation_task: asyncio.Task[T] = asyncio.ensure_future(operation)
+        work_task = asyncio.ensure_future(operation)
         heartbeat_task = asyncio.create_task(
             self._heartbeat(lease),
-            name="oauth-worker-lease-heartbeat",
+            name=f"oauth-lease-heartbeat-{lease.run_id}",
         )
 
         try:
             done, _ = await asyncio.wait(
-                {operation_task, heartbeat_task},
+                {work_task, heartbeat_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
 
-            # Give lease loss precedence if the operation and heartbeat finish
-            # in the same event-loop turn.
+            # If both complete in the same loop turn, renewal failure wins.
             if heartbeat_task in done:
-                cleanup_failed = False
                 try:
                     await heartbeat_task
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    cleanup_failed = await self._cancel_and_wait(operation_task)
-                    raise LeaseLostError(cleanup_failed=cleanup_failed) from None
+                except LeaseLostError as error:
+                    if not work_task.done():
+                        work_task.cancel()
+                    results = await asyncio.gather(work_task, return_exceptions=True)
+                    if results and isinstance(results[0], BaseException) and not isinstance(
+                        results[0], asyncio.CancelledError
+                    ):
+                        error.cleanup_failed = True
+                    raise error from None
+                raise RuntimeError("Lease heartbeat stopped unexpectedly.")
 
-                # The heartbeat is designed to run until cancelled. A normal
-                # return would therefore also mean the lease is unmonitored.
-                cleanup_failed = await self._cancel_and_wait(operation_task)
-                raise LeaseLostError(cleanup_failed=cleanup_failed)
+            heartbeat_task.cancel()
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
+            return await work_task
 
-            result = await operation_task
-            # The operation may have completed just before the heartbeat
-            # failed. Recheck without yielding so a simultaneous lease-loss
-            # signal cannot be silently discarded with the operation result.
-            if heartbeat_task.done():
-                try:
-                    await heartbeat_task
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    raise LeaseLostError() from None
-                raise LeaseLostError()
-            return result
-        except asyncio.CancelledError:
-            await self._cancel_and_wait(operation_task)
-            raise
-        finally:
+        except BaseException:
+            if not work_task.done():
+                work_task.cancel()
             if not heartbeat_task.done():
                 heartbeat_task.cancel()
-            await asyncio.gather(heartbeat_task, return_exceptions=True)
+            await asyncio.gather(
+                work_task,
+                heartbeat_task,
+                return_exceptions=True,
+            )
+            raise
