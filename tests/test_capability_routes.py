@@ -49,6 +49,38 @@ class CapabilityRouteTests(unittest.TestCase):
                     "code", "message", "details", "retryable", "request_id",
                 })
 
+    def test_invalid_capability_precedes_body_validation(self):
+        requests = [
+            ("post", "/api/v1/investigations", {
+                "headers": {"Idempotency-Key": "x"},
+                "json": {"unexpected": "field"},
+            }),
+            ("post", f"/api/v1/investigations/{INVESTIGATION}/reviews/{REVIEW}/response", {
+                "headers": {"Idempotency-Key": "x"},
+                "json": {"unexpected": "field"},
+            }),
+            ("post", f"/api/v1/investigations/{INVESTIGATION}/runs", {
+                "headers": {"Idempotency-Key": "x"},
+                "json": {"execution_mode": "invalid"},
+            }),
+        ]
+        invalid_tokens = (
+            None,
+            "Bearer malformed",
+            "Basic " + ("A" * 43),
+        )
+        for method, path, kwargs in requests:
+            for authorization in invalid_tokens:
+                with self.subTest(method=method, path=path, authorization=authorization):
+                    headers = dict(kwargs["headers"])
+                    if authorization is not None:
+                        headers["Authorization"] = authorization
+                    response = getattr(self.client, method)(
+                        path, headers=headers, json=kwargs["json"]
+                    )
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.json()["error"]["code"], "unauthorized")
+
     def test_bearer_credentials_are_redacted_across_process_loggers(self):
         secret = "A" * 43
         cases = (
