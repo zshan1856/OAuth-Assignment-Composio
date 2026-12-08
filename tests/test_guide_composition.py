@@ -5,14 +5,14 @@ from uuid import uuid4
 import unittest
 
 from oauth_investigation_api.worker.guide_composition import (
-    GuideCompositionError, build_composer_context, compose_guide,
+    GuideCompositionError, build_composer_context, compose_guide, _source_type,
 )
 from oauth_investigation_api.worker.guide_composition_contract import (
     ApplicationIdentity, BrowserTestRecord, EvidenceClaimRecord, EvidenceReference,
     GuideCompositionInput, GuideSourceRecord, UpstreamStage,
 )
 from oauth_investigation_api.worker.guide_composition_models import (
-    BACKEND_OWNED_FIELDS, GuideComposerDraft,
+    BACKEND_OWNED_FIELDS, GuideComposerDraft, load_guide_schema,
 )
 
 
@@ -206,6 +206,28 @@ def draft() -> dict:
 
 
 class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
+    def test_source_document_categories_map_to_frozen_guide_enum(self):
+        allowed = set(
+            load_guide_schema()["properties"]["sources"]["items"]["properties"]["source_type"]["enum"]
+        )
+        cases = {
+            "developer_overview": "developer_portal",
+            "oauth_setup": "oauth_documentation",
+            "provider_configuration": "oauth_documentation",
+            "application_registration": "developer_portal",
+            "approval_and_verification": "approval_documentation",
+            "api_reference": "api_reference",
+            "security_policy": "security_policy",
+            "pricing_documentation": "pricing_documentation",
+        }
+        source = snapshot().sources[0]
+        for category, expected in cases.items():
+            mapped = _source_type(
+                source.model_copy(update={"metadata": {"document_category": category}})
+            )
+            self.assertEqual(mapped, expected)
+            self.assertIn(mapped, allowed)
+
     def test_composer_context_uses_reconciled_snapshot(self):
         context = build_composer_context(snapshot())
         self.assertEqual(context["application"]["canonical_name"], "Example App")
