@@ -172,10 +172,14 @@ def load_guide_composition_input(
                        status,test_plan,execution_result,assertions,artifacts,
                        browser_metadata,started_at,completed_at
                 FROM private.oauth_test_runs
-                WHERE investigation_id=%s AND run_id=%s
+                WHERE investigation_id=%s AND run_id=%s AND stage_run_id=%s
                 ORDER BY created_at,id
                 """,
-                (lease.investigation_id, lease.run_id),
+                (
+                    lease.investigation_id,
+                    lease.run_id,
+                    stages_by_name["test_planning"].stage_run_id,
+                ),
             ).fetchall()
             tests = [
                 BrowserTestRecord(
