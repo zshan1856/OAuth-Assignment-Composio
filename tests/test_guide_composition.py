@@ -49,6 +49,11 @@ def snapshot() -> GuideCompositionInput:
             source_id=source_id, source_url=source.source_url, source_title=source.title,
             content_hash=source.content_hash, quote="exact redirect URI", support_type="direct",
         )],
+        metadata={
+            "contract_version": "evidence_extraction.output.v1",
+            "claim_type": "redirect_uri",
+            "evidence_status": "verified",
+        },
     )
     test = BrowserTestRecord(
         id=uuid4(), investigation_id=investigation_id, run_id=run_id,
@@ -113,7 +118,8 @@ def snapshot() -> GuideCompositionInput:
             },
             "claims": [{
                 "claim_id": str(claim_id), "claim_key": "redirect_uri.exact",
-                "claim_text": claim.claim_text, "contradiction_group": None,
+                "claim_text": claim.claim_text, "claim_type": "redirect_uri",
+                "evidence_status": "verified", "contradiction_group": None,
                 "evidence_level": "official_documentation", "confidence": "high",
                 "verification": "verified",
                 "source_refs": [{
