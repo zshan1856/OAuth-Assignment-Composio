@@ -50,9 +50,7 @@ class WorkerSettings:
         if not raw_database_url or not raw_database_url.strip():
             raise WorkerConfigurationError("Worker database configuration is required.")
 
-        raw_worker_id = os.environ.get("WORKER_ID")
-        if not raw_worker_id or not raw_worker_id.strip():
-            raise WorkerConfigurationError("A stable worker identity is required.")
+        raw_worker_id = os.environ.get("WORKER_ID", "")
 
         lease_duration = _bounded_int("WORKER_LEASE_DURATION_SECONDS", 30, 30, 3600)
         poll_interval = _positive_float("WORKER_POLL_INTERVAL_SECONDS", 0.5)
