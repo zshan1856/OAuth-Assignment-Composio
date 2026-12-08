@@ -286,6 +286,18 @@ class InvestigationOrchestrator:
                     raise StageHandlerContractError(
                         f"Stage {stage_name} returned an invalid execution status."
                     )
+            except StageHandlerContractError as exc:
+                failed = InvestigationExecutionResult(
+                    status="failed",
+                    completed_stages=tuple(completed),
+                    halted_stage=stage_name,
+                    stage_result=StageExecutionResult(
+                        status="failed",
+                        detail={"reason_code": self._safe_reason_code(exc)},
+                    ),
+                )
+                self._finalize_run(lease, failed)
+                raise
             except Exception as exc:
                 failed = InvestigationExecutionResult(
                     status="failed",
@@ -470,4 +482,9 @@ def build_investigation_orchestrator(
             )
         handlers.update(later_stage_handlers)
 
-    return InvestigationOrchestrator(handlers, repository=repository)
+    lifecycle_repository = (
+        repository
+        if callable(getattr(repository, "fenced_transaction", None))
+        else None
+    )
+    return InvestigationOrchestrator(handlers, repository=lifecycle_repository)
