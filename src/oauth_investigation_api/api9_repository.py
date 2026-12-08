@@ -170,7 +170,7 @@ class Api9Repository:
         lock_timeout_ms: int = 2_000,
         statement_timeout_ms: int = 5_000,
         transaction_timeout_ms: int = 10_000,
-        capability_hash: bytes,
+        capability_hash: bytes | None = None,
     ) -> None:
         self._database_url = database_url
         self._connect = connect
@@ -178,7 +178,7 @@ class Api9Repository:
         self._lock_timeout_ms = lock_timeout_ms
         self._statement_timeout_ms = statement_timeout_ms
         self._transaction_timeout_ms = transaction_timeout_ms
-        if len(capability_hash) != 32:
+        if capability_hash is not None and len(capability_hash) != 32:
             raise ValueError("Workspace capability hash must be 32 bytes.")
         self._capability_hash = capability_hash
 
@@ -201,6 +201,7 @@ class Api9Repository:
                 connect_timeout=self._connect_timeout_seconds,
                 options=options,
             ) as connection:
+                if self._capability_hash is not None:
                 set_capability_context(connection, self._capability_hash, "workspace")
                 role = connection.execute("SELECT session_user").fetchone()
                 if role != ("oauth_api",):
