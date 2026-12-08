@@ -35,7 +35,7 @@ class Api3RepositoryPostgresTests(unittest.TestCase):
                 application_input=f"Synthetic API 3 fixture {uuid4()}",
             ),
             f"ci-api3-{uuid4()}",
-            "A".repeat(43),
+            "A" * 43,
             package_version="0.1.0",
         )
         investigation_id = created["investigation_id"]
