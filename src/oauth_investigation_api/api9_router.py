@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, Request
 from starlette.concurrency import run_in_threadpool
 
 from .api9_models import ReviewResponseRequest
+from .capabilities import workspace_capability
 from .api9_repository import (
     Api9Repository,
     ReviewAlreadyResolvedError,
@@ -58,6 +59,7 @@ async def respond_to_review(
 
     repository = Api9Repository(
         settings.database_url,
+        capability_hash=workspace_capability(request),
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=settings.database_statement_timeout_ms,
     )
