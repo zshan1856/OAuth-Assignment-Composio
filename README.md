@@ -4,7 +4,7 @@ Private repository for the OAuth Assignment implementation and validation work.
 
 ## Current implementation status
 
-**Phase 3 connects the five specialised OAuth investigation agents to the existing nine-stage pipeline. The consolidated synthetic PostgreSQL 17 validation has passed on the current branch; the latest corrective changes are undergoing a fresh CI run.**
+**Phase 3 connects the five specialised OAuth investigation agents to the existing nine-stage pipeline. PostgreSQL 17 Migration Validation passed in GitHub Actions run #578 on commit `c672af22343d9c607526bea4f9f9c3387fded1cd` (469 Python tests passed).**
 
 - FastAPI API operations 1–11 are present in the application.
 - The worker uses the dedicated `oauth_worker` database role, PostgreSQL queue claiming, lease renewal, lease fencing and graceful shutdown.
@@ -20,7 +20,7 @@ The approved identity policy uses `domain:v1:<canonical_domain>`. A name, alias,
 
 GitHub Actions uses a disposable PostgreSQL 17 service container for migration, security, worker fencing, stage persistence and Python contract tests. These checks do not connect to shared Supabase, Railway or WeWeb.
 
-The consolidated end-to-end test and Python regression suite are part of the PostgreSQL 17 validation workflow. A passing CI run establishes the synthetic integration path only; it does not establish live OpenAI/Composio credentials, production Supabase connectivity, Railway deployment or real provider OAuth setup. The workflow also validates migration rollback on a disposable PostgreSQL instance.
+Run #578 passed the consolidated PostgreSQL 17 validation, including 469 Python tests and disposable migration rollback assertions. This establishes the synthetic integration path only; it does not establish live OpenAI/Composio credentials, production Supabase connectivity, Railway deployment or real provider OAuth setup.
 
 See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validation.yml), the [Application Resolution stage contract](docs/application_resolution_stage_contract.md), the [Documentation Discovery stage contract](docs/documentation_discovery_stage_contract.md), the [Managed OAuth Lookup stage contract](docs/managed_oauth_lookup_stage_contract.md), the [Evidence Extraction stage contract](docs/evidence_extraction_stage_contract.md), and the [Test Planning stage contract](docs/test_planning_stage_contract.md).
 
