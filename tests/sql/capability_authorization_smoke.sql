@@ -67,7 +67,10 @@ SELECT set_config('oauth.capability_hash',repeat('aa',32),true);
 DO $$
 BEGIN
   IF (SELECT count(*) FROM private.oauth_guide_versions) <> 1 THEN
-    RAISE EXCEPTION 'Guide-share capability could not read its published guide';
+    RAISE EXCEPTION 'Guide-share capability did not isolate its published guide';
+  END IF;
+  IF (SELECT count(*) FROM private.oauth_guide_versions WHERE id='20000000-0000-0000-0000-000000000222') <> 0 THEN
+    RAISE EXCEPTION 'Foreign guide-share capability exposed another workspace guide version';
   END IF;
   IF (SELECT count(*) FROM private.oauth_investigations) <> 0 THEN
     RAISE EXCEPTION 'Guide-share capability exposed investigation details';
