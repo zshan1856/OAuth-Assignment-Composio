@@ -137,8 +137,8 @@ class GuideCompositionInput(ContractModel):
             raise ValueError("missing upstream stages: " + ", ".join(sorted(missing)))
         unusable = [
             stage.stage_name for stage in self.stages
-            if stage.status == "skipped"
-            or (stage.status == "failed" and stage.stage_name != "managed_oauth_lookup")
+            if stage.status != "completed"
+            and not (stage.stage_name == "managed_oauth_lookup" and stage.status == "failed")
         ]
         if unusable:
             raise ValueError("upstream stages are not usable: " + ", ".join(sorted(unusable)))
@@ -207,6 +207,8 @@ class GuideCompositionInput(ContractModel):
         for test in self.tests:
             if test.stage_run_id != planning_stage_id:
                 raise ValueError(f"test {test.id} is not owned by the selected test_planning stage")
+            if test.status == "running":
+                raise ValueError(f"test {test.id} is still running; Stage 6 must reach a terminal result before composition")
 
         for stage_name in ("evidence_extraction", "test_planning", "browser_execution"):
             output = stages_by_name[stage_name].output_json
