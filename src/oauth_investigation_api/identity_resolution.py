@@ -146,7 +146,7 @@ def resolve_official_domain(
             domain = _normalized_evidence_domain(item)
             if domain.startswith("www."):
                 alias_target = domain.removeprefix("www.")
-                if alias_target in canonical_hosts:
+                if canonical_hosts == {alias_target}:
                     domain = normalize_canonical_domain(
                         domain,
                         verified_www_alias_target=alias_target,
