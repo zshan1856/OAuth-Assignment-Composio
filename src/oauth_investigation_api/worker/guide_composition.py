@@ -170,15 +170,21 @@ def _merge_mandatory_limitations(
 ) -> dict[str, Any]:
     merged = dict(draft)
     current = list(merged.get("limitations", []))
-    known = {
-        " ".join(str(item.get("description", "")).split()).casefold()
-        for item in current if isinstance(item, dict)
+    positions = {
+        " ".join(str(item.get("description", "")).split()).casefold(): index
+        for index, item in enumerate(current) if isinstance(item, dict)
     }
     for item in _mandatory_limitations(snapshot):
-        key = item["description"].casefold()
-        if key not in known:
+        key = " ".join(item["description"].split()).casefold()
+        if key in positions:
+            index = positions[key]
+            existing = current[index]
+            related = set(existing.get("related_claim_keys", []))
+            related.update(item.get("related_claim_keys", []))
+            current[index] = {**existing, **item, "related_claim_keys": sorted(related)}
+        else:
+            positions[key] = len(current)
             current.append(item)
-            known.add(key)
     merged["limitations"] = current
     return merged
 
