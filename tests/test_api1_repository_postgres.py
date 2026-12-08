@@ -12,7 +12,7 @@ from oauth_investigation_api.errors import ApiError
 from oauth_investigation_api.capabilities import token_hash
 
 
-@unittest.skipUnless(os.environ.get("PGHOST"), "Disposable PostgreSQL CI service is not configured")
+@unittest.skipUnless(os.environ.get("PGHOST") and os.environ.get("OAUTH_CAPABILITY_MIGRATION") == "1", "Requires disposable PostgreSQL with Migration 007 applied")
 class Api1RepositoryPostgresTests(unittest.TestCase):
     def test_api_role_atomic_create_event_and_exact_idempotent_replay(self):
         database_url = (
