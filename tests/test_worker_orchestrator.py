@@ -6,10 +6,12 @@ from uuid import uuid4
 
 from oauth_investigation_api.worker.application_resolution import ResolutionExecution
 from oauth_investigation_api.worker.evidence_extraction import EvidenceExtractionExecution
+from oauth_investigation_api.worker.test_planning import TestPlanningExecution
 from oauth_investigation_api.worker.lease import WorkerLease
 from oauth_investigation_api.worker.orchestrator import (
     ApplicationResolutionHandler,
     EvidenceExtractionHandler,
+    TestPlanningHandler,
     InvestigationOrchestrator,
     PipelineNotReadyError,
     StageExecutionResult,
@@ -53,7 +55,35 @@ class FakeApplicationResolutionStage:
 class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
     async def test_canonical_builder_registers_stage_three_without_optional_api_key(self):
         orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
-        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[4:])
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[5:])
+
+    async def test_canonical_builder_does_not_allow_test_planning_override(self):
+        with self.assertRaises(ValueError):
+            build_investigation_orchestrator(
+                object(), later_stage_handlers={"test_planning": lambda _lease: None}
+            )
+
+    async def test_test_planning_partial_is_a_completed_stage_execution(self):
+        expected = TestPlanningExecution("partial", 8, "coverage_gaps_present")
+
+        class FakeStage:
+            async def execute(self, _lease):
+                return expected
+
+        result = await TestPlanningHandler(FakeStage())(make_lease())
+        self.assertEqual(result.status, "completed")
+        self.assertIs(result.detail, expected)
+
+    async def test_test_planning_blocked_halts_pipeline(self):
+        expected = TestPlanningExecution("blocked", 0, "evidence_extraction_output_missing")
+
+        class FakeStage:
+            async def execute(self, _lease):
+                return expected
+
+        result = await TestPlanningHandler(FakeStage())(make_lease())
+        self.assertEqual(result.status, "blocked")
+        self.assertIs(result.detail, expected)
 
     async def test_evidence_extraction_partial_is_a_completed_stage_execution(self):
         expected = EvidenceExtractionExecution("partial", 2, "coverage_incomplete")
