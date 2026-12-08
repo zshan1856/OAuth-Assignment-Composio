@@ -18,6 +18,8 @@ from psycopg.conninfo import make_conninfo
 from oauth_investigation_api.worker.application_resolution import VerifiedApplicationIdentity
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+from oauth_investigation_api.worker.managed_oauth_lookup import ComposioManagedOAuthClient
+from test_guide_composition import draft
 from oauth_investigation_api.worker.orchestrator import (
     STAGE_ORDER,
     StageExecutionResult,
@@ -441,6 +443,176 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app[2], "brandnew.example")
         self.assertEqual(app[3]["identity_policy_version"], "domain.v1")
         self.assertEqual(count, 1)
+
+
+
+    async def test_synthetic_nine_stage_pipeline_persists_and_publishes_end_to_end(self):
+        app_id = uuid4()
+        candidate = {
+            "id": app_id,
+            "canonical_name": "Example App",
+            "normalized_name": "example app",
+            "identity_key": "domain:v1:example.com",
+            "canonical_domain": "example.com",
+            "website_url": "https://example.com/",
+            "developer_url": "https://docs.example.com/",
+            "metadata": {
+                "identity_policy_version": "domain.v1",
+                "identity_evidence": official_evidence()
+                + [official_developer_evidence()],
+                "application_variants": [],
+            },
+        }
+        investigation_id, run_id = self.create_run(candidate=candidate)
+        repository, lease = self.claim(run_id)
+
+        class FakeComposioDirectoryFetcher:
+            async def __call__(self, url, *, api_key):
+                if "/toolkits?" in url:
+                    body = {
+                        "items": [{
+                            "slug": "example-app",
+                            "name": "Example App",
+                            "meta": {"app_url": "https://example.com"},
+                        }],
+                        "next_cursor": None,
+                    }
+                else:
+                    body = {
+                        "slug": "example-app",
+                        "name": "Example App",
+                        "meta": {"app_url": "https://example.com"},
+                        "composio_managed_auth_schemes": ["oauth2"],
+                        "composio_managed_auth": [{
+                            "managed_app_id": "managed-example-ci",
+                            "is_default": True,
+                            "mode": "OAUTH2",
+                            "scopes": {"available": ["read"]},
+                            "client_secret": "must-not-be-persisted",
+                        }],
+                    }
+                return type("Response", (), {
+                    "status_code": 200,
+                    "body": json.dumps(body).encode(),
+                    "content_type": "application/json",
+                })()
+
+        class FakeBrowserExecutor:
+            def __init__(self, *, fetcher):
+                self.fetcher = fetcher
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return None
+
+            async def execute_test(self, item, *, allowed_hosts, budget):
+                raise AssertionError("No evidence claims means no agent browser test should run.")
+
+        async def synthetic_guide_composer(_context, _schema):
+            return draft()
+
+        composio_client = ComposioManagedOAuthClient(
+            "synthetic-ci-key",
+            fetcher=FakeComposioDirectoryFetcher(),
+        )
+        orchestrator = build_investigation_orchestrator(
+            repository,
+            fetcher=FakeDocumentationFetcher(),
+            composio_api_key="synthetic-ci-key",
+            composio_client=composio_client,
+            evidence_client=FakeEvidenceExtractor(),
+            browser_executor_factory=FakeBrowserExecutor,
+            guide_composer=synthetic_guide_composer,
+            guide_publication_enabled=True,
+        )
+
+        result = await orchestrator.run(lease)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.completed_stages, STAGE_ORDER)
+
+        expected_contracts = {
+            "application_resolution": "application_resolution.output.v1",
+            "documentation_discovery": "documentation_discovery.output.v1",
+            "managed_oauth_lookup": "managed_oauth_lookup.output.v1",
+            "evidence_extraction": "evidence_extraction.output.v1",
+            "test_planning": "test_planning.output.v1",
+            "browser_execution": "browser_execution.output.v1",
+            "guide_composition": "guide_composition.output.v1",
+            "guide_validation": "guide_validation.output.v1",
+            "guide_publication": "guide_publication.output.v1",
+        }
+        with admin_connection() as connection:
+            run = connection.execute(
+                """
+                SELECT status,completed_at,worker_id,lease_expires_at
+                FROM private.oauth_investigation_runs WHERE id=%s
+                """,
+                (run_id,),
+            ).fetchone()
+            stage_rows = connection.execute(
+                """
+                SELECT stage_name,status,output_json
+                FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s ORDER BY created_at,id
+                """,
+                (run_id,),
+            ).fetchall()
+            events = connection.execute(
+                """
+                SELECT event_type,payload FROM private.oauth_investigation_events
+                WHERE run_id=%s ORDER BY sequence_number
+                """,
+                (run_id,),
+            ).fetchall()
+            published = connection.execute(
+                """
+                SELECT version_number,source_run_id,guide_json,content_hash
+                FROM private.oauth_guide_versions
+                WHERE investigation_id=%s ORDER BY version_number
+                """,
+                (investigation_id,),
+            ).fetchall()
+
+        self.assertEqual(run[0], "completed")
+        self.assertIsNotNone(run[1])
+        self.assertIsNone(run[2])
+        self.assertIsNone(run[3])
+        self.assertEqual({row[0] for row in stage_rows}, set(STAGE_ORDER))
+        self.assertEqual(len(stage_rows), len(STAGE_ORDER))
+        for stage_name, status, output in stage_rows:
+            self.assertEqual(status, "completed", stage_name)
+            self.assertEqual(output["contract_version"], expected_contracts[stage_name], stage_name)
+
+        event_types = [row[0] for row in events]
+        for stage_name in STAGE_ORDER:
+            self.assertGreaterEqual(
+                sum(
+                    1 for event_type, payload in events
+                    if event_type == "stage.started" and payload.get("stage_name") == stage_name
+                ),
+                1,
+            )
+            self.assertGreaterEqual(
+                sum(
+                    1 for event_type, payload in events
+                    if event_type == "stage.completed" and payload.get("stage_name") == stage_name
+                ),
+                1,
+            )
+        self.assertEqual(event_types[-1], "investigation.completed")
+        self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER))
+
+        self.assertEqual(len(published), 1)
+        self.assertEqual(published[0][0], 1)
+        self.assertEqual(published[0][1], run_id)
+        guide_json = published[0][2]
+        self.assertEqual(len(guide_json), 18)
+        self.assertEqual(guide_json["application"]["id"], str(app_id))
+        self.assertEqual(guide_json["metadata"]["guide_version"], 1)
+        self.assertEqual(guide_json["metadata"]["investigation_run_id"], str(run_id))
+        self.assertTrue(published[0][3])
 
 
 if __name__ == "__main__":
