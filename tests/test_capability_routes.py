@@ -53,7 +53,7 @@ class CapabilityRouteTests(unittest.TestCase):
         secret = "A" * 43
         with self.assertLogs(logger, level="WARNING") as captured:
             logger.warning("request header Authorization: Bearer %s", secret)
-        rendered = "\\n".join(captured.output)
+        rendered = "\n".join(captured.output)
         self.assertNotIn(secret, rendered)
         self.assertIn("[REDACTED]", rendered)
 
