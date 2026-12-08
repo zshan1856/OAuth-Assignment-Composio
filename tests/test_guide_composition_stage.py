@@ -407,10 +407,11 @@ class Stage7PersistenceTests(unittest.TestCase):
             (query, params) for query, params in connection.queries
             if "UPDATE private.oauth_investigation_stage_runs" in query
         )
-        self.assertIn("status='completed'", update[0])
-        self.assertIn("completed_at=%s", update[0])
-        self.assertEqual(update[1][3], stage_run_id)
-        self.assertEqual(update[1][4], current_lease.run_id)
+        self.assertIn("SET output_json=%s::jsonb", update[0])
+        self.assertNotIn("status=", update[0])
+        self.assertNotIn("completed_at", update[0])
+        self.assertEqual(update[1][1], stage_run_id)
+        self.assertEqual(update[1][2], current_lease.run_id)
 
 
 if __name__ == "__main__":
