@@ -8,7 +8,8 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 ## Data authority and reconciliation
 
-- `load_guide_composition_input` reads the run, application identity, scenario input, latest attempt for each of the six upstream stages, and normalized source/claim/test rows using the current worker lease in one short transaction. It uses only existing tables and performs no writes.
+- `load_guide_composition_input` reads the run, application identity, scenario input, latest attempt for each of the six upstream stages, and normalized source/claim/test rows using the current worker lease in one short transaction. It requires each selected upstream stage to be completed, filters test rows to the selected Stage 5 attempt, and performs no writes.
+- An active Stage 7 attempt resumes with its original stage-start event and is bound to its previously persisted upstream stage references; it blocks rather than silently switching to a newer upstream snapshot.
 - `GuideCompositionInput` is the trusted, typed snapshot boundary from Phase 2.7.1.
 - The six upstream stage artifacts and normalized source, evidence-claim, and test rows must reconcile before composition. Stage 1's resolved identity is checked against the investigation; Stage 2/3 source lists are checked against the exact persisted source rows; tests are filtered to the selected latest Stage 5 attempt.
 - Normalized database rows are authoritative for source, claim, and test identities and persisted values. Stage outputs are used to verify ownership, provenance, and consistency, not to overwrite normalized records.
