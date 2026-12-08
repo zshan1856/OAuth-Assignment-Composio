@@ -92,8 +92,8 @@ class WorkerLeaseRepositoryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "stale lease"):
             self.repository(Mock(return_value=connection)).renew(lease)
 
-    def test_fenced_transaction_sets_four_transaction_local_values(self):
-        connection = self.connection(None)
+    def test_fenced_transaction_sets_context_then_locks_active_run_row(self):
+        connection = self.connection((self.run_id,))
         lease = WorkerLease(
             self.run_id, self.investigation_id, 1, "initial", 3,
             self.expires_at, self.capability,
@@ -102,12 +102,36 @@ class WorkerLeaseRepositoryTests(unittest.TestCase):
         with self.repository(Mock(return_value=connection)).fenced_transaction(lease) as yielded:
             self.assertIs(yielded, connection)
 
-        sql, params = connection.execute.call_args.args
-        self.assertIn("set_config('oauth.run_id', %s, true)", sql)
-        self.assertIn("set_config('oauth.worker_id', %s, true)", sql)
-        self.assertIn("set_config('oauth.lease_generation', %s, true)", sql)
-        self.assertIn("set_config('oauth.lease_capability', %s, true)", sql)
-        self.assertEqual(params, (str(self.run_id), "worker-test-1", "3", self.capability))
+        self.assertEqual(connection.execute.call_count, 2)
+        context_sql, context_params = connection.execute.call_args_list[0].args
+        self.assertIn("set_config('oauth.run_id', %s, true)", context_sql)
+        self.assertIn("set_config('oauth.worker_id', %s, true)", context_sql)
+        self.assertIn("set_config('oauth.lease_generation', %s, true)", context_sql)
+        self.assertIn("set_config('oauth.lease_capability', %s, true)", context_sql)
+        self.assertEqual(
+            context_params,
+            (str(self.run_id), "worker-test-1", "3", self.capability),
+        )
+
+        lock_sql, lock_params = connection.execute.call_args_list[1].args
+        self.assertIn("FROM private.oauth_investigation_runs", lock_sql)
+        self.assertIn("lease_expires_at > clock_timestamp()", lock_sql)
+        self.assertIn("FOR SHARE", lock_sql)
+        self.assertEqual(lock_params, (self.run_id,))
+
+    def test_fenced_transaction_rejects_missing_or_expired_run_before_yield(self):
+        connection = self.connection(None)
+        lease = WorkerLease(
+            self.run_id, self.investigation_id, 1, "initial", 3,
+            self.expires_at, self.capability,
+        )
+        repository = self.repository(Mock(return_value=connection))
+
+        with self.assertRaises(WorkerLeaseProtocolError):
+            with repository.fenced_transaction(lease):
+                self.fail("Protected transaction must not be yielded without a live run lock.")
+
+        self.assertEqual(connection.execute.call_count, 2)
 
     def test_worker_configuration_rejects_invalid_lease_durations(self):
         for value in (True, 29, 3601, 1.5, "300"):
