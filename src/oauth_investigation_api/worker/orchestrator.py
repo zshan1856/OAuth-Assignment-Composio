@@ -277,9 +277,9 @@ def build_investigation_orchestrator(
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup,
     Evidence Extraction, Test Planning and Browser Execution are registered by
-    the canonical builder. Stages 7–9 are injected only when their real handlers
-    exist. The default registry is intentionally incomplete
-    and cannot start a run.
+    the canonical builder. Stage 7 is registered only when a composer is explicitly
+    injected; Stages 8–9 remain separately injected. The default registry is
+    intentionally incomplete and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
     if fetcher is not None:
