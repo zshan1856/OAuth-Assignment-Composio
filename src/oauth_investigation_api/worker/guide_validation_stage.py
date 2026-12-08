@@ -323,6 +323,7 @@ class GuideValidationStage:
     async def execute(self, lease: WorkerLease) -> GuideValidationExecution:
         if not isinstance(lease, WorkerLease):
             raise TypeError("A valid in-memory worker lease is required.")
+        attempt: dict[str, Any] | None = None
         try:
             snapshot = await asyncio.to_thread(load_guide_composition_input, self.repository, lease)
             stage7 = await asyncio.to_thread(self._load_stage7, lease)
@@ -385,6 +386,21 @@ class GuideValidationStage:
         except GuideValidationError as exc:
             return GuideValidationExecution("blocked", reason=str(exc))
         except Exception:
+            if attempt is not None and attempt.get("existing_output") is None:
+                try:
+                    failure_output = {
+                        "contract_version": OUTPUT_CONTRACT,
+                        "validation_status": "failed",
+                        "error_code": "guide_validation_internal_error",
+                        "findings": [],
+                        "summary": {"finding_count": 0, "critical_count": 0,
+                                    "high_count": 0, "medium_count": 0, "low_count": 0},
+                    }
+                    await asyncio.to_thread(
+                        self._persist_terminal, lease, attempt, "failed", failure_output
+                    )
+                except Exception:
+                    pass
             return GuideValidationExecution("failed", reason="guide_validation_internal_error")
 
     def _load_stage7(self, lease: WorkerLease) -> dict[str, Any]:
@@ -430,6 +446,8 @@ class GuideValidationStage:
                 if (
                     existing_input.get("input_sha256") == input_hash
                     and existing_output.get("contract_version") == OUTPUT_CONTRACT
+                    and existing_output.get("validation_status") in {"valid", "needs_review", "invalid"}
+                    and existing_output.get("guide_sha256") == stage_input.get("stage7_guide_sha256")
                 ):
                     return {"existing_output": existing_output}
             if latest is not None and latest[2] is None and latest[5] is not None:
