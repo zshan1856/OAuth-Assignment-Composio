@@ -124,6 +124,10 @@ jobs:
         env:
           OAUTH_CAPABILITY_MIGRATION: "1"
         run: python -m unittest discover -s tests -p test_api1_repository_postgres.py -v 2>&1 | tee artifacts/api1-capability-postgres.log
+      - name: Run cross-workspace capability integration tests
+        env:
+          OAUTH_CAPABILITY_MIGRATION: "1"
+        run: python -m unittest discover -s tests -p test_capability_cross_workspace_postgres.py -v 2>&1 | tee artifacts/capability-cross-workspace-postgres.log
       - name: Roll back anonymous capability authorization candidate
         run: psql -v ON_ERROR_STOP=1 -f db/rollback/007_anonymous_capability_authorization_rollback.sql 2>&1 | tee artifacts/capability-rollback.log
       - name: Execute API 9 review validation rollback candidate
