@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from oauth_investigation_api.api5_projection import EventProjectionError
 from oauth_investigation_api.app import create_app
-from oauth_investigation_api.api5_repository import RunNotFoundError
+from oauth_investigation_api.api5_repository import Api5Repository, RunNotFoundError
 
 
 RUN_ID = "d4f5e0d2-79bb-4c4b-8a66-18e8c2f5b10a"
@@ -125,6 +125,20 @@ class Api5RouteIntegrationTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json()["error"]["code"], "internal_error")
+
+    def test_repository_select_list_never_includes_idempotency_column(self):
+        self.assertIn("event_id", Api5Repository.EVENT_COLUMNS)
+        self.assertIn("metadata", Api5Repository.EVENT_COLUMNS)
+        self.assertNotIn("idempotency_key", Api5Repository.EVENT_COLUMNS)
+        self.assertNotIn("*", Api5Repository.EVENT_COLUMNS)
+
+    def test_projection_failure_does_not_log_event_content(self):
+        with self.assertNoLogs("oauth_investigation_api", level="INFO"):
+            with self._fake():
+                response = self.client.get(
+                    "/api/v1/runs/00000000-0000-0000-0000-000000000002/events"
+                )
+        self.assertEqual(response.status_code, 500)
 
     def test_missing_database_configuration_returns_safe_503(self):
         with patch.dict(os.environ, {}, clear=True):
