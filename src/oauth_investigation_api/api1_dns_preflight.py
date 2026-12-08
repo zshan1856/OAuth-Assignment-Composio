@@ -8,22 +8,22 @@ The worker must independently resolve, validate, and pin every outbound hop.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 import ipaddress
+from dataclasses import dataclass
 from typing import Any
 
 import dns.asyncresolver
 import dns.exception
 import dns.resolver
-import idna
+
+from .network_policy import (
+    is_public_unicast_address as _is_public_unicast,
+    normalize_dns_hostname as _normalize_dns_hostname,
+)
 
 
 DNS_QUERY_LIFETIME_SECONDS = 2.0
 DNS_PREFLIGHT_TIMEOUT_SECONDS = 2.5
-_IPV6_TRANSLATION_NETWORKS = (
-    ipaddress.ip_network("64:ff9b::/96"),
-    ipaddress.ip_network("64:ff9b:1::/48"),
-)
 
 
 class Api1DnsPreflightError(ValueError):
@@ -40,72 +40,6 @@ class DnsPreflightResult:
 
     normalized_hostname: str
     address_count: int
-
-
-def _normalize_dns_hostname(hostname: str) -> str:
-    """Validate and canonicalize a DNS hostname without accepting IP literals."""
-    if not isinstance(hostname, str) or not hostname:
-        raise Api1DnsPreflightError("invalid_hostname")
-    if "%" in hostname or ":" in hostname or "[" in hostname or "]" in hostname:
-        raise Api1DnsPreflightError("invalid_hostname")
-    if hostname.endswith(".."):
-        raise Api1DnsPreflightError("invalid_hostname")
-
-    candidate = hostname[:-1] if hostname.endswith(".") else hostname
-    if not candidate:
-        raise Api1DnsPreflightError("invalid_hostname")
-
-    try:
-        ipaddress.ip_address(candidate)
-    except ValueError:
-        pass
-    else:
-        raise Api1DnsPreflightError("ip_literal_not_permitted")
-
-    try:
-        normalized = idna.encode(
-            candidate,
-            uts46=True,
-            std3_rules=True,
-        ).decode("ascii").lower()
-    except idna.IDNAError:
-        raise Api1DnsPreflightError("invalid_hostname") from None
-
-    if len(normalized) > 253:
-        raise Api1DnsPreflightError("invalid_hostname")
-    labels = normalized.split(".")
-    if any(not label or len(label) > 63 for label in labels):
-        raise Api1DnsPreflightError("invalid_hostname")
-    return normalized
-
-
-def _is_public_unicast(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Conservatively accept only globally routable unicast addresses."""
-    if not address.is_global:
-        return False
-    if (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_multicast
-        or address.is_reserved
-        or address.is_unspecified
-    ):
-        return False
-
-    if isinstance(address, ipaddress.IPv6Address):
-        # Do not permit transition/mapped forms that can encode another address
-        # family or route through mechanisms outside the direct policy check.
-        if address.ipv4_mapped is not None:
-            return False
-        if address.sixtofour is not None or address.teredo is not None:
-            return False
-        if any(address in network for network in _IPV6_TRANSLATION_NETWORKS):
-            return False
-        if address.is_site_local:
-            return False
-
-    return True
 
 
 async def _resolve_family(
@@ -160,7 +94,10 @@ async def preflight_public_hostname(
     if query_lifetime_seconds <= 0 or overall_timeout_seconds <= 0:
         raise ValueError("DNS timeout values must be positive")
 
-    normalized_hostname = _normalize_dns_hostname(hostname)
+    try:
+        normalized_hostname = _normalize_dns_hostname(hostname)
+    except ValueError:
+        raise Api1DnsPreflightError("invalid_hostname") from None
     absolute_hostname = f"{normalized_hostname}."
 
     try:
