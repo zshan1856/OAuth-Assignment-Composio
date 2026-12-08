@@ -100,12 +100,26 @@ class GuideCompositionInputContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             GuideCompositionInput.model_validate(value)
 
-    def test_failed_managed_oauth_stage_can_be_represented_as_error(self):
-        from oauth_investigation_api.worker.guide_composition_contract import map_managed_oauth
+    def test_failed_managed_oauth_stage_blocks_composition(self):
         value = self.snapshot()
         value["stages"][2]["status"] = "failed"
-        result = GuideCompositionInput.model_validate(value)
-        mapped = map_managed_oauth(result.stages[2])
+        with self.assertRaises(ValidationError):
+            GuideCompositionInput.model_validate(value)
+
+    def test_managed_oauth_failure_mapping_remains_unknown(self):
+        from oauth_investigation_api.worker.guide_composition_contract import (
+            UpstreamStage,
+            map_managed_oauth,
+        )
+        stage = UpstreamStage(
+            run_id=uuid4(),
+            stage_name="managed_oauth_lookup",
+            stage_run_id=uuid4(),
+            attempt_number=1,
+            status="failed",
+            output_json={},
+        )
+        mapped = map_managed_oauth(stage)
         self.assertEqual(mapped["lookup_status"], "error")
         self.assertEqual(mapped["availability"], "unknown")
 
