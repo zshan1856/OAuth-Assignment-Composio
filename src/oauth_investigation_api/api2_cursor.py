@@ -88,7 +88,7 @@ def decode_cursor(cursor: str, key: bytes, workspace_hash: bytes) -> tuple[datet
             raise InvalidCursorError
         if not isinstance(workspace_hash, bytes) or len(workspace_hash) != 32:
             raise InvalidCursorError
-        if not hmac.compare_digest(value["workspace_hash"], workspace_hash.hex()):
+        if not isinstance(value["workspace_hash"], str) or not hmac.compare_digest(value["workspace_hash"], workspace_hash.hex()):
             raise InvalidCursorError
         timestamp_text = value["created_at"]
         identifier_text = value["investigation_id"]
