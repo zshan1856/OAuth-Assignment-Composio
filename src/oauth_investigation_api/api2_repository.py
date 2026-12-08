@@ -47,7 +47,10 @@ class Api2Repository:
         cursor_tuple = (
             None
             if cursor is None
-            else decode_cursor(cursor, self._cursor_signing_key, self._capability_hash)
+            else decode_cursor(
+                cursor, self._cursor_signing_key, self._capability_hash,
+                {"status": status, "q": query},
+            )
         )
         clauses: list[str] = []
         parameters: list[Any] = []
@@ -196,6 +199,7 @@ class Api2Repository:
                 last_row[0],
                 self._cursor_signing_key,
                 self._capability_hash,
+                {"status": status, "q": query},
             )
         return {
             "items": items,
