@@ -163,6 +163,39 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.reason, "upstream_stage_missing")
         self.assertEqual(persist_terminal.call_args.args[6], "blocked")
 
+    async def test_persistence_validation_failure_is_recorded_as_terminal_failure(self):
+        repository = FakeRepository(FakeConnection())
+        stage = GuideCompositionStage(
+            repository,
+            composer=lambda _context, _schema: None,
+        )
+
+        async def composer(_context, _schema):
+            return draft()
+
+        stage.composer = composer
+        with (
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage._append_event",
+                return_value=(uuid4(), 1, False),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+                return_value=snapshot(),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.persist_stage7_draft",
+                side_effect=GuideCompositionError("guide_document_too_large"),
+            ),
+            patch.object(stage, "_persist_terminal") as persist_terminal,
+        ):
+            result = await stage.execute(lease())
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.reason, "guide_document_too_large")
+        self.assertEqual(persist_terminal.call_args.args[6], "failed")
+        self.assertEqual(persist_terminal.call_args.args[7], "guide_document_too_large")
+
     async def test_provider_timeout_is_recorded_as_retryable_failure(self):
         repository = FakeRepository(FakeConnection())
         stage = GuideCompositionStage(
