@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .api1_body_limit import Api1BodyLimitMiddleware
 from .config import ApiSettings
 from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
 from .health import router as health_router
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Idempotency-Key"],
     )
+    app.add_middleware(Api1BodyLimitMiddleware)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
