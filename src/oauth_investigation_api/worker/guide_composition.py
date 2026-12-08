@@ -583,7 +583,7 @@ def persist_stage7_draft(
             """
             UPDATE private.oauth_investigation_stage_runs
             SET output_json=%s::jsonb,updated_at=clock_timestamp()
-            WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
+            WHERE id=%s AND run_id=%s AND stage_name=%s
             """,
             (
                 json.dumps(persisted_output, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
