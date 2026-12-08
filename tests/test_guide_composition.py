@@ -256,6 +256,58 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(guide["testing"]["checks_not_performed"]), 1)
         self.assertIn("planned but not executed", guide["testing"]["checks_not_performed"][0]["reason"])
 
+    async def test_guide_preserves_claim_to_test_provenance(self):
+        original = snapshot()
+        test = original.tests[0]
+        completed_at = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+        execution_result = {"summary": "The cited excerpt was visible."}
+        assertions = [{"status": "passed", "check": "quote_visible"}]
+        completed_test = test.model_copy(update={
+            "status": "completed",
+            "execution_result": execution_result,
+            "assertions": assertions,
+            "completed_at": completed_at,
+        })
+        stages = []
+        for stage in original.stages:
+            if stage.stage_name == "browser_execution":
+                output = {
+                    **stage.output_json,
+                    "execution_status": "completed",
+                    "tests": [{
+                        "test_run_id": str(test.id),
+                        "status": "completed",
+                        "test_name": test.test_name,
+                        "test_type": test.test_type,
+                        "execution_result": execution_result,
+                        "assertions": assertions,
+                        "artifacts": [],
+                        "browser_metadata": {},
+                    }],
+                }
+                stages.append(stage.model_copy(update={"output_json": output}))
+            else:
+                stages.append(stage)
+        current = original.model_copy(update={
+            "tests": [completed_test],
+            "stages": stages,
+        })
+
+        async def composer(_context, _schema):
+            return draft()
+
+        result = await compose_guide(current, composer)
+        guide = result["guide_json"]
+        self.assertEqual(guide["evidence_summary"][0]["test_run_ids"], [str(test.id)])
+        self.assertEqual(
+            guide["testing"]["checks_performed"][0]["evidence_claim_keys"],
+            ["redirect_uri.exact"],
+        )
+        self.assertEqual(
+            guide["metadata"]["last_verified_at"],
+            completed_at.isoformat(),
+        )
+
     async def test_upstream_limitations_are_retained_in_final_guide(self):
         original = snapshot()
         stages = [
