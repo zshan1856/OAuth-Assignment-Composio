@@ -1,6 +1,5 @@
 """API 5 read/redaction and sequence pagination against disposable PostgreSQL 17."""
 
-import hashlib
 import os
 import unittest
 from uuid import uuid4
@@ -9,6 +8,7 @@ import psycopg
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api5_repository import Api5Repository
 
 
@@ -104,7 +104,7 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
             repository = Api5Repository(
                 database_url,
                 connect=connect_as_api,
-                capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
+                capability_hash=token_hash("A" * 43),
             )
             # API 1 created the initial event before these three API 5 fixtures.
             # Start after it so the assertions cover only the synthetic page set.
