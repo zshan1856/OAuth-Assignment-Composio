@@ -14,7 +14,7 @@ from unittest.mock import patch
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
 from oauth_investigation_api.capabilities import derive_guide_share_token, token_hash
-from oauth_investigation_api.api6_8_repository import Api6To8Repository
+from oauth_investigation_api.api6_8_repository import Api6To8Repository, InvestigationNotFoundError
 from oauth_investigation_api.app import create_app
 
 
@@ -166,6 +166,15 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             self.assertEqual(exact["guide_json"], GUIDE_V1)
             self.assertEqual(len(exact["guide_json"]), 18)
             self.assertEqual(exact["source_run_id"], str(run_id))
+
+            # A workspace bearer is not accepted as a guide-share capability.
+            workspace_as_guide = Api6To8Repository(
+                database_url,
+                connect=connect_as_api,
+                capability_hash=token_hash(workspace_token),
+            )
+            with self.assertRaises(InvestigationNotFoundError):
+                workspace_as_guide.get_latest_guide(investigation_id)
 
             # Exercise the actual HTTP routes, not only repository/RLS projections.
             # A share token for Workspace A must not reveal Workspace B's IDs.
