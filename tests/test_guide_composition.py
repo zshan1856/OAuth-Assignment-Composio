@@ -124,6 +124,7 @@ def snapshot() -> GuideCompositionInput:
                 "verification": "verified",
                 "source_refs": [{
                     "source_id": str(source_id), "source_url": source.source_url,
+                    "source_title": source.title,
                     "content_hash": source.content_hash, "quote": "exact redirect URI",
                     "location": None, "support_type": "direct",
                 }],
