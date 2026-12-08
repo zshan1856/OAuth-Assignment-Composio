@@ -447,7 +447,15 @@ async def compose_guide(
     draft = await composer(context, schema)
     if not isinstance(draft, dict):
         raise GuideCompositionError("composer_output_invalid")
-    if len(json.dumps(draft, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_COMPOSER_OUTPUT_BYTES:
+    if "limitations" not in draft:
+        raise GuideCompositionError("composer_output_invalid")
+    try:
+        draft_bytes = json.dumps(
+            draft, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise GuideCompositionError("composer_output_invalid") from None
+    if len(draft_bytes) > MAX_COMPOSER_OUTPUT_BYTES:
         raise GuideCompositionError("composer_output_too_large")
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
@@ -486,6 +494,8 @@ def persist_stage7_draft(
     """
     if not isinstance(repository, WorkerLeaseRepository) or not isinstance(lease, WorkerLease):
         raise TypeError("A worker repository and current lease are required.")
+    if not isinstance(output, dict):
+        raise GuideCompositionError("stage_output_invalid")
     if output.get("contract_version") != OUTPUT_CONTRACT or not isinstance(output.get("guide_json"), dict):
         raise GuideCompositionError("stage_output_invalid")
     stage_status = output.get("composition_status")
