@@ -197,6 +197,10 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             if claim.contradiction_group and other.id != claim.id
             and other.contradiction_group == claim.contradiction_group
         ]
+        related_test_ids = sorted(
+            str(test.id) for test in snapshot.tests
+            if str(claim.id) in test.test_plan.get("source_claim_ids", [])
+        )
         claims.append({
             "claim_key": claim.claim_key or str(claim.id),
             "claim_text": claim.claim_text,
@@ -206,7 +210,7 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             "confidence_level": claim.confidence,
             "verification_status": claim.verification,
             "source_keys": [str(ref.source_id) for ref in refs],
-            "test_run_ids": [str(claim.test_run_id)] if claim.test_run_id else [],
+            "test_run_ids": related_test_ids,
             "applicability": (
                 claim.metadata.get("applicability")
                 if isinstance(claim.metadata.get("applicability"), dict) else {}
@@ -270,7 +274,8 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
                 "test_run_id": str(test.id),
                 "evidence_claim_keys": [
                     claim.claim_key or str(claim.id)
-                    for claim in snapshot.claims if claim.test_run_id == test.id
+                    for claim in snapshot.claims
+                    if str(claim.id) in test.test_plan.get("source_claim_ids", [])
                 ],
                 "limitations": list(result.get("limitations", []))
                 if isinstance(result.get("limitations", []), list) else [],
@@ -343,9 +348,27 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             "guide_version": 1,
             "generated_at": generated_at.isoformat(),
             "last_verified_at": max(
-                (test.completed_at for test in snapshot.tests if test.completed_at),
+                (
+                    test.completed_at for test in snapshot.tests
+                    if test.completed_at
+                    and test.status == "completed"
+                    and bool(test.assertions)
+                    and all(
+                        isinstance(assertion, dict) and assertion.get("status") == "passed"
+                        for assertion in test.assertions
+                    )
+                ),
                 default=None,
-            ).isoformat() if any(test.completed_at for test in snapshot.tests) else None,
+            ).isoformat() if any(
+                test.completed_at
+                and test.status == "completed"
+                and bool(test.assertions)
+                and all(
+                    isinstance(assertion, dict) and assertion.get("status") == "passed"
+                    for assertion in test.assertions
+                )
+                for test in snapshot.tests
+            ) else None,
             "generation_method": "live_agent",
             "investigation_run_id": str(snapshot.run_id),
             "source_count": len(sources),
