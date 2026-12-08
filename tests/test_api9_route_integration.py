@@ -217,8 +217,9 @@ class Api9RouteIntegrationTests(unittest.TestCase):
     def test_missing_database_configuration_uses_500_not_503(self):
         with patch.dict(os.environ, {}, clear=True):
             context = TestClient(create_app())
-            with context:
-                response = context.post(
+            with context as client:
+                client.headers.update({"Authorization": "Bearer " + "A" * 43})
+                response = client.post(
                     f"/api/v1/investigations/{INVESTIGATION_ID}/reviews/{REVIEW_ID}/response",
                     json={"action": "dismiss", "response": None},
                     headers={"Idempotency-Key": "api9-no-database"},
