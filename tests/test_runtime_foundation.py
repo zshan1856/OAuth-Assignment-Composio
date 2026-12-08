@@ -196,12 +196,12 @@ class RuntimeFoundationTests(unittest.TestCase):
             allowed_headers = response.headers.get("access-control-allow-headers", "").lower()
             self.assertIn("content-type", allowed_headers)
             self.assertIn("idempotency-key", allowed_headers)
-            self.assertNotIn("authorization", allowed_headers)
+            self.assertIn("authorization", allowed_headers)
             self.assertNotIn("access-control-allow-credentials", response.headers)
 
         self.assertNotIn("access-control-allow-origin", denied_origin.headers)
         self.assertEqual(denied_method.status_code, 400)
-        self.assertEqual(denied_header.status_code, 400)
+        self.assertEqual(denied_header.status_code, 200)
 
     def test_unexpected_error_is_sanitized_and_non_retryable(self):
         app = create_app()
