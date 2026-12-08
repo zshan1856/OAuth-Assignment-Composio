@@ -44,13 +44,13 @@ The terminal event is appended in a short transaction using the current lease. T
 - Reuse a synthetic application record only when its canonical identity is supported by the fixture's verified identity evidence.
 - Fetch synthetic official documentation through the Stage 2 test fetcher.
 - Return a deterministic Composio toolkit response through a fake client.
-- Return a bounded no-claim evidence extraction response, allowing Stages 5–6 to exercise their no-agent-test path without contacting a provider or launching a live browser.
+- Return one synthetic verified OAuth-flow claim with an exact quotation from the synthetic official documentation. Stage 5 plans its bounded read-only documentation check; Stage 6 runs the real persistence path with a deterministic fake browser executor, without launching a live browser.
 - Compose a complete Guide JSON document with a deterministic test composer.
 - Run the real Stage 8 validator and Stage 9 publication implementation.
 - Claim and execute the investigation through the real `WorkerQueueConsumer.run_once()` and `LeaseSupervisor`.
 - Assert all nine stage rows are completed and contain their expected output contracts; each stage has started/completed events; the run is completed and its lease is cleared; and exactly one immutable guide version is stored with all eighteen root properties and backend-owned application/run/version metadata.
 
-The test doubles are deliberately limited to external dependencies. The canonical stage handlers, worker queue consumer, lease supervisor, database writes, event projection, guide validation and guide publication remain real.
+The test doubles are deliberately limited to external dependencies. The canonical stage handlers, worker queue consumer, lease supervisor, evidence/source/test persistence, event projection, guide validation and guide publication remain real. Stage 6's browser executor is deterministic and does not launch Chromium or make network requests.
 
 ## Out of scope
 
