@@ -1,6 +1,5 @@
 """API 4 repository integration against disposable PostgreSQL 17."""
 
-import hashlib
 import os
 import unittest
 from uuid import UUID, uuid4
@@ -9,6 +8,7 @@ import psycopg
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api4_repository import Api4Repository
 
 
@@ -62,7 +62,7 @@ class Api4RepositoryPostgresTests(unittest.TestCase):
             result = Api4Repository(
                 database_url,
                 connect=connect_as_api,
-                capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
+                capability_hash=token_hash("A" * 43),
             ).get_latest_run(UUID(investigation_id))
 
             self.assertEqual(result["investigation_id"], investigation_id)
