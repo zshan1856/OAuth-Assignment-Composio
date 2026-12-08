@@ -51,8 +51,9 @@ class FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, latest=None):
+    def __init__(self, latest=None, started_event=None):
         self.latest = latest
+        self.started_event = started_event or (uuid4(), uuid4())
         self.queries = []
 
     def execute(self, query, params=()):
@@ -60,6 +61,8 @@ class FakeConnection:
         self.queries.append((normalized, params))
         if "SELECT id,attempt_number,status,output_json" in normalized:
             return FakeCursor(self.latest)
+        if "SELECT event_id,trace_id" in normalized:
+            return FakeCursor(self.started_event)
         if "SELECT trace_id" in normalized:
             return FakeCursor((uuid4(),))
         if "SELECT id,status FROM private.oauth_investigation_stage_runs" in normalized:
@@ -112,6 +115,35 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             persisted["output"]["composition_status"], "completed"
         )
         self.assertTrue(any("SET input_json=" in query for query, _ in repository.connection.queries))
+
+    async def test_resumes_active_stage_attempt_without_creating_another(self):
+        current_lease = lease()
+        stage_run_id = uuid4()
+        started_event_id = uuid4()
+        trace_id = uuid4()
+        started_at = datetime.now(timezone.utc)
+        repository = FakeRepository(
+            FakeConnection(
+                latest=(stage_run_id, 2, None, None, started_at),
+                started_event=(started_event_id, trace_id),
+            )
+        )
+        stage = GuideCompositionStage(
+            repository,
+            composer=lambda _context, _schema: None,
+        )
+
+        with patch(
+            "oauth_investigation_api.worker.guide_composition_stage._append_event"
+        ) as append_event:
+            attempt = stage._begin_stage(current_lease)
+
+        append_event.assert_not_called()
+        self.assertEqual(attempt["stage_run_id"], stage_run_id)
+        self.assertEqual(attempt["attempt_number"], 2)
+        self.assertEqual(attempt["started_event_id"], started_event_id)
+        self.assertEqual(attempt["trace_id"], trace_id)
+        self.assertEqual(attempt["started_at"], started_at)
 
     async def test_reuses_a_previously_completed_stage_without_regeneration(self):
         current_lease = lease()
