@@ -96,18 +96,19 @@ class Api1RepositoryTests(unittest.TestCase):
         self.assertEqual(response["application_id"], None)
         self.assertEqual(response["investigation_status"], "queued")
         self.assertEqual(response["run_number"], 1)
-        self.assertEqual(len(connection.calls), 5)
+        self.assertEqual(len(connection.calls), 6)
         self.assertIn("set_config('oauth.capability_hash'", connection.calls[0][0])
         self.assertEqual(connection.calls[1][0], "SELECT session_user")
-        self.assertIn("INSERT INTO private.oauth_investigation_runs", connection.calls[3][0])
-        event_json = json.loads(connection.calls[4][1][0])
+        self.assertIn("oauth_api_reject_guide_token", connection.calls[2][0])
+        self.assertIn("INSERT INTO private.oauth_investigation_runs", connection.calls[4][0])
+        event_json = json.loads(connection.calls[5][1][0])
         self.assertEqual(event_json["event_type"], "investigation.created")
         self.assertEqual(event_json["payload"], {})
         self.assertEqual(len(event_json), 14)
         self.assertEqual(event_json["producer"]["producer_type"], "deterministic_service")
         self.assertEqual(event_json["sequence_number"], 1)
 
-        investigation_params = connection.calls[2][1]
+        investigation_params = connection.calls[3][1]
         self.assertEqual(investigation_params[1], "Notion")
         self.assertEqual(json.loads(investigation_params[3]), {
             "scenario_description": "Connect Notion to CRM"
@@ -138,7 +139,7 @@ class Api1RepositoryTests(unittest.TestCase):
             self.body, "key-replay", WORKSPACE_TOKEN, package_version="0.1.0"
         )
         self.assertEqual(response, stored)
-        self.assertEqual(len(connection.calls), 4)
+        self.assertEqual(len(connection.calls), 5)
         self.assertNotIn("INSERT INTO private.oauth_investigation_runs", " ".join(
             call[0] for call in connection.calls
         ))
@@ -158,7 +159,7 @@ class Api1RepositoryTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(caught.exception.code, "idempotency_conflict")
-        self.assertEqual(len(connection.calls), 4)
+        self.assertEqual(len(connection.calls), 5)
 
     def test_conflict_row_hidden_by_rls_returns_idempotency_conflict(self):
         connection = FakeConnection(insert_row=None, existing_row=None)
