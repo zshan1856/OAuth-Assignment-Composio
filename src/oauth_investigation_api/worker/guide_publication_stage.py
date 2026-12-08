@@ -76,6 +76,11 @@ class GuidePublicationStage:
         except GuideValidationError as exc:
             return GuidePublicationExecution("blocked", reason=str(exc))
         except GuidePublicationError as exc:
+            if attempt is not None and attempt.get("existing_output") is None:
+                try:
+                    await asyncio.to_thread(self._persist_blocked, lease, attempt, str(exc))
+                except Exception:
+                    pass
             return GuidePublicationExecution("blocked", reason=str(exc))
         except Exception:
             if attempt is not None and attempt.get("existing_output") is None:
@@ -289,6 +294,7 @@ class GuidePublicationStage:
                 or str(live_validation.get("validated_stage7_run_id")) != str(stage7["stage_run_id"])
                 or str(live_stage8_input.get("stage7_run_id")) != str(stage7["stage_run_id"])
                 or live_stage8_input.get("stage7_attempt_number") != int(current[8])
+                or not live_stage7_input.get("input_snapshot_sha256")
                 or live_stage8_input.get("upstream_snapshot_sha256") != live_stage7_input.get("input_snapshot_sha256")
             ):
                 raise GuidePublicationError("publication_validation_snapshot_changed")
@@ -325,6 +331,10 @@ class GuidePublicationStage:
             if not isinstance(stored, (tuple, list)) or len(stored) != 1:
                 raise GuidePublicationError("published_guide_readback_failed")
             final_guide = _json_object(stored[0])
+            try:
+                final_guide = validate_guide_document(final_guide)
+            except Exception:
+                raise GuidePublicationError("published_guide_schema_invalid") from None
             output = {
                 "contract_version": OUTPUT_CONTRACT,
                 "publication_status": "published",
@@ -374,6 +384,53 @@ class GuidePublicationStage:
             if getattr(updated, "rowcount", 1) != 1:
                 raise GuidePublicationError("publication_stage_not_writable")
             return output
+
+
+    def _persist_blocked(
+        self, lease: WorkerLease, attempt: dict[str, Any], reason: str
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        with self.repository.fenced_transaction(lease) as connection:
+            row = connection.execute(
+                """
+                SELECT status FROM private.oauth_investigation_stage_runs
+                WHERE id=%s AND run_id=%s AND stage_name=%s FOR UPDATE
+                """,
+                (attempt["stage_run_id"], lease.run_id, STAGE_NAME),
+            ).fetchone()
+            if row is None or row[0] is not None:
+                raise GuidePublicationError("publication_stage_not_writable")
+            output = {
+                "contract_version": OUTPUT_CONTRACT,
+                "publication_status": "blocked",
+                "error_code": reason,
+            }
+            event = {
+                "event_id": str(uuid4()), "event_version": "1.0",
+                "event_type": "stage.blocked", "event_timestamp": _timestamp(now),
+                "run_id": str(lease.run_id), "trace_id": str(attempt["trace_id"]),
+                "stage_run_id": str(attempt["stage_run_id"]),
+                "parent_event_id": str(attempt["started_event_id"]), "sequence_number": 1,
+                "producer": {"producer_type": "deterministic_service",
+                             "producer_name": STAGE_NAME, "producer_version": "1.0"},
+                "payload": {
+                    "stage_name": STAGE_NAME, "attempt_number": attempt["attempt_number"],
+                    "stage_status": "blocked", "blocking_reason": reason,
+                    "description": "The guide is not eligible for publication.",
+                },
+                "artifact_refs": [], "error": None,
+                "metadata": {"idempotency_key": "stage-blocked:" + str(attempt["stage_run_id"])},
+            }
+            _append_event(connection, lease, event)
+            connection.execute(
+                """
+                UPDATE private.oauth_investigation_stage_runs
+                SET output_json=%s::jsonb,updated_at=clock_timestamp()
+                WHERE id=%s AND run_id=%s AND stage_name=%s
+                """,
+                (json.dumps(output, separators=(",", ":")), attempt["stage_run_id"],
+                 lease.run_id, STAGE_NAME),
+            )
 
     def _persist_failure(
         self, lease: WorkerLease, attempt: dict[str, Any], code: str
