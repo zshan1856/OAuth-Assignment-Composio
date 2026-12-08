@@ -23,6 +23,7 @@ from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
 from .safe_http import SourceFetchBudget, WorkerFetchError, fetch_https_url
 from .specialized_agent_contracts import (
+    build_agent_failure_assessment,
     validate_agent_envelope,
     validate_documentation_assessment,
 )
@@ -490,13 +491,12 @@ class DocumentationDiscoveryStage:
                     )
                     assessment["proposal"] = proposal.model_dump(mode="json")
                 output["agent_assessment"] = assessment
-            except Exception:
+            except Exception as exc:
                 # Discovery remains bounded and deterministic; a failed advisory
                 # assessment cannot trigger additional crawling or source trust.
-                output["agent_assessment"] = {
-                    "status": "unavailable",
-                    "limitations": ["documentation_discovery_agent_output_invalid_or_unavailable"],
-                }
+                output["agent_assessment"] = build_agent_failure_assessment(
+                    "documentation_discovery", exc
+                )
 
         await asyncio.to_thread(
             self._persist_result, lease, snapshot, stage_run_id, attempt_number,
