@@ -64,6 +64,7 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                 ).create_investigation(
                     InvestigationCreateRequest(application_input=submitted),
                     f"ci-api2-{uuid4()}",
+                    "A".repeat(43),
                     package_version="0.1.0",
                 )
                 fixtures.append((created["investigation_id"], created["run_id"]))
