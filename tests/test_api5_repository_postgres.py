@@ -103,7 +103,11 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
                 database_url,
                 connect=connect_as_api,
             )
-            first = repository.get_run_events(run_id, limit=2)
+            # API 1 created the initial event before these three API 5 fixtures.
+            # Start after it so the assertions cover only the synthetic page set.
+            first = repository.get_run_events(
+                run_id, after_sequence=current, limit=2
+            )
             self.assertEqual(len(first["events"]), 2)
             self.assertTrue(first["pagination"]["has_more"])
             self.assertEqual(
