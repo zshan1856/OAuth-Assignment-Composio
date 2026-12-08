@@ -316,6 +316,7 @@ class GuideCompositionStage:
                         or metadata.get("investigation_run_id") != str(lease.run_id)
                         or metadata.get("provider") != existing.get("provider")
                         or metadata.get("model") != existing.get("model")
+                        or metadata.get("generated_at") != existing.get("generated_at")
                     ):
                         raise GuideCompositionError("existing_stage_output_invalid")
                     return {"existing_output": {**existing, "guide_json": guide}}
