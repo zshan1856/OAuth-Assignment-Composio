@@ -120,7 +120,7 @@ class Api1Repository:
                     create_response_json, workspace_token_hash, guide_share_token_hash
                 )
                 VALUES (
-                    %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb
+                    %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, %s
                 )
                 ON CONFLICT (create_idempotency_key)
                   WHERE create_idempotency_key IS NOT NULL
