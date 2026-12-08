@@ -82,9 +82,103 @@ def _source_type(source: Any) -> str:
         "provider_configuration": "oauth_documentation",
         "application_registration": "developer_portal",
         "approval_and_verification": "approval_documentation",
+        "security_policy": "security_policy",
+        "pricing_documentation": "pricing_documentation",
         "api_reference": "api_reference",
     }
     return mapping.get(category, "other")
+
+
+def _evidence_coverage(snapshot: GuideCompositionInput) -> str:
+    """Derive coverage from Stage 4's persisted per-category coverage map."""
+    stage = next(item for item in snapshot.stages if item.stage_name == "evidence_extraction")
+    coverage = stage.output_json.get("coverage")
+    if not isinstance(coverage, dict) or not coverage:
+        return "unknown"
+    statuses = [
+        item.get("status") for item in coverage.values()
+        if isinstance(item, dict) and isinstance(item.get("status"), str)
+    ]
+    if len(statuses) != len(coverage):
+        return "unknown"
+    if all(status == "found" for status in statuses):
+        return "complete"
+    if any(status in {"found", "inferred", "unverified", "conflicting"} for status in statuses):
+        return "partial"
+    if all(status == "missing" for status in statuses):
+        return "limited"
+    return "unknown"
+
+
+def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, Any]]:
+    """Carry forward upstream limitations even if the narrative model omits them."""
+    result: list[dict[str, Any]] = []
+    for stage in snapshot.stages:
+        raw = stage.output_json.get("limitations", [])
+        if stage.stage_name == "managed_oauth_lookup":
+            raw = [*raw, *map_managed_oauth(stage).get("limitations", [])] if isinstance(raw, list) else map_managed_oauth(stage).get("limitations", [])
+        if not isinstance(raw, list):
+            continue
+        for index, item in enumerate(raw, start=1):
+            if not isinstance(item, str) or not item.strip():
+                continue
+            description = " ".join(item.split())
+            lowered = description.casefold()
+            if "conflict" in lowered or "contradict" in lowered:
+                category = "source_conflict"
+            elif "approval" in lowered or "review" in lowered:
+                category = "approval_uncertainty"
+            elif stage.stage_name == "managed_oauth_lookup":
+                category = "provider_policy_uncertainty"
+            elif stage.stage_name in {"test_planning", "browser_execution"}:
+                category = "testing_gap"
+            elif stage.stage_name in {"documentation_discovery", "evidence_extraction"}:
+                category = "documentation_gap"
+            else:
+                category = "other"
+            severity = "high" if any(word in lowered for word in ("failed", "blocked", "conflict", "unavailable")) else (
+                "medium" if any(word in lowered for word in ("partial", "missing", "truncated", "unknown")) else "low"
+            )
+            next_action = (
+                "Resolve the conflicting official statements before relying on this requirement."
+                if category == "source_conflict" else
+                "Confirm the current approval requirements with the provider."
+                if category == "approval_uncertainty" else
+                "Confirm managed OAuth availability and provider-side setup requirements."
+                if category == "provider_policy_uncertainty" else
+                "Complete the remaining read-only or human-owned verification steps."
+                if category == "testing_gap" else
+                "Locate or review authoritative documentation for this requirement."
+                if category == "documentation_gap" else
+                "Review this limitation before proceeding."
+            )
+            result.append({
+                "limitation_key": f"{stage.stage_name}-{index}",
+                "category": category,
+                "description": description,
+                "severity": severity,
+                "related_claim_keys": [],
+                "recommended_next_action": next_action,
+            })
+    return result
+
+
+def _merge_mandatory_limitations(
+    draft: dict[str, Any], snapshot: GuideCompositionInput
+) -> dict[str, Any]:
+    merged = dict(draft)
+    current = list(merged.get("limitations", []))
+    known = {
+        " ".join(str(item.get("description", "")).split()).casefold()
+        for item in current if isinstance(item, dict)
+    }
+    for item in _mandatory_limitations(snapshot):
+        key = item["description"].casefold()
+        if key not in known:
+            current.append(item)
+            known.add(key)
+    merged["limitations"] = current
+    return merged
 
 
 def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> dict[str, Any]:
@@ -97,7 +191,7 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
     for claim in snapshot.claims:
         refs = [ref for ref in claim.source_refs if str(ref.source_id) in source_keys]
         conflicts = [
-            str(other.id) for other in snapshot.claims
+            (other.claim_key or str(other.id)) for other in snapshot.claims
             if claim.contradiction_group and other.id != claim.id
             and other.contradiction_group == claim.contradiction_group
         ]
@@ -203,10 +297,7 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
     else:
         overall = "not_started"
 
-    usable_claims = [claim for claim in snapshot.claims if claim.verification == "verified"]
-    coverage = "complete" if usable_claims and sources else (
-        "partial" if snapshot.claims or sources else "unknown"
-    )
+    coverage = _evidence_coverage(snapshot)
     backend_fields = {
         "schema_version": "1.0",
         "application": {
@@ -331,13 +422,13 @@ async def compose_guide(
         raise GuideCompositionError("composer_output_too_large")
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
+        draft = _merge_mandatory_limitations(draft, snapshot)
         guide = assemble_guide_document(draft, backend_fields)
     except Exception:
         raise GuideCompositionError("guide_validation_failed") from None
-    review_required = any(stage.status in {"needs_review", "blocked"} for stage in snapshot.stages) or managed_auth["lookup_status"] in {"partial", "error"}
     return {
         "contract_version": OUTPUT_CONTRACT,
-        "composition_status": "needs_review" if review_required else "completed",
+        "composition_status": "completed",
         "guide_json": guide,
         "generation": {
             "provider": getattr(composer, "provider_name", "injected_composer"),
