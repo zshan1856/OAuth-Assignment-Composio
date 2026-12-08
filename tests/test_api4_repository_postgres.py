@@ -33,6 +33,7 @@ class Api4RepositoryPostgresTests(unittest.TestCase):
                 application_input=f"Synthetic API 4 fixture {uuid4()}",
             ),
             f"ci-api4-{uuid4()}",
+            "A".repeat(43),
             package_version="0.1.0",
         )
         investigation_id = created["investigation_id"]
