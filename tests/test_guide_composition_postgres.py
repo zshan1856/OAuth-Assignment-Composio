@@ -16,11 +16,9 @@ from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from test_guide_composition_models import SCHEMA_PATH, example_from_schema
 
 
-def valid_guide(run_id, provider="integration_test", model="deterministic_fixture"):
+def valid_guide(run_id):
     guide = example_from_schema(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
     guide["metadata"]["investigation_run_id"] = str(run_id)
-    guide["metadata"]["provider"] = provider
-    guide["metadata"]["model"] = model
     return guide
 
 
@@ -71,9 +69,12 @@ class GuideCompositionPostgresTests(unittest.TestCase):
         output = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "provider": guide["metadata"]["provider"],
-            "model": guide["metadata"]["model"],
-            "generated_at": guide["metadata"]["generated_at"],
+            "generation": {
+                "provider": "integration_test",
+                "model": "deterministic_fixture",
+                "structured_output": "composer_only_schema",
+                "schema_version": "oauth-guide-1.0",
+            },
             "guide_json": guide,
         }
         persist_stage7_draft(
