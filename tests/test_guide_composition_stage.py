@@ -13,6 +13,7 @@ from oauth_investigation_api.worker.guide_composition import (
 )
 from oauth_investigation_api.worker.guide_composition_stage import (
     GuideCompositionStage,
+    INPUT_CONTRACT,
     OUTPUT_CONTRACT,
 )
 from oauth_investigation_api.worker.lease import WorkerLease, WorkerLeaseRepository
@@ -124,7 +125,10 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         started_at = datetime.now(timezone.utc)
         repository = FakeRepository(
             FakeConnection(
-                latest=(stage_run_id, 2, None, None, started_at),
+                latest=(
+                    stage_run_id, 2, None, None, started_at,
+                    {"contract_version": INPUT_CONTRACT, "upstream_stages": []},
+                ),
                 started_event=(started_event_id, trace_id),
             )
         )
@@ -144,6 +148,45 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempt["started_event_id"], started_event_id)
         self.assertEqual(attempt["trace_id"], trace_id)
         self.assertEqual(attempt["started_at"], started_at)
+
+    async def test_resumed_attempt_blocks_if_upstream_snapshot_changed(self):
+        current_lease = lease()
+        stage_run_id = uuid4()
+        started_event_id = uuid4()
+        trace_id = uuid4()
+        started_at = datetime.now(timezone.utc)
+        active_input = {
+            "contract_version": INPUT_CONTRACT,
+            "upstream_stages": [{
+                "stage_name": "application_resolution",
+                "stage_run_id": str(uuid4()),
+                "attempt_number": 1,
+                "status": "completed",
+            }],
+        }
+        repository = FakeRepository(
+            FakeConnection(
+                latest=(stage_run_id, 2, None, None, started_at, active_input),
+                started_event=(started_event_id, trace_id),
+            )
+        )
+        stage = GuideCompositionStage(
+            repository,
+            composer=lambda _context, _schema: None,
+        )
+
+        with (
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+                return_value=snapshot(),
+            ),
+            patch.object(stage, "_persist_terminal") as persist_terminal,
+        ):
+            result = await stage.execute(current_lease)
+
+        self.assertEqual(result.status, "blocked")
+        self.assertEqual(result.reason, "upstream_snapshot_changed")
+        self.assertEqual(persist_terminal.call_args.args[6], "blocked")
 
     async def test_reuses_a_previously_completed_stage_without_regeneration(self):
         current_lease = lease()
