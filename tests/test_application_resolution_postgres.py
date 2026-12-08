@@ -18,6 +18,8 @@ from psycopg.conninfo import make_conninfo
 from oauth_investigation_api.worker.application_resolution import VerifiedApplicationIdentity
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+from oauth_investigation_api.worker.config import WorkerSettings
+from oauth_investigation_api.worker.main import build_production_consumer
 from oauth_investigation_api.worker.managed_oauth_lookup import ComposioManagedOAuthClient
 from test_guide_composition import draft
 from oauth_investigation_api.worker.orchestrator import (
@@ -464,8 +466,6 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             },
         }
         investigation_id, run_id = self.create_run(candidate=candidate)
-        repository, lease = self.claim(run_id)
-
         class FakeComposioDirectoryFetcher:
             async def __call__(self, url, *, api_key):
                 if "/toolkits?" in url:
@@ -517,20 +517,25 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "synthetic-ci-key",
             fetcher=FakeComposioDirectoryFetcher(),
         )
-        orchestrator = build_investigation_orchestrator(
-            repository,
-            fetcher=FakeDocumentationFetcher(),
+        worker_settings = WorkerSettings(
+            database_url=self.worker_database_url,
+            worker_id=f"ci-nine-stage-e2e-{uuid4().hex[:12]}",
+            lease_duration_seconds=3600,
+            poll_interval_seconds=0.2,
+            renewal_interval_seconds=10.0,
+            renewal_timeout_seconds=3.0,
             composio_api_key="synthetic-ci-key",
+        )
+        consumer = build_production_consumer(
+            worker_settings,
+            fetcher=FakeDocumentationFetcher(),
             composio_client=composio_client,
             evidence_client=FakeEvidenceExtractor(),
             browser_executor_factory=FakeBrowserExecutor,
             guide_composer=synthetic_guide_composer,
-            guide_publication_enabled=True,
         )
 
-        result = await orchestrator.run(lease)
-        self.assertEqual(result.status, "completed")
-        self.assertEqual(result.completed_stages, STAGE_ORDER)
+        self.assertTrue(await consumer.run_once())
 
         expected_contracts = {
             "application_resolution": "application_resolution.output.v1",
