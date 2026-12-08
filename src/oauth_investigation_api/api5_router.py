@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .api5_projection import EventProjectionError, PublicEventHistory
 from .api5_repository import Api5Repository, RunNotFoundError
+from .capabilities import workspace_capability
 from .errors import ApiError, INTERNAL_ERROR, SERVICE_UNAVAILABLE, VALIDATION_ERROR
 
 router = APIRouter()
@@ -45,6 +46,7 @@ async def get_run_events(
         raise _api_error(SERVICE_UNAVAILABLE)
 
     repository = Api5Repository(
+        capability_hash=workspace_capability(request),
         settings.database_url,
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=max(settings.database_statement_timeout_ms, 5_000),
