@@ -1,7 +1,7 @@
 """Single-active-run worker loop with injected, lease-supervised operations.
 
-The runtime is intentionally generic. The executable currently registers only a
-controlled smoke operation; production stage handlers are not yet available.
+The runtime remains a generic lease-supervised loop. The executable selects
+either the controlled smoke operation or the configured production queue consumer.
 """
 from __future__ import annotations
 
