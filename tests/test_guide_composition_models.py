@@ -19,6 +19,13 @@ from oauth_investigation_api.worker.guide_composition_models import (
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "docs" / "schemas" / "oauth-guide-1.0.schema.json"
+PACKAGE_SCHEMA_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "src"
+    / "oauth_investigation_api"
+    / "schemas"
+    / "oauth-guide-1.0.schema.json"
+)
 
 
 def example_from_schema(schema):
@@ -63,6 +70,12 @@ class GuideCompositionModelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         cls.valid_document = example_from_schema(cls.schema)
+
+    def test_packaged_schema_matches_the_documented_frozen_schema(self):
+        self.assertEqual(
+            PACKAGE_SCHEMA_PATH.read_bytes(),
+            SCHEMA_PATH.read_bytes(),
+        )
 
     def test_model_has_exact_frozen_root_contract(self):
         self.assertEqual(set(GuideDocument.model_fields), set(self.schema["properties"]))
