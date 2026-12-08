@@ -1,10 +1,11 @@
+import logging
 import os
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from oauth_investigation_api.app import create_app
+from oauth_investigation_api.app import create_app, logger
 
 
 INVESTIGATION = "d4f5e0d2-79bb-4c4b-8a66-18e8c2f5b10a"
@@ -47,6 +48,14 @@ class CapabilityRouteTests(unittest.TestCase):
                 self.assertEqual(set(response.json()["error"]), {
                     "code", "message", "details", "retryable", "request_id",
                 })
+
+    def test_bearer_credentials_are_redacted_from_api_logs(self):
+        secret = "A" * 43
+        with self.assertLogs(logger, level="WARNING") as captured:
+            logger.warning("request header Authorization: Bearer %s", secret)
+        rendered = "\\n".join(captured.output)
+        self.assertNotIn(secret, rendered)
+        self.assertIn("[REDACTED]", rendered)
 
     def test_health_remains_public(self):
         response = self.client.get("/api/v1/health")
