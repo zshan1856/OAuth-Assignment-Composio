@@ -56,7 +56,7 @@ class Api10Repository:
                  statement_timeout_ms: int = 5_000, transaction_timeout_ms: int = 10_000,
                  capability_hash: bytes):
         self.database_url = database_url
-        if len(capability_hash) != 32:
+        if capability_hash is not None and len(capability_hash) != 32:
             raise ValueError("Workspace capability hash must be 32 bytes.")
         self.capability_hash = capability_hash
         self.connect = connect
@@ -72,7 +72,8 @@ class Api10Repository:
         try:
             with self.connect(self.database_url, connect_timeout=self.connect_timeout_seconds,
                               options=self.options) as conn:
-                set_capability_context(conn, self.capability_hash, "workspace")
+                if self.capability_hash is not None:
+                    set_capability_context(conn, self.capability_hash, "workspace")
                 if conn.execute("SELECT session_user").fetchone() != ("oauth_api",):
                     raise Api10ForbiddenError()
                 if not conn.execute(
