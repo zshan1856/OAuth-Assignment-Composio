@@ -54,7 +54,7 @@ class Api10Repository:
     def __init__(self, database_url: str, *, connect: Callable[..., Any] = psycopg.connect,
                  connect_timeout_seconds: int = 3, lock_timeout_ms: int = 2_000,
                  statement_timeout_ms: int = 5_000, transaction_timeout_ms: int = 10_000,
-                 capability_hash: bytes):
+                 capability_hash: bytes | None = None):
         self.database_url = database_url
         if capability_hash is not None and len(capability_hash) != 32:
             raise ValueError("Workspace capability hash must be 32 bytes.")
