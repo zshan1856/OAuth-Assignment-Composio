@@ -41,22 +41,42 @@ _VERSION_PATTERN = re.compile(
 logger = logging.getLogger("oauth_investigation_api")
 
 
-class _BearerTokenRedactionFilter(logging.Filter):
-    """Redact bearer credentials before records reach configured log handlers."""
+_BEARER_CREDENTIAL = re.compile(
+    r"(?i)(authorization\\s*[:=]\\s*bearer\\s+|bearer\\s+)([A-Za-z0-9_-]{43})"
+)
 
-    _BEARER = re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+|bearer\s+)([A-Za-z0-9_-]{43})")
 
-    def filter(self, record: logging.LogRecord) -> bool:
+def _redact_bearer_text(value: str) -> str:
+    """Remove canonical 256-bit bearer values from rendered log text."""
+    return _BEARER_CREDENTIAL.sub(r"\\1[REDACTED]", value)
+
+
+def _install_process_log_redaction() -> None:
+    """Sanitize records globally before any logger or handler can emit them.
+
+    This covers Python LogRecords from the API, Uvicorn and libraries in this
+    process. It cannot control Railway platform logs, external collectors, or
+    telemetry agents that capture request headers outside Python logging.
+    """
+    current_factory = logging.getLogRecordFactory()
+    if getattr(current_factory, "_oauth_bearer_redaction", False):
+        return
+
+    def redacting_factory(*args, **kwargs):
+        record = current_factory(*args, **kwargs)
         try:
             rendered = record.getMessage()
         except Exception:
             rendered = "[unrenderable log message]"
-        record.msg = self._BEARER.sub(r"\1[REDACTED]", rendered)
+        record.msg = _redact_bearer_text(rendered)
         record.args = ()
-        return True
+        return record
+
+    redacting_factory._oauth_bearer_redaction = True
+    logging.setLogRecordFactory(redacting_factory)
 
 
-logger.addFilter(_BearerTokenRedactionFilter())
+_install_process_log_redaction()
 
 
 def installed_package_version() -> str:
