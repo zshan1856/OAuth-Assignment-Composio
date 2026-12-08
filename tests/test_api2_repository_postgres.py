@@ -3,7 +3,7 @@
 import os
 import unittest
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 
@@ -43,11 +43,18 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                         canonical_domain, website_url, developer_url,
                         composio_toolkit_slug
                     )
-                    VALUES (%s, 'Acme_100% OAuth', 'acme_100% oauth', %s,
-                            'acme-100.example.test', 'https://acme-100.example.test',
-                            'https://developers.acme-100.example.test', 'acme_100')
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (application_id, f"ci-api2:{application_id}"),
+                    (
+                        application_id,
+                        "Acme_100% OAuth",
+                        "acme_100% oauth",
+                        f"ci-api2:{application_id}",
+                        "acme-100.example.test",
+                        "https://acme-100.example.test",
+                        "https://developers.acme-100.example.test",
+                        "acme_100",
+                    ),
                 )
 
             for submitted in ("Acme_100% API2", "AcmeX100x API2", "Other API2"):
@@ -119,19 +126,20 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                 str(guide_id),
             )
 
-            completed = repository.list_investigations(status="completed")
+            completed = repository.list_investigations(status="completed", query="API2")
             self.assertEqual(
                 [item["investigation_id"] for item in completed["items"]],
                 [fixtures[0][0]],
             )
 
-            first_page = repository.list_investigations(limit=1)
+            first_page = repository.list_investigations(limit=1, query="API2")
             self.assertEqual(len(first_page["items"]), 1)
             self.assertTrue(first_page["pagination"]["has_more"])
             self.assertIsNotNone(first_page["pagination"]["next_cursor"])
 
             second_page = repository.list_investigations(
                 limit=1,
+                query="API2",
                 cursor=first_page["pagination"]["next_cursor"],
             )
             self.assertEqual(len(second_page["items"]), 1)
@@ -139,6 +147,7 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
 
             third_page = repository.list_investigations(
                 limit=1,
+                query="API2",
                 cursor=second_page["pagination"]["next_cursor"],
             )
             self.assertEqual(len(third_page["items"]), 1)
