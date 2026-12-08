@@ -117,6 +117,21 @@ def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, An
     result: list[dict[str, Any]] = []
     for stage in snapshot.stages:
         raw = stage.output_json.get("limitations", [])
+        raw = list(raw) if isinstance(raw, list) else []
+        assessment = stage.output_json.get("agent_assessment")
+        if isinstance(assessment, dict):
+            agent_status = assessment.get("status")
+            agent_name = stage.stage_name
+            if agent_status in {
+                "refused", "not_configured", "unavailable", "rate_limited",
+                "incomplete", "invalid",
+            }:
+                failure_code = assessment.get("failure_code")
+                detail = f" ({failure_code})" if isinstance(failure_code, str) and failure_code else ""
+                raw.append(f"{agent_name} specialist agent {agent_status}{detail}.")
+            agent_limitations = assessment.get("limitations", [])
+            if isinstance(agent_limitations, list):
+                raw.extend(agent_limitations)
         if stage.stage_name == "managed_oauth_lookup":
             raw = [*raw, *map_managed_oauth(stage).get("limitations", [])] if isinstance(raw, list) else map_managed_oauth(stage).get("limitations", [])
         if not isinstance(raw, list):
