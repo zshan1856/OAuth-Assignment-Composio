@@ -56,6 +56,10 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Build dedicated worker Docker image
         run: docker build --file Dockerfile.worker --tag oauth-assignment-worker:ci .
+      - name: Build dedicated API Docker image
+        run: docker build --file Dockerfile.api --tag oauth-assignment-api:ci .
+      - name: Validate disabled worker idle startup and shutdown
+        run: bash tests/concurrency/worker_idle_process_smoke.sh
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
