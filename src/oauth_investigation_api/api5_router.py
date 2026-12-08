@@ -6,7 +6,7 @@ import psycopg
 from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 
-from .api5_projection import EventProjectionError
+from .api5_projection import EventProjectionError, PublicEventHistory
 from .api5_repository import Api5Repository, RunNotFoundError
 from .errors import ApiError, INTERNAL_ERROR, SERVICE_UNAVAILABLE, VALIDATION_ERROR
 
@@ -23,7 +23,7 @@ def _api_error(template: ApiError) -> ApiError:
     )
 
 
-@router.get("/api/v1/runs/{run_id}/events")
+@router.get("/api/v1/runs/{run_id}/events", response_model=PublicEventHistory)
 async def get_run_events(
     run_id: UUID,
     request: Request,
