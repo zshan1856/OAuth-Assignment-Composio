@@ -54,15 +54,22 @@ class GuidePublicationPostgresTests(unittest.TestCase):
         lease = repository.claim_next()
         self.assertIsNotNone(lease)
         self.assertEqual(lease.run_id, run_id)
+        with self.admin_connection() as connection:
+            persisted_application_id = connection.execute(
+                "SELECT application_id FROM private.oauth_investigations WHERE id=%s",
+                (investigation_id,),
+            ).fetchone()[0]
+        self.assertEqual(application_id, persisted_application_id)
         snapshot = snapshot_for_run(lease.run_id, lease.investigation_id)
         snapshot = snapshot.model_copy(update={
-            "application": snapshot.application.model_copy(update={"application_id": application_id})
+            "application": snapshot.application.model_copy(update={"application_id": persisted_application_id})
         })
 
         async def composer(_context, _schema):
             return draft()
 
         stage7_output = asyncio.run(compose_guide(snapshot, composer))
+        self.assertEqual(stage7_output["guide_json"]["application"]["id"], str(persisted_application_id))
         stage7 = GuideCompositionStage(repository, composer=composer)
         stage7_attempt = stage7._begin_stage(lease, snapshot)
         persist_stage7_draft(
