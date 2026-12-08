@@ -19,6 +19,11 @@ OFFICIAL_EVIDENCE_TYPES = frozenset(
         "official_corporate_or_legal_page",
     }
 )
+_EVIDENCE_PRECEDENCE = {
+    "official_website": 1,
+    "official_developer_documentation": 2,
+    "official_corporate_or_legal_page": 3,
+}
 VERIFIED_DOMAIN_RELATIONSHIPS = frozenset(
     {
         "official_product_domain",
@@ -94,45 +99,28 @@ def _is_verified_official_domain_evidence(item: IdentityEvidence) -> bool:
     )
 
 
+def _normalized_evidence_domain(item: IdentityEvidence) -> str:
+    return normalize_canonical_domain(item.observed_value)
+
+
 def resolve_official_domain(
     evidence: Iterable[IdentityEvidence],
 ) -> DomainResolution:
-    """Resolve one canonical domain only from verified official product evidence.
+    """Resolve a domain using the approved evidence precedence.
 
-    Names, submitted URLs, aliases, Composio mappings and LLM hypotheses are
-    deliberately ignored as independent proof. More than one verified official
-    product domain is a conflict and must be sent to human review.
+    Verified official website evidence outranks official developer
+    documentation, which outranks official corporate/legal evidence. Conflicts
+    within the highest available evidence tier require review; lower-ranked
+    evidence cannot override a higher-ranked decision. A www hostname is
+    collapsed only when a separate verified official_canonical_host record
+    explicitly establishes its non-www target.
     """
-    verified_domains: set[str] = set()
-    malformed_official_evidence = False
-
+    verified: list[tuple[int, IdentityEvidence]] = []
     for item in evidence:
-        if not _is_verified_official_domain_evidence(item):
-            continue
-        try:
-            domain = normalize_dns_hostname(item.observed_value)
-        except ValueError:
-            malformed_official_evidence = True
-            continue
-        verified_domains.add(domain)
+        if _is_verified_official_domain_evidence(item):
+            verified.append((_EVIDENCE_PRECEDENCE[item.evidence_type], item))
 
-    if len(verified_domains) > 1:
-        return DomainResolution(
-            status="needs_review",
-            canonical_domain=None,
-            identity_key=None,
-            reason="conflicting_identity_evidence",
-        )
-
-    if malformed_official_evidence:
-        return DomainResolution(
-            status="needs_review",
-            canonical_domain=None,
-            identity_key=None,
-            reason="conflicting_identity_evidence",
-        )
-
-    if not verified_domains:
+    if not verified:
         return DomainResolution(
             status="needs_review",
             canonical_domain=None,
@@ -140,7 +128,56 @@ def resolve_official_domain(
             reason="insufficient_identity_evidence",
         )
 
-    domain = next(iter(verified_domains))
+    # A verified canonical-host relationship can prove that www is an alias.
+    # It does not authorize collapsing arbitrary subdomains.
+    canonical_hosts: set[str] = set()
+    for _, item in verified:
+        if item.relationship != "official_canonical_host":
+            continue
+        try:
+            canonical_hosts.add(normalize_canonical_domain(item.observed_value))
+        except ValueError:
+            continue
+
+    by_precedence: dict[int, list[tuple[IdentityEvidence, str]]] = {}
+    malformed_by_precedence: set[int] = set()
+    for rank, item in verified:
+        try:
+            domain = _normalized_evidence_domain(item)
+            if domain.startswith("www."):
+                alias_target = domain.removeprefix("www.")
+                if alias_target in canonical_hosts:
+                    domain = normalize_canonical_domain(
+                        domain,
+                        verified_www_alias_target=alias_target,
+                    )
+            by_precedence.setdefault(rank, []).append((item, domain))
+        except ValueError:
+            malformed_by_precedence.add(rank)
+
+    highest_rank = min(
+        set(by_precedence) | malformed_by_precedence
+    )
+    if highest_rank in malformed_by_precedence:
+        return DomainResolution(
+            status="needs_review",
+            canonical_domain=None,
+            identity_key=None,
+            reason="conflicting_identity_evidence",
+        )
+
+    highest_domains = {
+        domain for _, domain in by_precedence.get(highest_rank, [])
+    }
+    if len(highest_domains) != 1:
+        return DomainResolution(
+            status="needs_review",
+            canonical_domain=None,
+            identity_key=None,
+            reason="conflicting_identity_evidence",
+        )
+
+    domain = next(iter(highest_domains))
     return DomainResolution(
         status="resolved",
         canonical_domain=domain,
