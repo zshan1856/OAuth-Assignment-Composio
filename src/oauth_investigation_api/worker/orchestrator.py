@@ -19,6 +19,7 @@ from .managed_oauth_lookup import ComposioManagedOAuthLookupStage
 from .evidence_extraction import EvidenceExtractionStage
 from .test_planning import TestPlanningStage
 from .browser_execution import BrowserExecutionStage
+from .guide_composition_stage import GuideCompositionStage
 from .lease import WorkerLease
 
 
@@ -166,6 +167,19 @@ class BrowserExecutionHandler:
         )
 
 
+class GuideCompositionHandler:
+    """Adapt the Stage 7 draft outcome to the frozen pipeline handler contract."""
+
+    def __init__(self, stage: GuideCompositionStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("A GuideCompositionStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        result = await self._stage.execute(lease)
+        return StageExecutionResult(status=result.status, detail=result)
+
+
 class InvestigationOrchestrator:
     """Execute the nine frozen stages sequentially under one claimed run lease.
 
@@ -257,6 +271,7 @@ def build_investigation_orchestrator(
     fetcher: Callable[..., Any] | None = None,
     composio_api_key: str | None = None,
     evidence_client: Any | None = None,
+    guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved Stage 1 implementation.
 
@@ -292,11 +307,18 @@ def build_investigation_orchestrator(
         "test_planning": TestPlanningHandler(test_planning_stage),
         "browser_execution": BrowserExecutionHandler(browser_execution_stage),
     }
+    if guide_composer is not None:
+        handlers["guide_composition"] = GuideCompositionHandler(
+            GuideCompositionStage(repository, composer=guide_composer)
+        )
     if later_stage_handlers:
-        reserved = set(later_stage_handlers) & {
+        reserved_names = {
             "application_resolution", "documentation_discovery", "managed_oauth_lookup",
             "evidence_extraction", "test_planning", "browser_execution"
         }
+        if guide_composer is not None:
+            reserved_names.add("guide_composition")
+        reserved = set(later_stage_handlers) & reserved_names
         if reserved:
             raise ValueError(
                 "Canonical stage handlers cannot be overridden: "
