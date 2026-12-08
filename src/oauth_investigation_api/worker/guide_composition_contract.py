@@ -138,7 +138,6 @@ class GuideCompositionInput(ContractModel):
         unusable = [
             stage.stage_name for stage in self.stages
             if stage.status != "completed"
-            and not (stage.stage_name == "managed_oauth_lookup" and stage.status == "failed")
         ]
         if unusable:
             raise ValueError("upstream stages are not usable: " + ", ".join(sorted(unusable)))
