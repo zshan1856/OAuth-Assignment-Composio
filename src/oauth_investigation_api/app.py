@@ -131,7 +131,7 @@ def create_app() -> FastAPI:
         # This keeps missing or malformed capabilities consistently at HTTP 401,
         # including requests whose JSON body is independently invalid.
         path = request.url.path
-        if path.startswith("/api/v1/") and path != "/api/v1/health":
+        if request.method != "OPTIONS" and path.startswith("/api/v1/") and path != "/api/v1/health":
             guide_path = (
                 path.endswith("/guide")
                 or path.endswith("/guide-versions")
