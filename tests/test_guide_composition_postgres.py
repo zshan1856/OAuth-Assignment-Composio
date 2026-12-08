@@ -44,6 +44,13 @@ class GuideCompositionPostgresTests(unittest.TestCase):
     def test_stage7_draft_and_terminal_lifecycle_are_persisted_atomically(self):
         fixture = planning_fixture.TestPlanningPostgresTests()
         _investigation_id, run_id, _application_id = fixture.create_run()
+        # Make this fixture the oldest eligible row so claim_next cannot take a
+        # queued run left by another integration test.
+        with self.admin_connection() as connection:
+            connection.execute(
+                "UPDATE private.oauth_investigation_runs SET available_at='1800-01-01T00:00:00Z' WHERE id=%s",
+                (run_id,),
+            )
         repository = WorkerLeaseRepository(
             self.worker_database_url,
             f"ci-test-guide-composition-{uuid4().hex[:10]}",
