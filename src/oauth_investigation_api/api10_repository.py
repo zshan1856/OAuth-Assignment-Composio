@@ -232,6 +232,8 @@ class Api10Repository:
         except (InvestigationNotFoundError, RunNotResumableError, ActiveRunExistsError,
                 IdempotencyConflictError, Api10ForbiddenError):
             raise
+        except psycopg.OperationalError:
+            raise Api10UnavailableError() from None
         except psycopg.Error as exc:
             if exc.sqlstate == "42501":
                 raise Api10ForbiddenError() from None
