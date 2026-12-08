@@ -24,8 +24,8 @@ class FakeRepository:
         }
         self.calls = []
 
-    def create_investigation(self, body, idempotency_key, *, package_version):
-        self.calls.append((body, idempotency_key, package_version))
+    def create_investigation(self, body, idempotency_key, workspace_token, *, package_version):
+        self.calls.append((body, idempotency_key, workspace_token, package_version))
         return self.response
 
 
@@ -43,6 +43,7 @@ class Api1RouteIntegrationTests(unittest.TestCase):
         self.app.dependency_overrides = {}
         self.client_context = TestClient(self.app)
         self.client = self.client_context.__enter__()
+        self.client.headers.update({"Authorization": "Bearer " + "A" * 43})
         self.addCleanup(self.client_context.__exit__, None, None, None)
 
     def test_application_name_does_not_trigger_dns_preflight(self):
@@ -68,6 +69,7 @@ class Api1RouteIntegrationTests(unittest.TestCase):
         })
         dns.assert_not_awaited()
         self.assertEqual(self.repo.calls[0][1], "request-001")
+        self.assertEqual(self.repo.calls[0][2], "A" * 43)
 
     def test_explicit_https_url_runs_dns_preflight_before_repository(self):
         async def successful_preflight(hostname):
