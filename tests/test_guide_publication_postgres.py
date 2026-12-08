@@ -60,7 +60,7 @@ class GuidePublicationPostgresTests(unittest.TestCase):
             return draft()
 
         stage7_output = asyncio.run(compose_guide(snapshot, composer))
-        stage7 = GuideCompositionStage(repository)
+        stage7 = GuideCompositionStage(repository, composer=composer)
         stage7_attempt = stage7._begin_stage(lease, snapshot)
         persist_stage7_draft(
             repository, lease,
