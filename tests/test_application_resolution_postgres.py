@@ -304,6 +304,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.started",
                 "source.discovered",
                 "source.retrieved",
+                "source.discovered",
+                "source.retrieved",
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
@@ -406,6 +408,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             later_stage_handlers=completed_later_stage_handlers(),
             identity_verifier=lambda context: identity,
             fetcher=FakeDocumentationFetcher(),
+            evidence_client=FakeEvidenceExtractor(),
         )
 
         result = await orchestrator.run(lease)
