@@ -96,11 +96,72 @@ USING (
     current_setting('oauth.capability_scope', true)='guide'
     AND stage_name='guide_validation' AND status='completed'
     AND EXISTS (
-      SELECT 1 FROM private.oauth_investigation_runs r
-      JOIN private.oauth_investigations i ON i.id=r.investigation_id
-      WHERE r.id=oauth_investigation_stage_runs.run_id
+      SELECT 1 FROM private.oauth_guide_versions g
+      JOIN private.oauth_investigations i ON i.id=g.investigation_id
+      WHERE g.source_run_id=oauth_investigation_stage_runs.run_id
         AND i.guide_share_token_hash =
-          CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
+          CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}
+  )
+);
+
+CREATE POLICY oauth_events_api_capability_read
+ON private.oauth_investigation_events FOR SELECT TO oauth_api
+USING (EXISTS (
+  SELECT 1 FROM private.oauth_investigation_runs r
+  JOIN private.oauth_investigations i ON i.id=r.investigation_id
+  WHERE r.id=oauth_investigation_events.run_id
+));
+
+CREATE POLICY oauth_sources_api_capability_read
+ON private.oauth_guide_sources FOR SELECT TO oauth_api
+USING (EXISTS (
+  SELECT 1 FROM private.oauth_investigations i
+  WHERE i.id=oauth_guide_sources.investigation_id
+));
+
+CREATE POLICY oauth_evidence_api_capability_read
+ON private.oauth_evidence_claims FOR SELECT TO oauth_api
+USING (EXISTS (
+  SELECT 1 FROM private.oauth_investigations i
+  WHERE i.id=oauth_evidence_claims.investigation_id
+));
+
+CREATE POLICY oauth_tests_api_capability_read
+ON private.oauth_test_runs FOR SELECT TO oauth_api
+USING (EXISTS (
+  SELECT 1 FROM private.oauth_investigations i
+  WHERE i.id=oauth_test_runs.investigation_id
+));
+
+CREATE POLICY oauth_guides_api_capability_read
+ON private.oauth_guide_versions FOR SELECT TO oauth_api
+USING (
+  EXISTS (
+    SELECT 1 FROM private.oauth_investigations i
+    WHERE i.id=oauth_guide_versions.investigation_id
+  )
+  OR EXISTS (
+    SELECT 1 FROM private.oauth_investigations i
+    WHERE i.id=oauth_guide_versions.investigation_id
+      AND current_setting('oauth.capability_scope', true)='guide'
+      AND i.guide_share_token_hash =
+        CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
+          THEN decode(current_setting('oauth.capability_hash', true),'hex') END
+  )
+);
+
+-- API 1 inserts the two server-computed hashes. No SELECT privilege is granted
+-- for either hash, and no browser token is stored in JSON or event data.
+GRANT INSERT (workspace_token_hash, guide_share_token_hash)
+  ON private.oauth_investigations TO oauth_api;
+
+-- The review-state view previously ran with owner privileges and could bypass
+-- the base-table RLS policy. Force invoker semantics for the API caller.
+ALTER VIEW private.oauth_investigation_run_review_state
+  SET (security_invoker = true);
+
+COMMIT;
+
             THEN decode(current_setting('oauth.capability_hash', true),'hex') END
     )
   )
