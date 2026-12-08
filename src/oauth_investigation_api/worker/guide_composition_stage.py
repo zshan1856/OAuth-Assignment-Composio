@@ -370,7 +370,7 @@ class GuideCompositionStage:
                     attempt_number,
                     json.dumps({
                         "contract_version": INPUT_CONTRACT,
-                        "upstream_selection": "latest_terminal_attempts",
+                        "upstream_selection": "latest_attempts",
                         "guide_schema_version": "1.0",
                     }, separators=(",", ":")),
                     started_at,
