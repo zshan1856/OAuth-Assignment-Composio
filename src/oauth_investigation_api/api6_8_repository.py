@@ -214,6 +214,8 @@ class Api6To8Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "guide")
             self._verify_api_role(connection)
             exists = connection.execute(
                 """
@@ -274,6 +276,8 @@ class Api6To8Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "guide")
             self._verify_api_role(connection)
             row = connection.execute(
                 _GUIDE_PROJECTION + " WHERE g.id = %s",
