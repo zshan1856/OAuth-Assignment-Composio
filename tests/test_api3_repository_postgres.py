@@ -74,7 +74,7 @@ class Api3RepositoryPostgresTests(unittest.TestCase):
                             'review_state', jsonb_build_object(
                                 'reviews', jsonb_build_array(
                                     jsonb_build_object(
-                                        'review_id', %s,
+                                        'review_id', (%s)::text,
                                         'review_type', 'scenario_clarification',
                                         'status', 'pending',
                                         'title', 'Confirm scenario',
