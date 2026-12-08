@@ -226,6 +226,7 @@ DECLARE
   v_latest_run jsonb;
   v_investigation_status text;
 BEGIN
+  IF session_user<>'oauth_api' THEN RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='API role required'; END IF;
   -- SECURITY DEFINER bypasses table RLS, so enforce workspace capability inside
   -- the existing review RPC as well as at the FastAPI/repository boundary.
   IF NOT EXISTS (
@@ -240,7 +241,6 @@ BEGIN
   ) THEN
     RAISE EXCEPTION USING ERRCODE='P0002', MESSAGE='review not found';
   END IF;
-  IF session_user<>'oauth_api' THEN RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='API role required'; END IF;
   IF p_action IS NULL OR p_action NOT IN ('complete','dismiss') OR p_idempotency_key IS NULL
      OR length(btrim(p_idempotency_key))=0 OR p_request_hash IS NULL OR p_request_hash !~ '^[0-9a-f]{64}$' THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid review response arguments';
