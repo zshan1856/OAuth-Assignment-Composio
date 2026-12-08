@@ -30,6 +30,11 @@ def build_production_consumer(
     *,
     later_stage_handlers: Mapping[str, StageHandler] | None = None,
     guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    identity_verifier: Callable[[dict[str, Any]], Any] | None = None,
+    fetcher: Callable[..., Any] | None = None,
+    composio_client: Any | None = None,
+    evidence_client: Any | None = None,
+    browser_executor_factory: Callable[..., Any] | None = None,
 ) -> WorkerQueueConsumer:
     """Build the real queue consumer, refusing incomplete stage registries.
 
@@ -51,6 +56,11 @@ def build_production_consumer(
         repository,
         later_stage_handlers=later_stage_handlers,
         composio_api_key=settings.composio_api_key,
+        composio_client=composio_client,
+        identity_verifier=identity_verifier,
+        fetcher=fetcher,
+        evidence_client=evidence_client,
+        browser_executor_factory=browser_executor_factory,
         guide_composer=guide_composer,
         guide_publication_enabled=guide_composer is not None,
     )
