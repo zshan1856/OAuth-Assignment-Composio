@@ -299,6 +299,11 @@ class GuideCompositionStage:
                     isinstance(existing, dict)
                     and existing.get("contract_version") == OUTPUT_CONTRACT
                     and existing.get("composition_status") == "completed"
+                    and isinstance(existing.get("provider"), str)
+                    and bool(existing.get("provider"))
+                    and isinstance(existing.get("model"), str)
+                    and bool(existing.get("model"))
+                    and isinstance(existing.get("generated_at"), str)
                     and isinstance(existing.get("guide_json"), dict)
                 ):
                     try:
@@ -306,7 +311,12 @@ class GuideCompositionStage:
                     except Exception:
                         raise GuideCompositionError("existing_stage_output_invalid") from None
                     metadata = guide.get("metadata")
-                    if not isinstance(metadata, dict) or metadata.get("investigation_run_id") != str(lease.run_id):
+                    if (
+                        not isinstance(metadata, dict)
+                        or metadata.get("investigation_run_id") != str(lease.run_id)
+                        or metadata.get("provider") != existing.get("provider")
+                        or metadata.get("model") != existing.get("model")
+                    ):
                         raise GuideCompositionError("existing_stage_output_invalid")
                     return {"existing_output": {**existing, "guide_json": guide}}
                 raise GuideCompositionError("existing_stage_output_invalid")
