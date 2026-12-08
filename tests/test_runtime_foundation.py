@@ -232,7 +232,11 @@ class RuntimeFoundationTests(unittest.TestCase):
             with self.assertRaises(WorkerConfigurationError):
                 WorkerSettings.from_environment()
 
-        with patch.dict(os.environ, {"WORKER_DATABASE_URL": "postgresql://worker-only"}, clear=True):
+        with patch.dict(
+            os.environ,
+            {"WORKER_DATABASE_URL": "postgresql://worker-only", "WORKER_ID": "ci-worker-config-test"},
+            clear=True,
+        ):
             self.assertEqual(
                 WorkerSettings.from_environment().database_url,
                 "postgresql://worker-only",
