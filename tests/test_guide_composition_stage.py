@@ -24,9 +24,11 @@ from test_guide_composition import draft, snapshot
 from test_guide_composition_models import SCHEMA_PATH, example_from_schema
 
 
-def valid_guide(run_id):
+def valid_guide(run_id, provider="test_provider", model="test_model"):
     guide = example_from_schema(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
     guide["metadata"]["investigation_run_id"] = str(run_id)
+    guide["metadata"]["provider"] = provider
+    guide["metadata"]["model"] = model
     return guide
 
 
@@ -190,10 +192,14 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reuses_a_previously_completed_stage_without_regeneration(self):
         current_lease = lease()
+        existing_guide = valid_guide(current_lease.run_id)
         existing = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "guide_json": valid_guide(current_lease.run_id),
+            "provider": existing_guide["metadata"]["provider"],
+            "model": existing_guide["metadata"]["model"],
+            "generated_at": existing_guide["metadata"]["generated_at"],
+            "guide_json": existing_guide,
         }
         repository = FakeRepository(
             FakeConnection(latest=(uuid4(), 1, "completed", existing))
@@ -308,10 +314,14 @@ class Stage7PersistenceTests(unittest.TestCase):
         repository = FakeRepository(connection)
         current_lease = lease()
         started_at = datetime.now(timezone.utc)
+        persisted_guide = valid_guide(current_lease.run_id)
         output = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "guide_json": valid_guide(current_lease.run_id),
+            "provider": persisted_guide["metadata"]["provider"],
+            "model": persisted_guide["metadata"]["model"],
+            "generated_at": persisted_guide["metadata"]["generated_at"],
+            "guide_json": persisted_guide,
         }
 
         with patch(
