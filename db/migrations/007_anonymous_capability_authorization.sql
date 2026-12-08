@@ -100,7 +100,7 @@ USING (
       JOIN private.oauth_investigations i ON i.id=g.investigation_id
       WHERE g.source_run_id=oauth_investigation_stage_runs.run_id
         AND i.guide_share_token_hash =
-          CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}
+          CASE WHEN current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
   )
 );
 
@@ -164,7 +164,7 @@ FROM private.oauth_investigation_runs r
 JOIN private.oauth_investigations i ON i.id=r.investigation_id
 WHERE i.workspace_token_hash =
   CASE WHEN current_setting('oauth.capability_scope', true)='workspace'
-        AND current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}
+        AND current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
 
 COMMIT;
 
@@ -361,7 +361,7 @@ FROM private.oauth_investigation_runs r
 JOIN private.oauth_investigations i ON i.id=r.investigation_id
 WHERE i.workspace_token_hash =
   CASE WHEN current_setting('oauth.capability_scope', true)='workspace'
-        AND current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}
+        AND current_setting('oauth.capability_hash', true) ~ '^[0-9a-f]{64}$'
 
 COMMIT;
 
