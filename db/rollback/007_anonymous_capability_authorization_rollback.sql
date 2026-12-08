@@ -1,5 +1,8 @@
--- Rollback candidate for Migration 007. Execute only in disposable validation
--- or as part of an explicitly approved rollback plan.
+-- CI-only baseline restoration for Migration 007.
+-- WARNING: This script restores broad USING (true) read policies for oauth_api.
+-- NEVER execute it alone against a live/shared database while the API is reachable.
+-- A production incident requires ingress containment and a coordinated plan;
+-- see docs/production_capability_rollback_runbook.md.
 BEGIN;
 
 DROP POLICY IF EXISTS oauth_investigations_api_capability_read ON private.oauth_investigations;
