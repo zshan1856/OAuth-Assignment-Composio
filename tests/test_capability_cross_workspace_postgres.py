@@ -1,5 +1,6 @@
 """Cross-workspace authorization integration for management APIs 2–5, 9 and 10."""
 
+import base64
 import os
 import unittest
 from uuid import UUID, uuid4
@@ -38,7 +39,7 @@ class CapabilityCrossWorkspacePostgresTests(unittest.TestCase):
 
         self.connect_as_api = connect_as_api
         self.workspace_a = "A" * 43
-        self.workspace_b = __import__("base64").urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode("ascii")
+        self.workspace_b = base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode("ascii")
         self.created = []
         self.review_id = uuid4()
 
