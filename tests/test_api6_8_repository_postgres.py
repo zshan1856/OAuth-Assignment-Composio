@@ -8,6 +8,7 @@ import psycopg
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import derive_guide_share_token, token_hash
 from oauth_investigation_api.api6_8_repository import Api6To8Repository
 
 
@@ -93,7 +94,12 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
                         ),
                     )
 
-            repository = Api6To8Repository(database_url, connect=connect_as_api)
+            repository = Api6To8Repository(
+                database_url, connect=connect_as_api,
+                capability_hash=token_hash(
+                    derive_guide_share_token("A" * 43, UUID(investigation_id))
+                ),
+            )
             latest = repository.get_latest_guide(investigation_id)
             self.assertEqual(latest["guide_version_id"], str(guide_ids[1]))
             self.assertEqual(latest["guide_status"], "published")
