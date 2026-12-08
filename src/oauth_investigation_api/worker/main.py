@@ -9,7 +9,7 @@ import asyncio
 import os
 import signal
 import sys
-from typing import Mapping
+from typing import Awaitable, Callable, Mapping, Any
 
 from .config import WorkerConfigurationError, WorkerSettings
 from .consumer import WorkerQueueConsumer
@@ -28,6 +28,7 @@ def build_production_consumer(
     settings: WorkerSettings,
     *,
     later_stage_handlers: Mapping[str, StageHandler] | None = None,
+    guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> WorkerQueueConsumer:
     """Build the real queue-consumer path, failing before polling if incomplete.
 
@@ -50,6 +51,7 @@ def build_production_consumer(
         repository,
         later_stage_handlers=later_stage_handlers,
         composio_api_key=settings.composio_api_key,
+        guide_composer=guide_composer,
     )
     orchestrator.assert_ready()
     return WorkerQueueConsumer(
