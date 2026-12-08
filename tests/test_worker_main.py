@@ -26,12 +26,19 @@ def settings():
 class ProductionConsumerFactoryTests(unittest.TestCase):
     def test_documentation_discovery_is_canonical_stage_two(self):
         orchestrator = build_investigation_orchestrator(object())
-        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[3:])
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[4:])
         with self.assertRaises(ValueError):
             build_investigation_orchestrator(
                 object(),
                 later_stage_handlers={
                     "documentation_discovery": lambda _lease: None
+                },
+            )
+        with self.assertRaises(ValueError):
+            build_investigation_orchestrator(
+                object(),
+                later_stage_handlers={
+                    "evidence_extraction": lambda _lease: None
                 },
             )
 

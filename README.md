@@ -10,8 +10,10 @@ Private repository for the OAuth Assignment implementation and validation work.
 - The worker has a dedicated database role, queue-claim and lease-renewal primitives, lease supervision, and fenced database transactions.
 - The deterministic Application Resolution stage is implemented with versioned stage JSON, persisted lifecycle events, canonical identity linking, and the existing blocking human-review path.
 - Documentation Discovery is implemented as a bounded Stage 2 handler. It starts from the verified developer documentation URL, stays on that hostname across redirects and discovered links, and persists source metadata and excerpts.
-- The investigation orchestrator registers Stages 1 and 2 and preserves the agreed nine-stage order.
-- The orchestrator refuses to execute a run until all nine stage handlers are registered. Stages 3–9 are not yet implemented as production handlers.
+- Managed OAuth Lookup is implemented as Stage 3. It requires exact application-name and verified-domain matching before accepting a Composio toolkit match, and it stores only allowlisted managed-auth metadata.
+- Evidence Extraction is implemented as Stage 4. It sends only bounded, retrieved official documentation excerpts to OpenAI Structured Outputs, validates source ownership and exact quotations deterministically, and persists accepted claims and evidence events through the existing schema.
+- The investigation orchestrator registers Stages 1–4 and preserves the agreed nine-stage order. A partial extraction is a completed stage with explicit coverage limitations; missing credentials or unusable sources block the stage.
+- The orchestrator refuses to execute a run until all nine stage handlers are registered. Stages 5–9 are not yet implemented as production handlers.
 - The production worker entry point remains disabled. Only the explicitly selected synthetic smoke mode can run.
 
 The approved identity policy uses `domain:v1:<canonical_domain>`. A name, alias, submitted URL, LLM suggestion or Composio toolkit slug alone cannot establish canonical identity. Conflicting or insufficient evidence must lead to human review.
@@ -20,7 +22,7 @@ The approved identity policy uses `domain:v1:<canonical_domain>`. A name, alias,
 
 GitHub Actions uses a disposable PostgreSQL 17 service container for migration, security, worker fencing, stage persistence and Python contract tests. These checks do not connect to shared Supabase, Railway or WeWeb.
 
-See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validation.yml), the [Application Resolution stage contract](docs/application_resolution_stage_contract.md), and the [Documentation Discovery stage contract](docs/documentation_discovery_stage_contract.md).
+See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validation.yml), the [Application Resolution stage contract](docs/application_resolution_stage_contract.md), the [Documentation Discovery stage contract](docs/documentation_discovery_stage_contract.md), the [Managed OAuth Lookup stage contract](docs/managed_oauth_lookup_stage_contract.md), and the [Evidence Extraction stage contract](docs/evidence_extraction_stage_contract.md).
 
 ## Repository layout
 

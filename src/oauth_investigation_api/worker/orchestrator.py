@@ -16,6 +16,7 @@ from .application_resolution import (
 )
 from .documentation_discovery import DocumentationDiscoveryStage
 from .managed_oauth_lookup import ComposioManagedOAuthLookupStage
+from .evidence_extraction import EvidenceExtractionStage
 from .lease import WorkerLease
 
 
@@ -92,6 +93,30 @@ class ManagedOAuthLookupHandler:
         # The attempt itself completed and its full result is persisted by Stage 3.
         result = await self._stage.execute(lease)
         return StageExecutionResult(status="completed", detail=result)
+
+
+class EvidenceExtractionHandler:
+    """Adapt evidence quality outcomes to the pipeline execution contract.
+
+    A partial extraction is still a successfully executed stage. Only a blocked
+    extraction halts the pipeline; its coverage and limitations remain in the
+    persisted Stage 4 output for later stages.
+    """
+
+    def __init__(self, stage: EvidenceExtractionStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("An EvidenceExtractionStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        result = await self._stage.execute(lease)
+        if result.status == "blocked":
+            return StageExecutionResult(status="blocked", detail=result)
+        if result.status in {"completed", "partial"}:
+            return StageExecutionResult(status="completed", detail=result)
+        raise StageHandlerContractError(
+            "Evidence Extraction must return completed, partial or blocked."
+        )
 
 
 class InvestigationOrchestrator:
@@ -184,12 +209,13 @@ def build_investigation_orchestrator(
     identity_verifier: Callable[[dict[str, Any]], VerifiedApplicationIdentity | None] | None = None,
     fetcher: Callable[..., Any] | None = None,
     composio_api_key: str | None = None,
+    evidence_client: Any | None = None,
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved Stage 1 implementation.
 
-    Application Resolution, Documentation Discovery and Managed OAuth Lookup
-    are registered by the canonical builder. Stages 4–9 are injected only when
-    their real handlers exist. The default registry is intentionally incomplete
+    Application Resolution, Documentation Discovery, Managed OAuth Lookup and
+    Evidence Extraction are registered by the canonical builder. Stages 5–9 are
+    injected only when their real handlers exist. The default registry is intentionally incomplete
     and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
@@ -204,14 +230,20 @@ def build_investigation_orchestrator(
         repository,
         api_key=composio_api_key,
     )
+    evidence_extraction_stage = EvidenceExtractionStage(
+        repository,
+        client=evidence_client,
+    )
     handlers: dict[str, StageHandler] = {
         "application_resolution": ApplicationResolutionHandler(stage),
         "documentation_discovery": documentation_stage,
         "managed_oauth_lookup": ManagedOAuthLookupHandler(managed_oauth_stage),
+        "evidence_extraction": EvidenceExtractionHandler(evidence_extraction_stage),
     }
     if later_stage_handlers:
         reserved = set(later_stage_handlers) & {
-            "application_resolution", "documentation_discovery", "managed_oauth_lookup"
+            "application_resolution", "documentation_discovery", "managed_oauth_lookup",
+            "evidence_extraction"
         }
         if reserved:
             raise ValueError(
