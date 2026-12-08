@@ -14,6 +14,7 @@ from .application_resolution import (
     ResolutionExecution,
     VerifiedApplicationIdentity,
 )
+from .documentation_discovery import DocumentationDiscoveryStage
 from .lease import WorkerLease
 
 
@@ -169,18 +170,30 @@ def build_investigation_orchestrator(
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved Stage 1 implementation.
 
-    Later stages are injected only when their real handlers exist. The default
-    registry is intentionally incomplete and therefore cannot start a run.
+    Application Resolution and Documentation Discovery are registered by the
+    canonical builder. Stages 3–9 are injected only when their real handlers
+    exist. The default registry is intentionally incomplete and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
     if fetcher is not None:
         stage_options["fetcher"] = fetcher
     stage = ApplicationResolutionStage(repository, **stage_options)
+    documentation_options: dict[str, Any] = {}
+    if fetcher is not None:
+        documentation_options["fetcher"] = fetcher
+    documentation_stage = DocumentationDiscoveryStage(repository, **documentation_options)
     handlers: dict[str, StageHandler] = {
-        "application_resolution": ApplicationResolutionHandler(stage)
+        "application_resolution": ApplicationResolutionHandler(stage),
+        "documentation_discovery": documentation_stage,
     }
     if later_stage_handlers:
-        if "application_resolution" in later_stage_handlers:
-            raise ValueError("Application Resolution is registered by the canonical builder.")
+        reserved = set(later_stage_handlers) & {
+            "application_resolution", "documentation_discovery"
+        }
+        if reserved:
+            raise ValueError(
+                "Canonical stage handlers cannot be overridden: "
+                + ", ".join(sorted(reserved))
+            )
         handlers.update(later_stage_handlers)
     return InvestigationOrchestrator(handlers)
