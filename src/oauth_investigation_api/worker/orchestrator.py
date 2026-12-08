@@ -20,6 +20,7 @@ from .evidence_extraction import EvidenceExtractionStage
 from .test_planning import TestPlanningStage
 from .browser_execution import BrowserExecutionStage
 from .guide_composition_stage import GuideCompositionStage
+from .guide_validation_stage import GuideValidationStage
 from .lease import WorkerLease
 
 
@@ -180,6 +181,19 @@ class GuideCompositionHandler:
         return StageExecutionResult(status=result.status, detail=result)
 
 
+class GuideValidationHandler:
+    """Adapt Stage 8 validation outcomes to the frozen pipeline contract."""
+
+    def __init__(self, stage: GuideValidationStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("A GuideValidationStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        result = await self._stage.execute(lease)
+        return StageExecutionResult(status=result.status, detail=result)
+
+
 class InvestigationOrchestrator:
     """Execute the nine frozen stages sequentially under one claimed run lease.
 
@@ -277,8 +291,8 @@ def build_investigation_orchestrator(
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup,
     Evidence Extraction, Test Planning and Browser Execution are registered by
-    the canonical builder. Stage 7 is registered only when a composer is explicitly
-    injected; Stages 8–9 remain separately injected. The default registry is
+    the canonical builder. Stages 7 and 8 are registered together only when a
+    composer is explicitly injected; Stage 9 remains separately injected. The default registry is
     intentionally incomplete and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
@@ -311,13 +325,16 @@ def build_investigation_orchestrator(
         handlers["guide_composition"] = GuideCompositionHandler(
             GuideCompositionStage(repository, composer=guide_composer)
         )
+        handlers["guide_validation"] = GuideValidationHandler(
+            GuideValidationStage(repository)
+        )
     if later_stage_handlers:
         reserved_names = {
             "application_resolution", "documentation_discovery", "managed_oauth_lookup",
             "evidence_extraction", "test_planning", "browser_execution"
         }
         if guide_composer is not None:
-            reserved_names.add("guide_composition")
+            reserved_names.update({"guide_composition", "guide_validation"})
         reserved = set(later_stage_handlers) & reserved_names
         if reserved:
             raise ValueError(
