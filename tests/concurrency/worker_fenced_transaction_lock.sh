@@ -49,7 +49,7 @@ if [[ ! "$run_id" =~ ^[0-9a-fA-F-]{36}$ ]]; then
   exit 1
 fi
 
-WORKER_DATABASE_URL="postgresql://oauth_worker:$worker_password@\${PGHOST:-localhost}:\${PGPORT:-5432}/\${PGDATABASE:-oauth_validation}" \
+WORKER_DATABASE_URL="postgresql://oauth_worker:$worker_password@${PGHOST:-localhost}:${PGPORT:-5432}/${PGDATABASE:-oauth_validation}" \
 WORKER_ID="ci-fenced-lock-a" \
 FENCE_SENTINEL="$tmp_dir/locked" \
   python - <<'PY' >"$tmp_dir/worker-a.out" 2>"$tmp_dir/worker-a.err" &
