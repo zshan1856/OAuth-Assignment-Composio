@@ -66,6 +66,24 @@ class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(orchestrator.missing_stages, ("guide_publication",))
 
+    async def test_canonical_builder_registers_stage_nine_only_when_enabled(self):
+        async def composer(_context, _schema):
+            return {}
+
+        default = build_investigation_orchestrator(object(), guide_composer=composer)
+        self.assertEqual(default.missing_stages, ("guide_publication",))
+        enabled = build_investigation_orchestrator(
+            object(), guide_composer=composer, guide_publication_enabled=True
+        )
+        self.assertEqual(enabled.missing_stages, ())
+
+    async def test_canonical_builder_rejects_publication_handler_override_when_enabled(self):
+        with self.assertRaises(ValueError):
+            build_investigation_orchestrator(
+                object(), guide_publication_enabled=True,
+                later_stage_handlers={"guide_publication": lambda _lease: None},
+            )
+
     async def test_canonical_builder_does_not_allow_test_planning_override(self):
         with self.assertRaises(ValueError):
             build_investigation_orchestrator(
