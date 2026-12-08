@@ -134,13 +134,6 @@ def validate_guide_semantics(
             _add_finding(findings, "unknown_evidence_claim", "medium",
                          "evidence_summary/" + str(index),
                          "The evidence level for this claim is unknown.")
-        expected_test_ids = sorted(
-            str(test.id) for test in snapshot.tests
-            if str(expected.id) in test.test_plan.get("source_claim_ids", [])
-        )
-        if sorted(claim["test_run_ids"]) != expected_test_ids:
-            raise GuideValidationError("guide_claim_test_provenance_mismatch")
-
     # Validate all claim-key references emitted in instructional sections.
     claim_reference_fields = {
         "evidence_claim_keys", "related_claim_keys", "conflicts_with_claim_keys"
@@ -195,6 +188,12 @@ def validate_guide_semantics(
             or sorted(actual["source_keys"]) != expected_sources_for_claim
         ):
             raise GuideValidationError("guide_claim_record_mismatch")
+        expected_test_ids = sorted(
+            str(test.id) for test in snapshot.tests
+            if str(expected.id) in test.test_plan.get("source_claim_ids", [])
+        )
+        if sorted(actual["test_run_ids"]) != expected_test_ids:
+            raise GuideValidationError("guide_claim_test_provenance_mismatch")
 
     performed = guide["testing"]["checks_performed"]
     not_performed = guide["testing"]["checks_not_performed"]
