@@ -118,6 +118,20 @@ def official_developer_evidence(domain="example.com"):
     }
 
 
+class FakeEvidenceExtractor:
+    """No-network Stage 4 fixture for tests focused on identity and discovery."""
+
+    api_key = "synthetic-ci-key"
+    fetcher = None
+    model = "synthetic-evidence-extractor"
+
+    async def extract(self, _application, _sources):
+        return {
+            "claims": [],
+            "limitations": ["Synthetic fixture intentionally returns no evidence claims."],
+        }
+
+
 class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
@@ -246,6 +260,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
             fetcher=FakeDocumentationFetcher(),
+            evidence_client=FakeEvidenceExtractor(),
         )
 
         result = await orchestrator.run(lease)
