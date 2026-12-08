@@ -449,7 +449,7 @@ def _reconcile_stage_claims(
         if not isinstance(refs, list) or len(refs) != len(claim.source_refs):
             raise ValueError(f"claim {claim_id} source references do not reconcile")
         for raw, persisted in zip(refs, claim.source_refs, strict=True):
-            for key in ("source_id", "source_url", "content_hash", "quote", "location", "support_type"):
+            for key in ("source_id", "source_url", "source_title", "content_hash", "quote", "location", "support_type"):
                 expected = getattr(persisted, key)
                 if raw.get(key) != (str(expected) if key == "source_id" and expected is not None else expected):
                     raise ValueError(f"claim {claim_id} source reference differs from normalized row")
