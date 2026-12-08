@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone, timedelta
+from unittest.mock import patch
+from uuid import uuid4
+import unittest
+
+from oauth_investigation_api.worker.guide_composition import (
+    GuideCompositionError,
+    persist_stage7_draft,
+)
+from oauth_investigation_api.worker.guide_composition_stage import (
+    GuideCompositionStage,
+    OUTPUT_CONTRACT,
+)
+from oauth_investigation_api.worker.lease import WorkerLease, WorkerLeaseRepository
+from oauth_investigation_api.worker.openai_structured_composer import (
+    OpenAIStructuredGenerationError,
+)
+from test_guide_composition import draft, snapshot
+
+
+def lease() -> WorkerLease:
+    return WorkerLease(
+        run_id=uuid4(),
+        investigation_id=uuid4(),
+        run_number=1,
+        execution_mode="initial",
+        lease_generation=1,
+        lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        lease_capability="a" * 64,
+    )
+
+
+class FakeCursor:
+    def __init__(self, row=None, rowcount=1):
+        self.row = row
+        self.rowcount = rowcount
+
+    def fetchone(self):
+        return self.row
+
+
+class FakeConnection:
+    def __init__(self, latest=None):
+        self.latest = latest
+        self.queries = []
+
+    def execute(self, query, params=()):
+        normalized = " ".join(query.split())
+        self.queries.append((normalized, params))
+        if "SELECT id,attempt_number,status,output_json" in normalized:
+            return FakeCursor(self.latest)
+        if "SELECT event_id,trace_id" in normalized:
+            return FakeCursor((uuid4(), uuid4()))
+        if "SELECT id,status FROM private.oauth_investigation_stage_runs" in normalized:
+            return FakeCursor((params[0], None))
+        return FakeCursor(rowcount=1)
+
+
+class FakeRepository(WorkerLeaseRepository):
+    def __init__(self, connection):
+        self.connection = connection
+
+    @contextmanager
+    def fenced_transaction(self, _lease):
+        yield self.connection
+
+
+class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_composes_and_persists_only_after_snapshot_validation(self):
+        repository = FakeRepository(FakeConnection())
+        persisted = {}
+
+        async def composer(_context, _schema):
+            return draft()
+
+        def persist(*args, **kwargs):
+            persisted.update(kwargs)
+
+        with (
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage._append_event",
+                return_value=(uuid4(), 1, False),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+                return_value=snapshot(),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.persist_stage7_draft",
+                side_effect=persist,
+            ),
+        ):
+            result = await GuideCompositionStage(
+                repository, composer=composer
+            ).execute(lease())
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.detail["contract_version"], OUTPUT_CONTRACT)
+        self.assertIn("stage_run_id", persisted)
+        self.assertEqual(
+            persisted["output"]["composition_status"], "completed"
+        )
+        self.assertTrue(any("SET input_json=" in query for query, _ in repository.connection.queries))
+
+    async def test_reuses_a_previously_completed_stage_without_regeneration(self):
+        existing = {
+            "contract_version": OUTPUT_CONTRACT,
+            "composition_status": "completed",
+            "guide_json": {"schema_version": "1.0"},
+        }
+        repository = FakeRepository(
+            FakeConnection(latest=(uuid4(), 1, "completed", existing))
+        )
+
+        async def composer(_context, _schema):
+            raise AssertionError("A completed guide must not be regenerated.")
+
+        with patch(
+            "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input"
+        ) as loader:
+            result = await GuideCompositionStage(
+                repository, composer=composer
+            ).execute(lease())
+
+        loader.assert_not_called()
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.reason, "already_completed")
+        self.assertEqual(result.detail, existing)
+
+    async def test_invalid_upstream_snapshot_blocks_stage(self):
+        repository = FakeRepository(FakeConnection())
+        stage = GuideCompositionStage(repository, composer=lambda _context, _schema: None)
+
+        with (
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage._append_event",
+                return_value=(uuid4(), 1, False),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+                side_effect=GuideCompositionError("upstream_stage_missing"),
+            ),
+            patch.object(stage, "_persist_terminal") as persist_terminal,
+        ):
+            result = await stage.execute(lease())
+
+        self.assertEqual(result.status, "blocked")
+        self.assertEqual(result.reason, "upstream_stage_missing")
+        self.assertEqual(persist_terminal.call_args.args[5], "blocked")
+
+    async def test_provider_timeout_is_recorded_as_retryable_failure(self):
+        repository = FakeRepository(FakeConnection())
+        stage = GuideCompositionStage(
+            repository,
+            composer=lambda _context, _schema: None,
+        )
+
+        async def failing_composer(_context, _schema):
+            raise OpenAIStructuredGenerationError("provider_timeout")
+
+        stage.composer = failing_composer
+        with (
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage._append_event",
+                return_value=(uuid4(), 1, False),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+                return_value=snapshot(),
+            ),
+            patch.object(stage, "_persist_terminal") as persist_terminal,
+        ):
+            result = await stage.execute(lease())
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.reason, "provider_timeout")
+        self.assertEqual(persist_terminal.call_args.args[5], "failed")
+        self.assertTrue(persist_terminal.call_args.args[7])
+
+
+class Stage7PersistenceTests(unittest.TestCase):
+    def test_successful_persistence_sets_terminal_stage_fields(self):
+        stage_run_id = uuid4()
+        connection = FakeConnection()
+        repository = FakeRepository(connection)
+        current_lease = lease()
+        started_at = datetime.now(timezone.utc)
+        output = {
+            "contract_version": OUTPUT_CONTRACT,
+            "composition_status": "completed",
+            "guide_json": {"schema_version": "1.0"},
+        }
+
+        with patch(
+            "oauth_investigation_api.worker.guide_composition._append_event",
+            return_value=(uuid4(), 1, False),
+        ):
+            persist_stage7_draft(
+                repository,
+                current_lease,
+                stage_run_id=stage_run_id,
+                trace_id=uuid4(),
+                started_event_id=uuid4(),
+                attempt_number=1,
+                started_at=started_at,
+                output=output,
+            )
+
+        update = next(
+            (query, params) for query, params in connection.queries
+            if "UPDATE private.oauth_investigation_stage_runs" in query
+        )
+        self.assertIn("status='completed'", update[0])
+        self.assertIn("completed_at=%s", update[0])
+        self.assertEqual(update[1][3], stage_run_id)
+        self.assertEqual(update[1][4], current_lease.run_id)
+
+
+if __name__ == "__main__":
+    unittest.main()
