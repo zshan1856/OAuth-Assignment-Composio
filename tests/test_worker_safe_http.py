@@ -400,6 +400,21 @@ class WorkerSafeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(captured["session"].requests), 1)
         self.assertEqual(len(factory.instances), 1)
 
+    async def test_sensitive_redirect_query_is_rejected_before_next_request(self):
+        factory = FakeSessionFactory([
+            FakeResponse(302, {"Location": "https://docs.example/next?code=secret"}),
+        ])
+        with self.assertRaises(WorkerFetchError) as caught:
+            await fetch_https_url(
+                "https://docs.example/start",
+                budget=SourceFetchBudget(),
+                resolver_factory=FakeResolverFactory([["93.184.216.34"]]),
+                allowed_redirect_hosts=frozenset({"docs.example"}),
+                reject_sensitive_redirect_queries=True,
+            )
+        self.assertEqual(caught.exception.reason_code, "sensitive_redirect_query_rejected")
+        self.assertEqual(len(factory.instances[0].requests), 1)
+
     async def test_redirect_host_allowlist_accepts_verified_same_host(self):
         factory = FakeDnsFactory([
             {"A": ["8.8.8.8"], "AAAA": []},
