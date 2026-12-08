@@ -23,6 +23,7 @@ from .api9_router import router as api9_router
 from .api10_router import router as api10_router
 from .api11_request_guard import Api11RequestGuardMiddleware
 from .config import ApiSettings
+from .capabilities import guide_capability, workspace_capability
 from .errors import ApiError, INTERNAL_ERROR, VALIDATION_ERROR
 from .health import router as health_router
 
@@ -125,6 +126,28 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def request_context(request: Request, call_next):
         request.state.request_id = str(uuid4())
+
+        # Authenticate API requests before FastAPI parses/validates route bodies.
+        # This keeps missing or malformed capabilities consistently at HTTP 401,
+        # including requests whose JSON body is independently invalid.
+        path = request.url.path
+        if path.startswith("/api/v1/") and path != "/api/v1/health":
+            guide_path = (
+                path.endswith("/guide")
+                or path.endswith("/guide-versions")
+                or path.startswith("/api/v1/guide-versions/")
+            )
+            try:
+                if guide_path:
+                    guide_capability(request)
+                else:
+                    workspace_capability(request)
+            except ApiError as exc:
+                return JSONResponse(
+                    status_code=exc.status_code,
+                    content=exc.public_payload(request.state.request_id),
+                )
+
         return await call_next(request)
 
     @app.exception_handler(ApiError)
