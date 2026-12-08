@@ -94,6 +94,9 @@ BEGIN
 END $$;
 
 -- The management bearer is not interchangeable with its derived guide bearer.
+-- Test it under guide scope; workspace scope is intentionally allowed to read
+-- the workspace's own guide pointer (asserted above).
+SELECT set_config('oauth.capability_scope','guide',true);
 SELECT set_config('oauth.capability_hash',repeat('11',32),true);
 DO $$
 BEGIN
