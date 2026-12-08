@@ -59,8 +59,8 @@ fi
 psql -X -q -v ON_ERROR_STOP=1 -v run_id="$run_id" -v worker_id="ci-fenced-lock-a" \
   -v generation="$generation" -v capability="$capability" \
   >"$tmp_dir/worker-a.out" 2>"$tmp_dir/worker-a.err" <<SQL &
-BEGIN;
 SET SESSION AUTHORIZATION oauth_worker;
+BEGIN;
 SELECT
   set_config('oauth.run_id', :'run_id', true),
   set_config('oauth.worker_id', :'worker_id', true),
