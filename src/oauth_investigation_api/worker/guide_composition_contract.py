@@ -180,6 +180,8 @@ class GuideCompositionInput(ContractModel):
             not isinstance(canonical, dict)
             or canonical.get("canonical_name") != self.application.canonical_name
             or canonical.get("canonical_domain") != self.application.canonical_domain
+            or canonical.get("website_url") != self.application.website_url
+            or canonical.get("developer_url") != self.application.developer_url
         ):
             raise ValueError("application_resolution canonical identity is inconsistent")
 
