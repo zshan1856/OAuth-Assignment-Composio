@@ -86,6 +86,12 @@ class GuideCompositionModelTests(unittest.TestCase):
         result = validate_guide_document(self.valid_document)
         self.assertEqual(set(result), set(self.schema["properties"]))
         self.assertEqual(result["schema_version"], "1.0")
+        optional_application_fields = (
+            set(self.schema["properties"]["application"]["properties"])
+            - set(self.schema["properties"]["application"].get("required", []))
+        )
+        omitted = optional_application_fields - set(self.valid_document["application"])
+        self.assertTrue(omitted.isdisjoint(result["application"]))
 
     def test_unknown_root_property_is_rejected(self):
         payload = dict(self.valid_document)
