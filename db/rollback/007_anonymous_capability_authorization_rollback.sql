@@ -41,6 +41,8 @@ SELECT id AS run_id, investigation_id, metadata->'review_state' AS review_state
 FROM private.oauth_investigation_runs
 WHERE metadata ? 'review_state';
 
+REVOKE SELECT ON private.oauth_api_reject_guide_token FROM oauth_api;
+DROP VIEW private.oauth_api_reject_guide_token;
 REVOKE SELECT ON private.oauth_api_guide_access FROM oauth_api;
 DROP VIEW private.oauth_api_guide_access;
 
