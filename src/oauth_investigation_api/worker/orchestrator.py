@@ -21,6 +21,7 @@ from .test_planning import TestPlanningStage
 from .browser_execution import BrowserExecutionStage
 from .guide_composition_stage import GuideCompositionStage
 from .guide_validation_stage import GuideValidationStage
+from .guide_publication_stage import GuidePublicationStage
 from .lease import WorkerLease
 
 
@@ -194,6 +195,19 @@ class GuideValidationHandler:
         return StageExecutionResult(status=result.status, detail=result)
 
 
+class GuidePublicationHandler:
+    """Adapt Stage 9 publication outcomes to the frozen pipeline contract."""
+
+    def __init__(self, stage: GuidePublicationStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("A GuidePublicationStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        result = await self._stage.execute(lease)
+        return StageExecutionResult(status=result.status, detail=result)
+
+
 class InvestigationOrchestrator:
     """Execute the nine frozen stages sequentially under one claimed run lease.
 
@@ -286,13 +300,14 @@ def build_investigation_orchestrator(
     composio_api_key: str | None = None,
     evidence_client: Any | None = None,
     guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    guide_publication_enabled: bool = False,
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved Stage 1 implementation.
 
     Application Resolution, Documentation Discovery, Managed OAuth Lookup,
     Evidence Extraction, Test Planning and Browser Execution are registered by
     the canonical builder. Stages 7 and 8 are registered together only when a
-    composer is explicitly injected; Stage 9 remains separately injected. The default registry is
+    composer is explicitly injected; Stage 9 is registered only when explicitly enabled. The default registry is
     intentionally incomplete and cannot start a run.
     """
     stage_options: dict[str, Any] = {"identity_verifier": identity_verifier}
@@ -328,6 +343,10 @@ def build_investigation_orchestrator(
         handlers["guide_validation"] = GuideValidationHandler(
             GuideValidationStage(repository)
         )
+    if guide_publication_enabled:
+        handlers["guide_publication"] = GuidePublicationHandler(
+            GuidePublicationStage(repository)
+        )
     if later_stage_handlers:
         reserved_names = {
             "application_resolution", "documentation_discovery", "managed_oauth_lookup",
@@ -335,6 +354,8 @@ def build_investigation_orchestrator(
         }
         if guide_composer is not None:
             reserved_names.update({"guide_composition", "guide_validation"})
+        if guide_publication_enabled:
+            reserved_names.add("guide_publication")
         reserved = set(later_stage_handlers) & reserved_names
         if reserved:
             raise ValueError(
