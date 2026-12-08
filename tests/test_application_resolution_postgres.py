@@ -179,8 +179,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                     """
                     INSERT INTO private.oauth_applications
                         (id,canonical_name,normalized_name,identity_key,canonical_domain,
-                         website_url,aliases,metadata)
-                    VALUES (%s,%s,%s,%s,%s,%s,'[]'::jsonb,%s::jsonb)
+                         website_url,developer_url,aliases,metadata)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,'[]'::jsonb,%s::jsonb)
                     """,
                     (
                         candidate["id"],
@@ -189,6 +189,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                         candidate["identity_key"],
                         candidate["canonical_domain"],
                         candidate["website_url"],
+                        candidate["developer_url"],
                         json.dumps(candidate["metadata"]),
                     ),
                 )
