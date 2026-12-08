@@ -44,14 +44,14 @@ logger = logging.getLogger("oauth_investigation_api")
 class _BearerTokenRedactionFilter(logging.Filter):
     """Redact bearer credentials before records reach configured log handlers."""
 
-    _BEARER = re.compile(r"(?i)(authorization\\s*[:=]\\s*bearer\\s+|bearer\\s+)([A-Za-z0-9_-]{43})")
+    _BEARER = re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+|bearer\s+)([A-Za-z0-9_-]{43})")
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             rendered = record.getMessage()
         except Exception:
             rendered = "[unrenderable log message]"
-        record.msg = self._BEARER.sub(r"\\1[REDACTED]", rendered)
+        record.msg = self._BEARER.sub(r"\1[REDACTED]", rendered)
         record.args = ()
         return True
 
