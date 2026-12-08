@@ -94,7 +94,7 @@ class FakeDocumentationFetcher:
             headers={"content-type": "text/html; charset=utf-8"},
             body=(
                 b"<html><head><title>Example Developer Documentation</title></head>"
-                b"<body>OAuth developer setup documentation.</body></html>"
+                b'<body>OAuth developer setup documentation. <a href="/oauth/setup">OAuth setup</a></body></html>'
             ),
             redirects_followed=0,
         )
@@ -304,6 +304,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.started",
                 "source.discovered",
                 "source.retrieved",
+                "stage.completed",
+                "stage.started",
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
