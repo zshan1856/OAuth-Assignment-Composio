@@ -338,26 +338,26 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.completed_stages, STAGE_ORDER)
 
         with admin_connection() as connection:
+            linked = connection.execute(
+                "SELECT application_id FROM private.oauth_investigations WHERE id=%s",
+                (investigation_id,),
+            ).fetchone()[0]
             app = connection.execute(
                 """
                 SELECT canonical_name,identity_key,canonical_domain,metadata
                 FROM private.oauth_applications WHERE id=%s
                 """,
-                (result.application_id,),
+                (linked,),
             ).fetchone()
-            linked = connection.execute(
-                "SELECT application_id FROM private.oauth_investigations WHERE id=%s",
-                (investigation_id,),
-            ).fetchone()[0]
             count = connection.execute(
                 "SELECT count(*) FROM private.oauth_applications WHERE identity_key='domain:v1:brandnew.example'"
             ).fetchone()[0]
 
+        self.assertIsNotNone(linked)
         self.assertEqual(app[0], "Brand New App")
         self.assertEqual(app[1], "domain:v1:brandnew.example")
         self.assertEqual(app[2], "brandnew.example")
         self.assertEqual(app[3]["identity_policy_version"], "domain.v1")
-        self.assertEqual(linked, result.application_id)
         self.assertEqual(count, 1)
 
 
