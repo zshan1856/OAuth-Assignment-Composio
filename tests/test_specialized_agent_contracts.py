@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import pytest
+
+from oauth_investigation_api.worker.specialized_agent_contracts import (
+    validate_agent_envelope,
+    validate_application_resolution_proposal,
+    validate_documentation_assessment,
+    validate_test_planning_proposal,
+)
+
+
+def test_agent_envelope_rejects_wrong_version_and_agent():
+    raw = {
+        "contract_version": "agent.output.v2",
+        "agent_name": "evidence_extractor",
+        "status": "completed",
+        "result": {},
+        "limitations": [],
+        "review_questions": [],
+    }
+    with pytest.raises(ValueError, match="agent_contract_version_mismatch"):
+        validate_agent_envelope(
+            raw, contract_version="agent.output.v1", agent_name="evidence_extractor"
+        )
+    raw["contract_version"] = "agent.output.v1"
+    with pytest.raises(ValueError, match="agent_identity_mismatch"):
+        validate_agent_envelope(
+            raw, contract_version="agent.output.v1", agent_name="test_planner"
+        )
+
+
+def test_refusal_cannot_smuggle_a_result():
+    raw = {
+        "contract_version": "agent.output.v1",
+        "agent_name": "test_planner",
+        "status": "refused",
+        "result": {"proposals": [{"objective": "do something"}]},
+        "limitations": ["refused"],
+        "review_questions": [],
+    }
+    with pytest.raises(ValueError, match="refusal_must_not_include_result"):
+        validate_agent_envelope(
+            raw, contract_version="agent.output.v1", agent_name="test_planner"
+        )
+
+
+def test_application_resolver_can_only_select_known_candidate():
+    proposal = {
+        "selected_candidate_id": "app-1",
+        "candidate_rationales": [{"candidate_id": "app-1", "reason": "name and domain align"}],
+        "ambiguity": "low",
+        "scenario_interpretation": "team workspace",
+    }
+    result = validate_application_resolution_proposal(proposal, candidate_ids={"app-1"})
+    assert result.selected_candidate_id == "app-1"
+    proposal["selected_candidate_id"] = "app-2"
+    with pytest.raises(ValueError, match="unknown_application_candidate"):
+        validate_application_resolution_proposal(proposal, candidate_ids={"app-1"})
+
+
+def test_documentation_assessment_cannot_invent_sources_or_gaps():
+    raw = {
+        "source_assessments": [
+            {"source_id": "source-1", "relevance": "high", "reason": "OAuth setup"}
+        ],
+        "coverage_gaps": ["approval"],
+        "research_questions": ["Is production approval required?"],
+    }
+    assert validate_documentation_assessment(
+        raw, source_ids={"source-1"}, allowed_gaps={"approval"}
+    ).coverage_gaps == ["approval"]
+    raw["source_assessments"][0]["source_id"] = "source-not-fetched"
+    with pytest.raises(ValueError, match="unknown_documentation_source"):
+        validate_documentation_assessment(
+            raw, source_ids={"source-1"}, allowed_gaps={"approval"}
+        )
+
+
+def test_test_planner_cannot_reference_unknown_claim_or_propose_unsafe_mode():
+    raw = {
+        "proposals": [{
+            "objective": "Verify callback URI documentation",
+            "rationale": "A verified claim exists",
+            "source_claim_ids": ["claim-1"],
+            "suggested_execution_mode": "read_only_browser",
+            "expected_observation": "The documented callback URI is visible",
+        }],
+        "omitted_checks": [],
+    }
+    assert len(validate_test_planning_proposal(raw, claim_ids={"claim-1"}).proposals) == 1
+    raw["proposals"][0]["source_claim_ids"] = ["claim-unknown"]
+    with pytest.raises(ValueError, match="unknown_evidence_claim"):
+        validate_test_planning_proposal(raw, claim_ids={"claim-1"})
+    raw["proposals"][0]["source_claim_ids"] = ["claim-1"]
+    raw["proposals"][0]["suggested_execution_mode"] = "submit_provider_app"
+    with pytest.raises(Exception):
+        validate_test_planning_proposal(raw, claim_ids={"claim-1"})
