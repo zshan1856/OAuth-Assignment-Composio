@@ -1,6 +1,5 @@
 """API 9 atomic review completion, dismissal and replay tests on PostgreSQL 17."""
 
-import hashlib
 import os
 import unittest
 from uuid import UUID, uuid4
@@ -10,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api9_models import ReviewResponseRequest
 from oauth_investigation_api.api9_repository import (
     Api9Repository,
@@ -178,7 +178,7 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
     def _repository(self):
         return Api9Repository(
             self.database_url, connect=self._connect_api,
-            capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
+            capability_hash=token_hash("A" * 43),
         )
 
     def _completion(self, submitted_inputs, summary="Selected access."):
