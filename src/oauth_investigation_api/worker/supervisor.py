@@ -79,7 +79,7 @@ class LeaseSupervisor:
             await task
         except asyncio.CancelledError:
             return False
-        except BaseException:
+        except Exception:
             return True
         return False
 
