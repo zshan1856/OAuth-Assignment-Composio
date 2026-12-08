@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 import unittest
 from uuid import uuid4
 
@@ -12,6 +13,13 @@ import test_test_planning_postgres as planning_fixture
 from oauth_investigation_api.worker.guide_composition import OUTPUT_CONTRACT, persist_stage7_draft
 from oauth_investigation_api.worker.guide_composition_stage import GuideCompositionStage
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
+from test_guide_composition_models import SCHEMA_PATH, example_from_schema
+
+
+def valid_guide(run_id):
+    guide = example_from_schema(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
+    guide["metadata"]["investigation_run_id"] = str(run_id)
+    return guide
 
 
 class GuideCompositionPostgresTests(unittest.TestCase):
@@ -53,7 +61,7 @@ class GuideCompositionPostgresTests(unittest.TestCase):
         output = {
             "contract_version": OUTPUT_CONTRACT,
             "composition_status": "completed",
-            "guide_json": {"schema_version": "1.0", "sentinel": "stage7-test"},
+            "guide_json": valid_guide(lease.run_id),
         }
         persist_stage7_draft(
             repository,
