@@ -175,6 +175,9 @@ def snapshot_for_run(run_id, investigation_id):
     return base.model_copy(update={
         "run_id": run_id,
         "investigation_id": investigation_id,
+        "stages": [
+            item.model_copy(update={"run_id": run_id}) for item in base.stages
+        ],
         "sources": [
             item.model_copy(update={"run_id": run_id, "investigation_id": investigation_id})
             for item in base.sources
