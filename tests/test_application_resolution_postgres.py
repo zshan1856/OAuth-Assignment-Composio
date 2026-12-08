@@ -281,7 +281,16 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage_row[2]["identity_key"], "domain:v1:example.com")
         self.assertEqual(
             [row[1] for row in events],
-            ["investigation.created", "investigation.started", "stage.started", "stage.completed"],
+            [
+                "investigation.created",
+                "investigation.started",
+                "stage.started",
+                "stage.completed",
+                "stage.started",
+                "source.discovered",
+                "source.retrieved",
+                "stage.completed",
+            ],
         )
         self.assertEqual(events[-1][3], events[-2][0])
         self.assertEqual(events[-1][2], events[-2][2])
