@@ -57,6 +57,15 @@ class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
         self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[6:])
 
+    async def test_canonical_builder_registers_stage_eight_with_stage_seven_composer(self):
+        async def composer(_context, _schema):
+            return {}
+
+        orchestrator = build_investigation_orchestrator(
+            object(), guide_composer=composer
+        )
+        self.assertEqual(orchestrator.missing_stages, ("guide_publication",))
+
     async def test_canonical_builder_does_not_allow_test_planning_override(self):
         with self.assertRaises(ValueError):
             build_investigation_orchestrator(
