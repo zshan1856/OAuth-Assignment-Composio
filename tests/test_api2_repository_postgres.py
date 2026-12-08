@@ -1,5 +1,6 @@
 """API 2 repository integration against disposable PostgreSQL 17."""
 
+import hashlib
 import os
 import unittest
 from datetime import datetime, timezone
@@ -112,6 +113,7 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                 database_url,
                 cursor_signing_key=CURSOR_KEY,
                 connect=connect_as_api,
+                capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
             )
             literal_search = repository.list_investigations(query="Acme_100%")
             self.assertEqual(
