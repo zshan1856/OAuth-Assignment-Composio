@@ -39,7 +39,7 @@ class Api3Repository:
             options=options,
         ) as connection:
             connection.execute(
-                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
             role = connection.execute("SELECT session_user").fetchone()
             if role != ("oauth_api",):
