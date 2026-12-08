@@ -58,7 +58,7 @@ fi
 # Keep the protected transaction open beyond the 30-second lease expiry.
 psql -X -q -v ON_ERROR_STOP=1 -v run_id="$run_id" -v worker_id="ci-fenced-lock-a" \
   -v generation="$generation" -v capability="$capability" \
-  -v sentinel="$tmp_dir/locked" >"$tmp_dir/worker-a.out" 2>"$tmp_dir/worker-a.err" <<'SQL' &
+  >"$tmp_dir/worker-a.out" 2>"$tmp_dir/worker-a.err" <<SQL &
 BEGIN;
 SET SESSION AUTHORIZATION oauth_worker;
 SELECT
@@ -71,7 +71,7 @@ FROM private.oauth_investigation_runs
 WHERE id=:'run_id'::uuid
   AND lease_expires_at > clock_timestamp()
 FOR SHARE;
-\! touch :sentinel
+\! touch "$tmp_dir/locked"
 SELECT pg_sleep(36);
 COMMIT;
 SQL
