@@ -19,6 +19,7 @@ from .guide_composition import (
 )
 from .guide_composition_contract import GuideCompositionInput
 from .guide_composition_repository import load_guide_composition_input
+from .guide_composition_models import validate_guide_document
 from .lease import WorkerLease, WorkerLeaseRepository
 from .openai_structured_composer import OpenAIStructuredGenerationError
 
@@ -194,7 +195,14 @@ class GuideCompositionStage:
                     and existing.get("composition_status") == "completed"
                     and isinstance(existing.get("guide_json"), dict)
                 ):
-                    return {"existing_output": existing}
+                    try:
+                        guide = validate_guide_document(existing["guide_json"])
+                    except Exception:
+                        raise GuideCompositionError("existing_stage_output_invalid") from None
+                    metadata = guide.get("metadata")
+                    if not isinstance(metadata, dict) or metadata.get("investigation_run_id") != str(lease.run_id):
+                        raise GuideCompositionError("existing_stage_output_invalid")
+                    return {"existing_output": {**existing, "guide_json": guide}}
                 raise GuideCompositionError("existing_stage_output_invalid")
 
             attempt_number = int(latest[1]) + 1 if latest is not None else 1
