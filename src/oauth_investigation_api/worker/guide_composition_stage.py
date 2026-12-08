@@ -147,17 +147,33 @@ class GuideCompositionStage:
             )
             return GuideCompositionExecution("failed", reason=code)
 
-        await asyncio.to_thread(
-            persist_stage7_draft,
-            self.repository,
-            lease,
-            stage_run_id=stage_run_id,
-            trace_id=trace_id,
-            started_event_id=started_event_id,
-            attempt_number=attempt_number,
-            started_at=started_at,
-            output=output,
-        )
+        try:
+            await asyncio.to_thread(
+                persist_stage7_draft,
+                self.repository,
+                lease,
+                stage_run_id=stage_run_id,
+                trace_id=trace_id,
+                started_event_id=started_event_id,
+                attempt_number=attempt_number,
+                started_at=started_at,
+                output=output,
+            )
+        except GuideCompositionError as exc:
+            code = self._error_code(exc, "stage_persistence_validation_failed")
+            await asyncio.to_thread(
+                self._persist_terminal,
+                lease,
+                stage_run_id,
+                trace_id,
+                started_event_id,
+                attempt_number,
+                started_at,
+                "failed",
+                code,
+                False,
+            )
+            return GuideCompositionExecution("failed", reason=code)
         return GuideCompositionExecution(
             status="completed",
             detail=output,
