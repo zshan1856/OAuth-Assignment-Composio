@@ -76,7 +76,7 @@ The root object contains:
 
 A successfully parsed page is recorded as `retrieved`. A successful HTTP response that cannot be parsed as HTML is `partially_retrieved`. A non-success HTTP response is `failed`; a safe transport failure is `inaccessible`.
 
-A missing or invalid verified developer URL blocks the stage. Retrieval gaps do not become fabricated documentation: they are retained as source outcomes and coverage limitations.
+A missing or invalid verified developer URL blocks the stage. Before any fetch, the stage also requires a matching `official_developer_documentation` identity-evidence record: official authority, verified status, `supports=canonical_domain`, the resolved canonical domain as `observed_value`, the `officially_linked_developer_documentation` relationship, and a source URL on the same HTTPS hostname as the stored developer URL. A URL merely present in the application row is not sufficient. Retrieval gaps do not become fabricated documentation: they are retained as source outcomes and coverage limitations.
 
 ## 6. Security and implementation boundaries
 
