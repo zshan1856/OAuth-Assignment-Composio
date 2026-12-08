@@ -57,9 +57,8 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
         )
         self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[8:])
 
-        with self.assertRaises(PipelineNotReadyError) as raised:
-            build_production_consumer(settings(), guide_composer=composer)
-        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[8:])
+        consumer = build_production_consumer(settings(), guide_composer=composer)
+        self.assertIsInstance(consumer, WorkerQueueConsumer)
 
     def test_production_consumer_uses_orchestrator_when_all_handlers_exist(self):
         later = {}

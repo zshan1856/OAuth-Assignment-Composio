@@ -18,6 +18,11 @@ from psycopg.conninfo import make_conninfo
 from oauth_investigation_api.worker.application_resolution import VerifiedApplicationIdentity
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+from oauth_investigation_api.worker.config import WorkerSettings
+from oauth_investigation_api.worker.main import build_production_consumer
+from oauth_investigation_api.worker.managed_oauth_lookup import ComposioManagedOAuthClient
+from test_guide_composition import draft
+from test_browser_execution_postgres import FakeBrowserExecutor
 from oauth_investigation_api.worker.orchestrator import (
     STAGE_ORDER,
     StageExecutionResult,
@@ -315,6 +320,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
+                "investigation.completed",
             ],
         )
         stage_two_started = next(
@@ -441,6 +447,234 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app[2], "brandnew.example")
         self.assertEqual(app[3]["identity_policy_version"], "domain.v1")
         self.assertEqual(count, 1)
+
+
+
+    async def test_synthetic_nine_stage_pipeline_persists_and_publishes_end_to_end(self):
+        app_id = uuid4()
+        app_suffix = uuid4().hex[:8]
+        app_name = f"Example App {app_suffix}"
+        domain = f"e2e-{app_suffix}.example.com"
+        candidate = {
+            "id": app_id,
+            "canonical_name": app_name,
+            "normalized_name": app_name.lower(),
+            "identity_key": f"domain:v1:{domain}",
+            "canonical_domain": domain,
+            "website_url": f"https://{domain}/",
+            "developer_url": f"https://docs.{domain}/",
+            "metadata": {
+                "identity_policy_version": "domain.v1",
+                "identity_evidence": official_evidence(domain=domain)
+                + [official_developer_evidence(domain=domain)],
+                "application_variants": [],
+            },
+        }
+        investigation_id, run_id = self.create_run(
+            submitted_input=app_name,
+            candidate=candidate,
+        )
+
+        class FakeComposioDirectoryFetcher:
+            async def __call__(self, url, *, api_key):
+                if "/toolkits?" in url:
+                    body = {
+                        "items": [{
+                            "slug": "example-app",
+                            "name": app_name,
+                            "meta": {"app_url": f"https://{domain}"},
+                        }],
+                        "next_cursor": None,
+                    }
+                else:
+                    body = {
+                        "slug": "example-app",
+                        "name": app_name,
+                        "meta": {"app_url": f"https://{domain}"},
+                        "composio_managed_auth_schemes": ["oauth2"],
+                        "composio_managed_auth": [{
+                            "managed_app_id": "managed-example-ci",
+                            "is_default": True,
+                            "mode": "OAUTH2",
+                            "scopes": {"available": ["read"]},
+                            "client_secret": "must-not-be-persisted",
+                        }],
+                    }
+                return type("Response", (), {
+                    "status_code": 200,
+                    "body": json.dumps(body).encode(),
+                    "content_type": "application/json",
+                })()
+
+        class FakeOAuthDocumentationFetcher:
+            async def __call__(self, url, *, budget, allowed_redirect_hosts):
+                return WorkerFetchResult(
+                    requested_url=url,
+                    final_url=url,
+                    status_code=200,
+                    headers={"content-type": "text/html; charset=utf-8"},
+                    body=(
+                        b"<html><head><title>Example OAuth Setup</title></head><body>"
+                        b"Use the OAuth 2.0 authorization code flow. "
+                        b"Register the callback URL https://app.example.com/callback. "
+                        b'<a href="/oauth/setup">OAuth setup</a></body></html>'
+                    ),
+                    redirects_followed=0,
+                )
+
+        class EvidenceExtractorWithSyntheticClaim:
+            api_key = "synthetic-ci-key"
+            fetcher = None
+            model = "synthetic-evidence-extractor"
+
+            async def extract(self, _application, sources):
+                self_source = sources[0]
+                source_id = str(self_source.source_id)
+                quote = "Use the OAuth 2.0 authorization code flow."
+                return {
+                    "claims": [{
+                        "claim_key": "oauth_flow.authorization_code",
+                        "claim_type": "oauth_flow",
+                        "claim_text": quote,
+                        "evidence_status": "verified",
+                        "evidence_level": "official_documentation",
+                        "confidence": "high",
+                        "verification": "verified",
+                        "contradiction_group": "",
+                        "source_evidence": [{
+                            "source_id": source_id,
+                            "quote": quote,
+                            "location": "OAuth setup",
+                            "support_type": "direct",
+                        }],
+                    }],
+                    "limitations": [],
+                }
+
+        async def synthetic_guide_composer(_context, _schema):
+            return draft()
+
+        composio_client = ComposioManagedOAuthClient(
+            "synthetic-ci-key",
+            fetcher=FakeComposioDirectoryFetcher(),
+        )
+        worker_settings = WorkerSettings(
+            database_url=self.worker_database_url,
+            worker_id=f"ci-nine-stage-e2e-{uuid4().hex[:12]}",
+            lease_duration_seconds=3600,
+            poll_interval_seconds=0.2,
+            renewal_interval_seconds=10.0,
+            renewal_timeout_seconds=3.0,
+            composio_api_key="synthetic-ci-key",
+        )
+        consumer = build_production_consumer(
+            worker_settings,
+            fetcher=FakeOAuthDocumentationFetcher(),
+            composio_client=composio_client,
+            evidence_client=EvidenceExtractorWithSyntheticClaim(),
+            browser_executor_factory=FakeBrowserExecutor,
+            guide_composer=synthetic_guide_composer,
+        )
+
+        self.assertTrue(await consumer.run_once())
+
+        expected_contracts = {
+            "application_resolution": "application_resolution.output.v1",
+            "documentation_discovery": "documentation_discovery.output.v1",
+            "managed_oauth_lookup": "managed_oauth_lookup.output.v1",
+            "evidence_extraction": "evidence_extraction.output.v1",
+            "test_planning": "test_planning.output.v1",
+            "browser_execution": "browser_execution.output.v1",
+            "guide_composition": "guide_composition.output.v1",
+            "guide_validation": "guide_validation.output.v1",
+            "guide_publication": "guide_publication.output.v1",
+        }
+        with admin_connection() as connection:
+            run = connection.execute(
+                """
+                SELECT status,completed_at,worker_id,lease_expires_at
+                FROM private.oauth_investigation_runs WHERE id=%s
+                """,
+                (run_id,),
+            ).fetchone()
+            stage_rows = connection.execute(
+                """
+                SELECT stage_name,status,output_json
+                FROM private.oauth_investigation_stage_runs
+                WHERE run_id=%s ORDER BY created_at,id
+                """,
+                (run_id,),
+            ).fetchall()
+            events = connection.execute(
+                """
+                SELECT event_type,payload FROM private.oauth_investigation_events
+                WHERE run_id=%s ORDER BY sequence_number
+                """,
+                (run_id,),
+            ).fetchall()
+            test_rows = connection.execute(
+                """
+                SELECT status FROM private.oauth_test_runs
+                WHERE run_id=%s ORDER BY created_at,id
+                """,
+                (run_id,),
+            ).fetchall()
+            published = connection.execute(
+                """
+                SELECT version_number,source_run_id,guide_json,content_hash
+                FROM private.oauth_guide_versions
+                WHERE investigation_id=%s ORDER BY version_number
+                """,
+                (investigation_id,),
+            ).fetchall()
+
+        self.assertEqual(
+            run[0],
+            "completed",
+            msg=f"stage_rows={[(row[0], row[1]) for row in stage_rows]}; events={[(row[0], row[1]) for row in events[-5:]]}",
+        )
+        self.assertIsNotNone(run[1])
+        self.assertIsNone(run[2])
+        self.assertIsNone(run[3])
+        self.assertEqual({row[0] for row in stage_rows}, set(STAGE_ORDER))
+        self.assertEqual(len(stage_rows), len(STAGE_ORDER))
+        for stage_name, status, output in stage_rows:
+            self.assertEqual(status, "completed", stage_name)
+            self.assertEqual(output["contract_version"], expected_contracts[stage_name], stage_name)
+
+        event_types = [row[0] for row in events]
+        for stage_name in STAGE_ORDER:
+            self.assertGreaterEqual(
+                sum(
+                    1 for event_type, payload in events
+                    if event_type == "stage.started" and payload.get("stage_name") == stage_name
+                ),
+                1,
+            )
+            self.assertGreaterEqual(
+                sum(
+                    1 for event_type, payload in events
+                    if event_type == "stage.completed" and payload.get("stage_name") == stage_name
+                ),
+                1,
+            )
+        self.assertEqual(event_types[-1], "investigation.completed")
+        self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER))
+        self.assertTrue(any(row[0] == "completed" for row in test_rows))
+        self.assertIn("test.completed", event_types)
+
+        self.assertEqual(len(published), 1)
+        self.assertEqual(published[0][0], 1)
+        self.assertEqual(published[0][1], run_id)
+        guide_json = published[0][2]
+        self.assertEqual(len(guide_json), 18)
+        self.assertEqual(guide_json["application"]["id"], str(app_id))
+        self.assertEqual(guide_json["metadata"]["guide_version"], 1)
+        self.assertEqual(guide_json["metadata"]["investigation_run_id"], str(run_id))
+        self.assertEqual(len(guide_json["evidence_summary"]), 1)
+        self.assertGreaterEqual(guide_json["testing"]["summary"]["passed"], 1)
+        self.assertNotIn("must-not-be-persisted", json.dumps(guide_json))
+        self.assertTrue(published[0][3])
 
 
 if __name__ == "__main__":
