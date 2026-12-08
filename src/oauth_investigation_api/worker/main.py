@@ -137,11 +137,36 @@ async def _run_production(settings: WorkerSettings) -> int:
     return 0
 
 
+async def _run_idle() -> int:
+    """Remain alive without loading DB settings or claiming queue work."""
+    shutdown_event = asyncio.Event()
+    _install_shutdown_handlers(shutdown_event)
+    sys.stderr.write(
+        "Investigation execution is disabled; worker is idle and will not claim jobs.\\n"
+    )
+    await shutdown_event.wait()
+    return 0
+
+
 def main() -> int:
+    # Hosted deployments stay alive but do not load DB credentials, connect to
+    # PostgreSQL, or claim queue items until execution is explicitly enabled.
+    if (
+        os.environ.get("WORKER_ENABLE_INVESTIGATION_PIPELINE") != "1"
+        and os.environ.get("WORKER_SMOKE_MODE") != "1"
+    ):
+        try:
+            return asyncio.run(_run_idle())
+        except KeyboardInterrupt:
+            return 0
+        except Exception:
+            sys.stderr.write("Worker idle runtime failed; inspect protected worker logs.\\n")
+            return 1
+
     try:
         settings = WorkerSettings.from_environment()
     except WorkerConfigurationError:
-        sys.stderr.write("Worker configuration is incomplete; refusing to start.\n")
+        sys.stderr.write("Worker configuration is incomplete; refusing to start.\\n")
         return 2
 
     if os.environ.get("WORKER_SMOKE_MODE") == "1":
@@ -151,16 +176,8 @@ def main() -> int:
             return 0
         except Exception:
             # Never print a DSN, lease capability, driver exception, or provider payload.
-            sys.stderr.write("Worker smoke runtime failed; inspect protected worker logs.\n")
+            sys.stderr.write("Worker smoke runtime failed; inspect protected worker logs.\\n")
             return 1
-
-    if os.environ.get("WORKER_ENABLE_INVESTIGATION_PIPELINE") != "1":
-        sys.stderr.write(
-            "Investigation execution is disabled. Set WORKER_ENABLE_INVESTIGATION_PIPELINE=1 "
-            "only after configuring the worker, OpenAI API key, evidence extraction model, "
-            "and guide model. Specialist agent proposals also require their configured model.\n"
-        )
-        return 2
 
     try:
         return asyncio.run(_run_production(settings))
@@ -169,7 +186,7 @@ def main() -> int:
     except Exception:
         # Do not expose configuration values, provider responses, or database details.
         sys.stderr.write(
-            "Investigation worker failed closed; inspect protected worker logs.\n"
+            "Investigation worker failed closed; inspect protected worker logs.\\n"
         )
         return 1
 
