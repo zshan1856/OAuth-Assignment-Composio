@@ -39,6 +39,15 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(str(raised.exception), "guide_run_identity_mismatch")
 
+    def test_tampered_source_metadata_is_rejected(self):
+        guide = dict(self.stage7["guide_json"])
+        guide["sources"] = [dict(guide["sources"][0], title="Fabricated source title")]
+        with self.assertRaises(GuideValidationError) as raised:
+            validate_guide_semantics(
+                guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+            )
+        self.assertEqual(str(raised.exception), "guide_sources_provenance_mismatch")
+
     def test_unknown_claim_reference_is_rejected(self):
         guide = dict(self.stage7["guide_json"])
         guide["setup_steps"] = [{
