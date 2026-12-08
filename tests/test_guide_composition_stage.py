@@ -92,6 +92,8 @@ class FakeRepository(WorkerLeaseRepository):
 
 class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
     async def test_composes_and_persists_only_after_snapshot_validation(self):
+        current_lease = lease()
+        current_snapshot = snapshot_for(current_lease)
         repository = FakeRepository(FakeConnection())
         persisted = {}
 
@@ -305,6 +307,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persist_terminal.call_args.args[6], "blocked")
 
     async def test_persistence_validation_failure_is_recorded_as_terminal_failure(self):
+        current_lease = lease()
         repository = FakeRepository(FakeConnection())
         stage = GuideCompositionStage(
             repository,
@@ -338,6 +341,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persist_terminal.call_args.args[7], "guide_document_too_large")
 
     async def test_provider_timeout_is_recorded_as_retryable_failure(self):
+        current_lease = lease()
         repository = FakeRepository(FakeConnection())
         stage = GuideCompositionStage(
             repository,
@@ -359,7 +363,7 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(stage, "_persist_terminal") as persist_terminal,
         ):
-            result = await stage.execute(lease())
+            result = await stage.execute(current_lease)
 
         self.assertEqual(result.status, "failed")
         self.assertEqual(result.reason, "provider_timeout")
