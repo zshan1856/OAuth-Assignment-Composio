@@ -20,7 +20,7 @@ from oauth_investigation_api.worker.lease import WorkerLease, WorkerLeaseReposit
 from oauth_investigation_api.worker.openai_structured_composer import (
     OpenAIStructuredGenerationError,
 )
-from test_guide_composition import draft, snapshot
+from test_guide_composition import draft, snapshot_for_run
 from test_guide_composition_models import SCHEMA_PATH, example_from_schema
 
 
