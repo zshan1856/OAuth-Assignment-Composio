@@ -42,13 +42,13 @@ logger = logging.getLogger("oauth_investigation_api")
 
 
 _BEARER_CREDENTIAL = re.compile(
-    r"(?i)(authorization\\s*[:=]\\s*bearer\\s+|bearer\\s+)([A-Za-z0-9_-]{43})"
+    r"(?i)(authorization\s*[:=]\s*bearer\s+|bearer\s+)([A-Za-z0-9_-]{43})"
 )
 
 
 def _redact_bearer_text(value: str) -> str:
     """Remove canonical 256-bit bearer values from rendered log text."""
-    return _BEARER_CREDENTIAL.sub(r"\\1[REDACTED]", value)
+    return _BEARER_CREDENTIAL.sub(r"\1[REDACTED]", value)
 
 
 def _install_process_log_redaction() -> None:
