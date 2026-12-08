@@ -421,8 +421,7 @@ class PlaywrightBrowserExecutor:
                   window.open = () => null;
                 })();
             """)
-            # Block WebSockets at the browser-context network boundary, not only
-            # by replacing the JavaScript constructor (which page code can evade).
+            # Deny WebSockets at the BrowserContext network boundary.
             async def deny_websocket(websocket_route: Any) -> None:
                 await websocket_route.close(
                     code=1008,
