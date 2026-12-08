@@ -83,6 +83,16 @@ BEGIN
   END IF;
 END $$;
 
+-- A guide-share bearer cannot be registered or used as a management token.
+SELECT set_config('oauth.capability_scope','workspace',true);
+SELECT set_config('oauth.capability_hash',repeat('aa',32),true);
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM private.oauth_api_reject_guide_token) <> 1 THEN
+    RAISE EXCEPTION 'Guide-share bearer was not recognized as invalid for management scope';
+  END IF;
+END $$;
+
 -- The management bearer is not interchangeable with its derived guide bearer.
 SELECT set_config('oauth.capability_hash',repeat('11',32),true);
 DO $$
