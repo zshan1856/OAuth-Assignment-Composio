@@ -75,6 +75,20 @@ class GuideCompositionStage:
             )
         except GuideCompositionError as exc:
             code = self._error_code(exc, "composition_snapshot_invalid")
+            if code == "composition_snapshot_load_failed":
+                await asyncio.to_thread(
+                    self._persist_terminal,
+                    lease,
+                    stage_run_id,
+                    trace_id,
+                    started_event_id,
+                    attempt_number,
+                    started_at,
+                    "failed",
+                    code,
+                    True,
+                )
+                return GuideCompositionExecution("failed", reason=code)
             await asyncio.to_thread(
                 self._persist_terminal,
                 lease,
@@ -355,6 +369,8 @@ class GuideCompositionStage:
         if status == "failed":
             if "rate_limit" in code:
                 category = "rate_limit_error"
+            elif "database" in code or "snapshot_load" in code or "persistence" in code:
+                category = "database_error"
             elif "provider" in code or "timeout" in code:
                 category = "provider_unavailable"
             elif any(token in code for token in (
