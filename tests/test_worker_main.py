@@ -26,11 +26,11 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
     def test_production_consumer_refuses_incomplete_pipeline_before_claiming(self):
         with self.assertRaises(PipelineNotReadyError) as raised:
             build_production_consumer(settings())
-        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[1:])
+        self.assertEqual(raised.exception.missing_stages, STAGE_ORDER[2:])
 
     def test_production_consumer_uses_orchestrator_when_all_handlers_exist(self):
         later = {}
-        for stage_name in STAGE_ORDER[1:]:
+        for stage_name in STAGE_ORDER[2:]:
             async def completed(_lease, _name=stage_name):
                 return StageExecutionResult(status="completed", detail=_name)
             later[stage_name] = completed
