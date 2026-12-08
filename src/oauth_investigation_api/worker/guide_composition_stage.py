@@ -55,7 +55,18 @@ class GuideCompositionStage:
         if not isinstance(lease, WorkerLease):
             raise TypeError("A valid in-memory worker lease is required.")
 
-        attempt = await asyncio.to_thread(self._begin_stage, lease)
+        snapshot: GuideCompositionInput | None = None
+        snapshot_error: GuideCompositionError | None = None
+        try:
+            snapshot = await asyncio.to_thread(
+                load_guide_composition_input, self.repository, lease
+            )
+        except GuideCompositionError as exc:
+            snapshot_error = exc
+        except Exception:
+            snapshot_error = GuideCompositionError("composition_snapshot_load_failed")
+
+        attempt = await asyncio.to_thread(self._begin_stage, lease, snapshot)
         if attempt.get("existing_output") is not None:
             return GuideCompositionExecution(
                 status="completed",
@@ -69,26 +80,25 @@ class GuideCompositionStage:
         attempt_number = attempt["attempt_number"]
         started_at = attempt["started_at"]
 
-        try:
-            snapshot = await asyncio.to_thread(
-                load_guide_composition_input, self.repository, lease
+        if snapshot_error is not None:
+            code = self._error_code(snapshot_error, "composition_snapshot_invalid")
+            failed = code == "composition_snapshot_load_failed"
+            await asyncio.to_thread(
+                self._persist_terminal,
+                lease,
+                stage_run_id,
+                trace_id,
+                started_event_id,
+                attempt_number,
+                started_at,
+                "failed" if failed else "blocked",
+                code,
+                failed,
             )
-        except GuideCompositionError as exc:
-            code = self._error_code(exc, "composition_snapshot_invalid")
-            if code == "composition_snapshot_load_failed":
-                await asyncio.to_thread(
-                    self._persist_terminal,
-                    lease,
-                    stage_run_id,
-                    trace_id,
-                    started_event_id,
-                    attempt_number,
-                    started_at,
-                    "failed",
-                    code,
-                    True,
-                )
-                return GuideCompositionExecution("failed", reason=code)
+            return GuideCompositionExecution("failed" if failed else "blocked", reason=code)
+
+        if snapshot is None:
+            code = "composition_snapshot_invalid"
             await asyncio.to_thread(
                 self._persist_terminal,
                 lease,
@@ -120,41 +130,6 @@ class GuideCompositionStage:
                 False,
             )
             return GuideCompositionExecution("blocked", reason=code)
-
-        try:
-            await asyncio.to_thread(
-                self._persist_input_reference, lease, stage_run_id, snapshot
-            )
-        except GuideCompositionError as exc:
-            code = self._error_code(exc, "stage_input_persistence_failed")
-            await asyncio.to_thread(
-                self._persist_terminal,
-                lease,
-                stage_run_id,
-                trace_id,
-                started_event_id,
-                attempt_number,
-                started_at,
-                "failed",
-                code,
-                False,
-            )
-            return GuideCompositionExecution("failed", reason=code)
-        except Exception:
-            code = "stage_input_persistence_failed"
-            await asyncio.to_thread(
-                self._persist_terminal,
-                lease,
-                stage_run_id,
-                trace_id,
-                started_event_id,
-                attempt_number,
-                started_at,
-                "failed",
-                code,
-                True,
-            )
-            return GuideCompositionExecution("failed", reason=code)
 
         try:
             output = await compose_guide(snapshot, self.composer)
@@ -278,7 +253,11 @@ class GuideCompositionStage:
         safe = re.sub(r"[^a-zA-Z0-9_.-]+", "_", raw).strip("_").lower()
         return safe[:96] or fallback
 
-    def _begin_stage(self, lease: WorkerLease) -> dict[str, Any]:
+    def _begin_stage(
+        self,
+        lease: WorkerLease,
+        snapshot: GuideCompositionInput | None = None,
+    ) -> dict[str, Any]:
         started_at = datetime.now(timezone.utc)
         with self.repository.fenced_transaction(lease) as connection:
             latest = connection.execute(
@@ -322,7 +301,7 @@ class GuideCompositionStage:
                     return {"existing_output": {**existing, "guide_json": guide}}
                 raise GuideCompositionError("existing_stage_output_invalid")
 
-            if latest is not None and latest[2] is None:
+            if latest is not None and latest[2] is None and latest[4] is not None:
                 stage_run_id = UUID(str(latest[0]))
                 attempt_number = int(latest[1])
                 started_at = latest[4] or started_at
@@ -366,27 +345,33 @@ class GuideCompositionStage:
             if not isinstance(trace_row, (tuple, list)) or len(trace_row) != 1:
                 raise GuideCompositionError("run_event_context_missing")
             trace_id = UUID(str(trace_row[0]))
-            stage_run_id = uuid4()
-            started_event_id = uuid4()
-            connection.execute(
+            stage_input = {
+                "contract_version": INPUT_CONTRACT,
+                "upstream_selection": "latest_attempts",
+                "guide_schema_version": "1.0",
+                "upstream_stages": self._upstream_stage_refs(snapshot) if snapshot is not None else [],
+                "source_count": len(snapshot.sources) if snapshot is not None else 0,
+                "claim_count": len(snapshot.claims) if snapshot is not None else 0,
+                "test_count": len(snapshot.tests) if snapshot is not None else 0,
+            }
+            inserted = connection.execute(
                 """
                 INSERT INTO private.oauth_investigation_stage_runs(
-                    id,run_id,stage_name,attempt_number,input_json,started_at,updated_at
-                ) VALUES (%s,%s,%s,%s,%s::jsonb,%s,clock_timestamp())
+                    run_id,stage_name,attempt_number,input_json,updated_at
+                ) VALUES (%s,%s,%s,%s::jsonb,clock_timestamp())
+                RETURNING id
                 """,
                 (
-                    stage_run_id,
                     lease.run_id,
                     STAGE_NAME,
                     attempt_number,
-                    json.dumps({
-                        "contract_version": INPUT_CONTRACT,
-                        "upstream_selection": "latest_attempts",
-                        "guide_schema_version": "1.0",
-                    }, separators=(",", ":")),
-                    started_at,
+                    json.dumps(stage_input, separators=(",", ":")),
                 ),
-            )
+            ).fetchone()
+            if not isinstance(inserted, (tuple, list)) or len(inserted) != 1:
+                raise GuideCompositionError("stage_row_creation_failed")
+            stage_run_id = UUID(str(inserted[0]))
+            started_event_id = uuid4()
             event = {
                 "event_id": str(started_event_id),
                 "event_version": "1.0",
@@ -421,51 +406,8 @@ class GuideCompositionStage:
             "started_event_id": started_event_id,
             "attempt_number": attempt_number,
             "started_at": started_at,
-            "input_json": {
-                "contract_version": INPUT_CONTRACT,
-                "upstream_selection": "latest_attempts",
-                "guide_schema_version": "1.0",
-            },
+            "input_json": stage_input,
         }
-
-    def _persist_input_reference(
-        self,
-        lease: WorkerLease,
-        stage_run_id: UUID,
-        snapshot: GuideCompositionInput,
-    ) -> None:
-        input_json = {
-            "contract_version": INPUT_CONTRACT,
-            "upstream_stages": [
-                {
-                    "stage_name": stage.stage_name,
-                    "stage_run_id": str(stage.stage_run_id),
-                    "attempt_number": stage.attempt_number,
-                    "status": stage.status,
-                }
-                for stage in snapshot.stages
-            ],
-            "source_count": len(snapshot.sources),
-            "claim_count": len(snapshot.claims),
-            "test_count": len(snapshot.tests),
-            "guide_schema_version": "1.0",
-        }
-        with self.repository.fenced_transaction(lease) as connection:
-            updated = connection.execute(
-                """
-                UPDATE private.oauth_investigation_stage_runs
-                SET input_json=%s::jsonb,updated_at=clock_timestamp()
-                WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
-                """,
-                (
-                    json.dumps(input_json, separators=(",", ":")),
-                    stage_run_id,
-                    lease.run_id,
-                    STAGE_NAME,
-                ),
-            )
-            if getattr(updated, "rowcount", 1) != 1:
-                raise GuideCompositionError("stage_input_not_writable")
 
     def _persist_terminal(
         self,
@@ -563,17 +505,11 @@ class GuideCompositionStage:
             updated = connection.execute(
                 """
                 UPDATE private.oauth_investigation_stage_runs
-                SET status=%s,output_json=%s::jsonb,error=%s::jsonb,
-                    started_at=COALESCE(started_at,%s),completed_at=%s,
-                    updated_at=clock_timestamp()
+                SET output_json=%s::jsonb,updated_at=clock_timestamp()
                 WHERE id=%s AND run_id=%s AND stage_name=%s AND status IS NULL
                 """,
                 (
-                    status,
                     json.dumps(output, separators=(",", ":")),
-                    json.dumps(error, separators=(",", ":")) if error is not None else None,
-                    started_at,
-                    completed_at,
                     stage_run_id,
                     lease.run_id,
                     STAGE_NAME,
