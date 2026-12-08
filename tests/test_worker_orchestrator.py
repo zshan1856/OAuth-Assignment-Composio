@@ -8,12 +8,12 @@ from oauth_investigation_api.worker.application_resolution import ResolutionExec
 from oauth_investigation_api.worker.lease import WorkerLease
 from oauth_investigation_api.worker.orchestrator import (
     ApplicationResolutionHandler,
-    ManagedOAuthLookupHandler,
     InvestigationOrchestrator,
     PipelineNotReadyError,
     StageExecutionResult,
     StageHandlerContractError,
     STAGE_ORDER,
+    build_investigation_orchestrator,
 )
 
 
@@ -48,17 +48,11 @@ class FakeApplicationResolutionStage:
         return self.result
 
 
-class FakeManagedOAuthLookupStage:
-    def __init__(self, result):
-        self.result = result
-        self.received = []
-
-    async def execute(self, lease):
-        self.received.append(lease)
-        return self.result
-
-
 class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_canonical_builder_registers_stage_three_without_optional_api_key(self):
+        orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
+        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[3:])
+
     async def test_incomplete_registry_fails_before_any_stage_runs(self):
         calls = []
 
@@ -136,18 +130,6 @@ class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
             calls,
             ["application_resolution", "managed_oauth_lookup"],
         )
-
-    async def test_managed_oauth_lookup_outcomes_are_completed_pipeline_stages(self):
-        lease = make_lease()
-        for lookup_status in ("supported", "unsupported", "ambiguous", "unavailable"):
-            with self.subTest(lookup_status=lookup_status):
-                expected = type("LookupResult", (), {"status": lookup_status})()
-                stage = FakeManagedOAuthLookupStage(expected)
-                handler = ManagedOAuthLookupHandler(stage)
-                actual = await handler(lease)
-                self.assertEqual(actual.status, "completed")
-                self.assertIs(actual.detail, expected)
-                self.assertEqual(stage.received, [lease])
 
     async def test_stage_one_adapter_returns_original_resolution_result(self):
         lease = make_lease()
