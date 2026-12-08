@@ -1,6 +1,6 @@
 # API 1 — Application identity resolution contract
 
-Status: **Approved API 1 application-identity and URL/input/SSRF contract.** Migration 005 adds the narrow generated-ID INSERT grants required by this contract. The migration and API 1 smoke test passed in disposable PostgreSQL 17 CI (Run #45); the earlier consolidated documentation revision passed PostgreSQL 17 CI Run #78, and the cross-contract revision at commit `7b90c35d2ee11319f703b9acf35cddd92a3e2b7d` passed PostgreSQL 17 CI Run #83. Later wording-only documentation updates did not change SQL or application code; no shared Supabase database was changed. The URL/input/SSRF policy was explicitly approved on 2026-12-07. Runtime fetch/browser egress controls and adversarial security tests remain outstanding; no shared Supabase database was changed.
+Status: **Approved API 1 application-identity and URL/input/SSRF contract.** Migration 005 adds the narrow generated-ID INSERT grants required by this contract. The migration and API 1 smoke test passed in disposable PostgreSQL 17 CI (Run #45); the earlier consolidated documentation revision passed PostgreSQL 17 CI Run #78, and the cross-contract revision at commit `7b90c35d2ee11319f703b9acf35cddd92a3e2b7d` passed PostgreSQL 17 CI Run #83. Later wording-only documentation updates did not change SQL or application code; no shared Supabase database was changed. The URL/input/SSRF policy was explicitly approved on 2026-12-07. PR #19 adds a reusable worker HTTPS fetch transport with DNS validation and numeric IP pinning. Wiring it into stage execution, Playwright/browser egress, network-level egress controls and the full adversarial release test matrix remain outstanding; no shared Supabase database was changed.
 
 ## Decision
 
@@ -26,7 +26,7 @@ The investigation stores the original submitted value in `submitted_input`; a pa
 
 ## Approved input, URL normalization and SSRF policy
 
-Status: **approved by the user on 2026-12-07**. This section freezes API 1 request validation and the outbound-fetch security requirements. It does not implement fetching or claim that the current runtime already enforces these controls.
+Status: **approved by the user on 2026-12-07**. This section freezes API 1 request validation and the outbound-fetch security requirements. PR #19 implements a reusable worker HTTPS transport for a portion of these controls; it is not yet wired into a live worker stage and does not cover browser or network-level egress.
 
 ### Input classification and limits
 
@@ -46,7 +46,7 @@ Status: **approved by the user on 2026-12-07**. This section freezes API 1 reque
 
 Before every outbound connection, resolve the hostname and inspect every returned IPv4 and IPv6 address. Reject the hostname if any answer is loopback, private, link-local, multicast, reserved, unspecified, or otherwise non-public. Reject resolution failures and ambiguous/mixed public-private answers. Do not allow IP-literal hosts as an alternate path around DNS checks.
 
-DNS validation alone is insufficient. To prevent DNS rebinding, the HTTP transport must connect to a validated address from the same resolution decision while retaining the original hostname for TLS SNI, certificate verification, and the HTTP Host header. It must not perform an unchecked second DNS resolution between validation and connection. If the selected HTTP transport cannot enforce this property, the fetch must fail closed.
+DNS validation alone is insufficient. To prevent DNS rebinding, the HTTP transport must connect to a validated address from the same resolution decision while retaining the original hostname for TLS SNI, certificate verification, and the HTTP Host header. It must not perform an unchecked second DNS resolution between validation and connection. If the selected HTTP transport cannot enforce this property, the fetch must fail closed. PR #19 implements this for the reusable aiohttp worker HTTPS transport by returning only validated numeric socket destinations, disabling connector DNS caching, and forcing a new connection for each request/redirect hop. The transport is not yet called by a live stage.
 
 ### Redirects and browser egress
 
@@ -74,11 +74,11 @@ DNS validation alone is insufficient. To prevent DNS rebinding, the HTTP transpo
 
 ### Architecture and persistence boundary
 
-This policy introduces no table, column, callable database function, public endpoint, event type, investigation stage, or event-envelope field. The existing `submitted_input` and `submitted_url` fields are sufficient. FastAPI validates request shape and URL syntax; the worker's fetch transport and Playwright runtime independently enforce outbound network controls. Canonical identity remains the responsibility of the existing `application_resolution` stage. No provisional canonical application is created.
+This policy introduces no table, column, callable database function, public endpoint, event type, investigation stage, or event-envelope field. The existing `submitted_input` and `submitted_url` fields are sufficient. FastAPI validates request shape and URL syntax. The worker's reusable HTTPS fetch transport now implements connection-time DNS validation and IP pinning, but it is not yet wired into a live stage. Playwright/browser and network-level egress controls remain outstanding. Canonical identity remains the responsibility of the existing `application_resolution` stage. No provisional canonical application is created.
 
 ### Required implementation tests
 
-Before enabling outbound fetching, tests must cover at least: name versus URL classification; exact length/body boundaries; malformed URLs; all prohibited schemes; user information; IPv4/IPv6 literals; public and prohibited DNS answers; mixed DNS answers; DNS rebinding/connection pinning; redirect count and per-hop validation; HTTPS downgrade; non-standard ports; redirects to private/metadata destinations; browser subresource/pop-up/download egress; timeout and cumulative budget; response-size enforcement; unsupported content types; and redaction of query strings, credentials, private addresses, and transport details. These are future runtime tests; approval of this contract is not evidence that they have passed.
+Before enabling outbound fetching, tests must cover at least: name versus URL classification; exact length/body boundaries; malformed URLs; all prohibited schemes; user information; IPv4/IPv6 literals; public and prohibited DNS answers; mixed DNS answers; DNS rebinding/connection pinning; redirect count and per-hop validation; HTTPS downgrade; non-standard ports; redirects to private/metadata destinations; browser subresource/pop-up/download egress; timeout and cumulative budget; response-size enforcement; unsupported content types; and redaction of query strings, credentials, private addresses, and transport details. PR #19 adds synthetic tests for the worker resolver, connector handoff, redirect revalidation/rebinding, timeouts, cumulative budget, and response-size controls. Those tests do not perform a live TLS handshake or outbound network request. Browser egress, network-level controls, supported content-type classification, full sensitive-data redaction, and the remaining end-to-end/adversarial cases are still release-gate work. Approval of this contract is not evidence that those outstanding tests have passed.
 
 ## API 1 idempotency
 
