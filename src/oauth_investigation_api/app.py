@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from .api1_body_limit import Api1BodyLimitMiddleware
 from .api1_router import router as api1_router
+from .api2_router import router as api2_router
 from .api3_router import router as api3_router
 from .api4_router import router as api4_router
 from .config import ApiSettings
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(api1_router)
+    app.include_router(api2_router)
     app.include_router(api3_router)
     app.include_router(api4_router)
     return app
