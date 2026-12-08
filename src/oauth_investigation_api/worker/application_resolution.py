@@ -24,6 +24,7 @@ from ..identity_resolution import (
 )
 from .lease import WorkerLease, WorkerLeaseRepository
 from .specialized_agent_contracts import (
+    build_agent_failure_assessment,
     validate_agent_envelope,
     validate_application_resolution_proposal,
 )
@@ -309,13 +310,10 @@ class ApplicationResolutionStage:
                         envelope.result, candidate_ids=candidate_ids
                     )
                     agent_assessment["proposal"] = proposal.model_dump(mode="json")
-            except Exception:
+            except Exception as exc:
                 # The agent is advisory; a failed or invalid proposal cannot
                 # weaken deterministic identity verification or block review.
-                agent_assessment = {
-                    "status": "unavailable",
-                    "limitations": ["application_resolver_agent_output_invalid_or_unavailable"],
-                }
+                agent_assessment = build_agent_failure_assessment("application_resolver", exc)
 
         fetch_observation: dict[str, Any] | None = None
         if fetch_target:
