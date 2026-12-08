@@ -134,6 +134,12 @@ def validate_guide_semantics(
             _add_finding(findings, "unknown_evidence_claim", "medium",
                          "evidence_summary/" + str(index),
                          "The evidence level for this claim is unknown.")
+        expected_test_ids = sorted(
+            str(test.id) for test in snapshot.tests
+            if str(expected.id) in test.test_plan.get("source_claim_ids", [])
+        )
+        if sorted(claim["test_run_ids"]) != expected_test_ids:
+            raise GuideValidationError("guide_claim_test_provenance_mismatch")
 
     # Validate all claim-key references emitted in instructional sections.
     claim_reference_fields = {
@@ -167,10 +173,15 @@ def validate_guide_semantics(
         actual = source_by_key[key]
         expected_url = expected.canonical_url or expected.source_url
         expected_domain = (urlsplit(expected_url).hostname or "").lower()
+        expected_claim_keys = sorted(
+            claim.claim_key or str(claim.id) for claim in snapshot.claims
+            if any(ref.source_id == expected.id for ref in claim.source_refs)
+        )
         if (
             actual["url"] != expected_url
             or actual["domain"] != expected_domain
             or actual["authority_level"] != expected.source_authority
+            or sorted(actual["supporting_claim_keys"]) != expected_claim_keys
         ):
             raise GuideValidationError("guide_source_record_mismatch")
     for key, expected in expected_claims.items():
@@ -307,8 +318,6 @@ class GuideValidationStage:
     """Validate Stage 7's draft against the frozen guide and persisted provenance."""
 
     def __init__(self, repository: WorkerLeaseRepository) -> None:
-        if not isinstance(repository, WorkerLeaseRepository):
-            raise TypeError("A worker lease repository is required.")
         self.repository = repository
 
     async def execute(self, lease: WorkerLease) -> GuideValidationExecution:
@@ -324,21 +333,38 @@ class GuideValidationStage:
             guide = _json_object(stage7["output_json"]).get("guide_json")
             if not isinstance(guide, dict):
                 raise GuideValidationError("stage7_guide_draft_missing")
-            result = validate_guide_semantics(
-                guide, expected_run_id=lease.run_id, snapshot=snapshot
-            )
+            guide_hash = _canonical_hash(guide)
             input_payload = {
                 "contract_version": INPUT_CONTRACT,
                 "guide_schema_version": "1.0",
                 "stage7_run_id": str(stage7["stage_run_id"]),
                 "stage7_attempt_number": stage7["attempt_number"],
-                "stage7_guide_sha256": result["guide_sha256"],
+                "stage7_guide_sha256": guide_hash,
                 "upstream_snapshot_sha256": snapshot_hash,
             }
             attempt = await asyncio.to_thread(self._begin_stage, lease, input_payload)
             if attempt.get("existing_output") is not None:
                 output = attempt["existing_output"]
             else:
+                try:
+                    result = validate_guide_semantics(
+                        guide, expected_run_id=lease.run_id, snapshot=snapshot
+                    )
+                except GuideValidationError as exc:
+                    output = {
+                        "contract_version": OUTPUT_CONTRACT,
+                        "validation_status": "invalid",
+                        "guide_sha256": guide_hash,
+                        "findings": [],
+                        "summary": {"finding_count": 0, "critical_count": 0,
+                                    "high_count": 0, "medium_count": 0, "low_count": 0},
+                        "error_code": str(exc),
+                        "validated_stage7_run_id": str(stage7["stage_run_id"]),
+                    }
+                    await asyncio.to_thread(
+                        self._persist_terminal, lease, attempt, "blocked", output
+                    )
+                    return GuideValidationExecution("blocked", output, str(exc))
                 output = {
                     "contract_version": OUTPUT_CONTRACT,
                     "validation_status": result["validation_status"],
