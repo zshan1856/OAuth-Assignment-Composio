@@ -540,6 +540,41 @@ class GuideValidationStage:
             event_type = "stage.completed" if status == "completed" else (
                 "stage.blocked" if status == "blocked" else "stage.failed"
             )
+            payload = {
+                "stage_name": STAGE_NAME,
+                "attempt_number": attempt["attempt_number"],
+                "stage_status": status,
+            }
+            error = None
+            if status == "completed":
+                payload.update({
+                    "started_at": _timestamp(attempt["started_at"]),
+                    "completed_at": _timestamp(now),
+                    "duration_ms": max(0, int((now - attempt["started_at"]).total_seconds() * 1000)),
+                })
+            elif status == "blocked":
+                payload.update({
+                    "blocking_reason": output.get("error_code") or "validation_findings_require_review",
+                    "description": "The Stage 7 guide draft did not satisfy the Stage 8 publication-readiness checks.",
+                })
+            else:
+                code = output.get("error_code") or "guide_validation_internal_error"
+                payload.update({
+                    "failure_reason": code,
+                    "failed_at": _timestamp(now),
+                    "retry_eligible": True,
+                })
+                error = {
+                    "error_id": str(uuid4()),
+                    "error_code": code,
+                    "error_category": "internal_error",
+                    "message": "Guide validation could not be completed.",
+                    "retryable": True,
+                    "retry_after_seconds": None,
+                    "http_status": None,
+                    "failed_component": STAGE_NAME,
+                    "details": {},
+                }
             event = {
                 "event_id": str(uuid4()), "event_version": "1.0",
                 "event_type": event_type, "event_timestamp": _timestamp(now),
@@ -549,13 +584,7 @@ class GuideValidationStage:
                 "sequence_number": 1,
                 "producer": {"producer_type": "deterministic_service",
                              "producer_name": STAGE_NAME, "producer_version": "1.0"},
-                "payload": {
-                    "stage_name": STAGE_NAME, "attempt_number": attempt["attempt_number"],
-                    "stage_status": status, "started_at": _timestamp(attempt["started_at"]),
-                    "completed_at": _timestamp(now),
-                    "duration_ms": max(0, int((now - attempt["started_at"]).total_seconds() * 1000)),
-                },
-                "artifact_refs": [], "error": None,
+                "payload": payload, "artifact_refs": [], "error": error,
                 "metadata": {"idempotency_key": "stage-" + status + ":" + str(stage_id)},
             }
             _append_event(connection, lease, event)
