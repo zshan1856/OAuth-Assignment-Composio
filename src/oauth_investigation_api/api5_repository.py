@@ -70,9 +70,14 @@ class Api5Repository:
                 "WHERE run_id = %s AND sequence_number > %s "
                 "ORDER BY sequence_number ASC LIMIT %s"
             )
-            rows = connection.execute(
-                sql, (run_id, after_sequence, limit + 1)
-            ).fetchall()
+            # PostgreSQL sequence_number is bigint. A larger non-negative cursor
+            # is valid but cannot match any persisted sequence, so return an empty page.
+            if after_sequence > 9_223_372_036_854_775_807:
+                rows = []
+            else:
+                rows = connection.execute(
+                    sql, (run_id, after_sequence, limit + 1)
+                ).fetchall()
 
         has_more = len(rows) > limit
         page_rows = rows[:limit]
