@@ -1,5 +1,6 @@
 """API 3 repository integration against disposable PostgreSQL 17."""
 
+import hashlib
 import os
 import unittest
 from uuid import UUID, uuid4
@@ -147,6 +148,7 @@ class Api3RepositoryPostgresTests(unittest.TestCase):
             result = Api3Repository(
                 database_url,
                 connect=connect_as_api,
+                capability_hash=hashlib.sha256(("A" * 43).encode()).digest(),
             ).get_investigation(UUID(investigation_id))
 
             self.assertEqual(result["investigation_id"], investigation_id)
