@@ -10,7 +10,7 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 - `load_guide_composition_input` reads the run, application identity, scenario input, latest attempt for each of the six upstream stages, and normalized source/claim/test rows using the current worker lease in one short transaction. It uses only existing tables and performs no writes.
 - `GuideCompositionInput` is the trusted, typed snapshot boundary from Phase 2.7.1.
-- The six upstream stage artifacts and normalized source, evidence-claim, and test rows must reconcile before composition.
+- The six upstream stage artifacts and normalized source, evidence-claim, and test rows must reconcile before composition. Stage 1's resolved identity is checked against the investigation; Stage 2/3 source lists are checked against the exact persisted source rows; tests are filtered to the selected latest Stage 5 attempt.
 - Normalized database rows are authoritative for source, claim, and test identities and persisted values. Stage outputs are used to verify ownership, provenance, and consistency, not to overwrite normalized records.
 - Stage 3 managed OAuth status is mapped deterministically through `map_managed_oauth`; ambiguity and failure remain unknown rather than being promoted to a positive or negative claim.
 - Planned tests remain distinct from executed tests. A planned or running test is never reported as passed.
@@ -21,7 +21,7 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 `OpenAIStructuredComposer` implements the existing injected composer callable using the OpenAI Responses API. It is not registered with the worker and is not invoked automatically.
 
 - The API key and model are supplied explicitly or loaded from `OPENAI_API_KEY` and `OPENAI_GUIDE_MODEL`.
-- The recommended initial guide model is `gpt-6.2-sol`: it supports the Responses API and Structured Outputs and is the lower-cost GPT-6.2 option. Model selection remains configurable; a real request is still required to validate the configured account and model access.
+- The example guide model is `gpt-6.2-sol`. Model selection remains configurable; a credential-backed smoke test is still required to validate account access and Structured Outputs compatibility.
 - The adapter explicitly sets `reasoning.effort=medium` and caps generated output at 12,000 tokens (90-second timeout; 128 KiB response limit). These are bounded defaults, not a claim that every guide will fit; incomplete output is rejected rather than persisted.
 - Developer instructions are sent as the first `developer` message, before the untrusted evidence/context `user` message. This follows the current GPT-6.2 Responses guidance and keeps source excerpts from becoming higher-priority instructions.
 - The provider schema projection removes the unsupported JSON Schema `uri` format constraint from URL string fields only. The frozen Guide JSON Schema and Pydantic `AnyUrl` validation retain URL validation after generation.
@@ -35,13 +35,13 @@ Compose the Stage 7 guide draft from the authoritative Stage 1–6 snapshot, whi
 
 ## Output and persistence
 
-The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction. It only finalizes a completed Stage 7 attempt. If upstream state requires review, the helper fails closed because a `stage.needs_review` event must be causally linked to an existing `review.required` event; this phase does not create review records.
+The complete document is validated using the Phase 2.7.2 `GuideDocument` generated from the frozen Guide JSON v1.0 schema. The output is stored in the existing Stage 7 stage-run `output_json` field with a composition contract version and generation metadata. The persistence helper requires the caller's current in-memory worker lease and runs inside the existing lease-fenced transaction. It only finalizes a completed Stage 7 attempt. Upstream attempts marked blocked or needs_review are rejected before generation; Stage 7 records an existing `stage.blocked` or `stage.failed` outcome when its own prerequisites or generation fail. This phase does not create review records.
 
 This is a Stage 7 draft only. It does not call the Stage 9 publication function or insert into `oauth_guide_versions`. The persisted stage-run row is finalized with `status='completed'` and `completed_at` in the same lease-fenced transaction as the matching `stage.completed` event. A failed upstream snapshot is recorded as `stage.blocked`; provider or schema failures are recorded as `stage.failed` with the frozen internal error envelope.
 
 ## Boundaries
 
-- No schema, migration, table, function, API endpoint, route, or framework additions.
+- No database schema, migration, table, function, API endpoint, route, or framework additions. The frozen Guide JSON Schema is packaged with the Python runtime and checked byte-for-byte against its documented artifact.
 - No change to the frozen Guide JSON contract or the Phase 2.7.1/2.7.2 contracts.
 - Stage 7 is registered by the canonical orchestrator only when a composer callable is explicitly injected. The default registry remains incomplete; Stages 8–9 remain fail-closed.
 - No queue activation or live model request is performed by the test suite.
