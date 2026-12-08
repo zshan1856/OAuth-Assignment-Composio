@@ -15,11 +15,13 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from oauth_investigation_api.worker.application_resolution import (
-    ApplicationResolutionStage,
-    VerifiedApplicationIdentity,
-)
+from oauth_investigation_api.worker.application_resolution import VerifiedApplicationIdentity
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
+from oauth_investigation_api.worker.orchestrator import (
+    STAGE_ORDER,
+    StageExecutionResult,
+    build_investigation_orchestrator,
+)
 
 
 CI_WORKER_PASSWORD = "oauth-worker-disposable-ci-only"
@@ -68,6 +70,16 @@ def official_evidence(domain="example.com"):
         "content_hash": None,
         "notes": "Synthetic CI fixture representing independently verified official evidence.",
     }]
+
+
+def completed_later_stage_handlers():
+    """Test-only placeholders; never registered by the production worker."""
+    handlers = {}
+    for stage_name in STAGE_ORDER[1:]:
+        async def completed(_lease, _stage_name=stage_name):
+            return StageExecutionResult(status="completed", detail=_stage_name)
+        handlers[stage_name] = completed
+    return handlers
 
 
 class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
@@ -192,15 +204,15 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         }
         investigation_id, run_id = self.create_run(candidate=candidate)
         repository, lease = self.claim(run_id)
-        stage = ApplicationResolutionStage(
+        orchestrator = build_investigation_orchestrator(
             repository,
+            later_stage_handlers=completed_later_stage_handlers(),
             fetcher=lambda *args, **kwargs: self.fail("No network fetch expected."),
         )
 
-        result = await stage.execute(lease)
-        self.assertEqual(result.status, "resolved")
-        self.assertEqual(result.application_id, app_id)
-        self.assertIsNone(result.review_id)
+        result = await orchestrator.run(lease)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.completed_stages, STAGE_ORDER)
 
         with admin_connection() as connection:
             linked = connection.execute(
@@ -249,15 +261,17 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         }
         investigation_id, run_id = self.create_run(candidate=candidate)
         repository, lease = self.claim(run_id)
-        stage = ApplicationResolutionStage(
+        orchestrator = build_investigation_orchestrator(
             repository,
+            later_stage_handlers=completed_later_stage_handlers(),
             fetcher=lambda *args, **kwargs: self.fail("No network fetch expected."),
         )
 
-        result = await stage.execute(lease)
+        result = await orchestrator.run(lease)
         self.assertEqual(result.status, "needs_review")
-        self.assertIsNone(result.application_id)
-        self.assertIsNotNone(result.review_id)
+        self.assertEqual(result.halted_stage, "application_resolution")
+        self.assertEqual(result.stage_result.status, "needs_review")
+        self.assertIsNotNone(result.stage_result.review_id)
 
         with admin_connection() as connection:
             linked = connection.execute(
@@ -312,15 +326,16 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             evidence=tuple(official_evidence("brandnew.example")),
             aliases=("Brand New",),
         )
-        stage = ApplicationResolutionStage(
+        orchestrator = build_investigation_orchestrator(
             repository,
+            later_stage_handlers=completed_later_stage_handlers(),
             identity_verifier=lambda context: identity,
             fetcher=lambda *args, **kwargs: self.fail("No user URL was submitted."),
         )
 
-        result = await stage.execute(lease)
-        self.assertEqual(result.status, "resolved")
-        self.assertIsNotNone(result.application_id)
+        result = await orchestrator.run(lease)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.completed_stages, STAGE_ORDER)
 
         with admin_connection() as connection:
             app = connection.execute(
