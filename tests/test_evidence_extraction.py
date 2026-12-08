@@ -477,7 +477,7 @@ class OpenAITransportValidationTests(unittest.IsolatedAsyncioTestCase):
 
         fake_connector = type("FakeConnector", (), {"closed": True})()
         with (
-            patch.object(module, "PinnedPublicResolver", return_value=object()),
+            patch.object(module, "PinnedPublicResolver", return_value=_FakeResolver()),
             patch.object(module.aiohttp, "TCPConnector", return_value=fake_connector),
             patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
                 WorkerFetchError("non_public_address")
@@ -493,7 +493,7 @@ class OpenAITransportValidationTests(unittest.IsolatedAsyncioTestCase):
 
         fake_connector = type("FakeConnector", (), {"closed": True})()
         with (
-            patch.object(module, "PinnedPublicResolver", return_value=object()),
+            patch.object(module, "PinnedPublicResolver", return_value=_FakeResolver()),
             patch.object(module.aiohttp, "TCPConnector", return_value=fake_connector),
             patch.object(module.aiohttp, "ClientSession", return_value=_FakeSession(
                 asyncio.TimeoutError()
