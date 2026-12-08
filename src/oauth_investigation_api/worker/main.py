@@ -16,6 +16,7 @@ from .consumer import WorkerQueueConsumer
 from .lease import WorkerLeaseRepository
 from .lifecycle import run_worker_lifecycle
 from .openai_structured_composer import OpenAIStructuredComposer
+from .openai_specialized_agent import OpenAISpecializedAgentClient
 from .orchestrator import (
     InvestigationOrchestrator,
     StageHandler,
@@ -34,6 +35,7 @@ def build_production_consumer(
     fetcher: Callable[..., Any] | None = None,
     composio_client: Any | None = None,
     evidence_client: Any | None = None,
+    specialized_agent_client: Any | None = None,
     browser_executor_factory: Callable[..., Any] | None = None,
 ) -> WorkerQueueConsumer:
     """Build the real queue consumer, refusing incomplete stage registries.
@@ -63,6 +65,7 @@ def build_production_consumer(
         browser_executor_factory=browser_executor_factory,
         guide_composer=guide_composer,
         guide_publication_enabled=guide_composer is not None,
+        specialized_agent_client=specialized_agent_client,
     )
     orchestrator.assert_ready()
     return WorkerQueueConsumer(
@@ -124,9 +127,11 @@ async def _run_production(settings: WorkerSettings) -> int:
     # Fail closed at startup when either required guide-composition setting is
     # absent. Stage 4 independently validates its own OpenAI configuration.
     guide_composer = OpenAIStructuredComposer.from_environment()
+    specialized_agent_client = OpenAISpecializedAgentClient.from_environment()
     consumer = build_production_consumer(
         settings,
         guide_composer=guide_composer,
+        specialized_agent_client=specialized_agent_client,
     )
     await run_worker_lifecycle(consumer.run, shutdown_event)
     return 0
