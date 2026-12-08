@@ -14,6 +14,11 @@ from .api1_models import InvestigationCreateRequest
 from .errors import ApiError, IDEMPOTENCY_CONFLICT
 
 
+API1_LOCK_TIMEOUT_MS = 2_000
+API1_STATEMENT_TIMEOUT_MS = 5_000
+API1_TRANSACTION_TIMEOUT_MS = 10_000
+
+
 def canonical_request_hash(body: InvestigationCreateRequest) -> str:
     """Hash the semantic request while preserving the exact submitted input."""
     canonical = {
@@ -87,7 +92,18 @@ class Api1Repository:
         with self._connect(
             self._database_url,
             connect_timeout=self._connect_timeout_seconds,
+            options=(
+                f"-c lock_timeout={API1_LOCK_TIMEOUT_MS} "
+                f"-c statement_timeout={API1_STATEMENT_TIMEOUT_MS} "
+                f"-c transaction_timeout={API1_TRANSACTION_TIMEOUT_MS}"
+            ),
         ) as connection:
+            # Verify the authenticated login for every write transaction. Health
+            # readiness is not a substitute for checking the actual write session.
+            database_role = connection.execute("SELECT session_user").fetchone()
+            if database_role != ("oauth_api",):
+                raise psycopg.OperationalError("API database connection must authenticate as oauth_api.")
+
             inserted = connection.execute(
                 """
                 INSERT INTO private.oauth_investigations (

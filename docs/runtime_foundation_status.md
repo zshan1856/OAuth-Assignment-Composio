@@ -7,7 +7,7 @@
 - Python package metadata with a single installed distribution version (0.1.0).
 - FastAPI application factory and API 11 GET /api/v1/health.
 - Health response uses the exact four-field healthy contract and installed package metadata version.
-- API 11 performs a bounded read-only PostgreSQL SELECT 1 readiness probe; it does not call OpenAI, Playwright or worker health.
+- API 11 performs a bounded read-only PostgreSQL session_user probe and is healthy only when the authenticated login is exactly oauth_api; it does not call OpenAI, Playwright or worker health.
 - Missing API database configuration or failed DB connectivity returns the shared generic service_unavailable/503 envelope.
 - Package metadata absence/invalidity prevents API startup.
 - Exact approved CORS origin/method/header allowlist is wired into FastAPI; actual WeWeb preview iframe Origin still needs browser verification.
@@ -18,10 +18,11 @@
 ## Explicitly not implemented
 
 - No investigation API routes other than API 11.
-- No database repository layer, migrations, SQL writes, queue claims or lease renewals.
+- API 1 has its own atomic create repository and transactional writes; the remaining investigation APIs, queue claims and lease renewals are not implemented in this slice. No shared Supabase migration has been applied.
 - No actual worker queue consumer or nine-stage orchestration.
 - No provider/Composio integration, URL fetching, DNS pinning, Playwright or artifact resolver.
-- No ingress/WAF rate limiting, API request-size/query limits or timeout enforcement beyond the health probe's bounded DB check.
+- API 1 write connections enforce the approved 2-second lock timeout, 5-second statement timeout and 10-second transaction timeout. API 11 retains its separate 2-second statement timeout.
+- No ingress/WAF rate limiting or API request/query controls beyond the already implemented API 1 body limit.
 - No Railway service configuration, secrets, deployment, telemetry destination or log-retention configuration.
 - No WeWeb frontend or synthetic-only UI warning.
 

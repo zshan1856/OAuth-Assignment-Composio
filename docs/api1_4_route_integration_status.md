@@ -39,6 +39,8 @@ Status: **Implementation added; PostgreSQL 17 CI validation passed (Run #114).**
 
 - API 1 never inserts a row into `oauth_applications`.
 - API 1 never sets `oauth_investigations.application_id`; response value is JSON null at creation.
+- The authenticated PostgreSQL `session_user` is checked as exactly `oauth_api` before any API 1 write, independently of the health probe. A privileged login using `SET ROLE oauth_api` is rejected.
+- API 1 write connections enforce the approved 2-second lock timeout, 5-second statement timeout and 10-second transaction timeout.
 - The existing `oauth_api` role and Migration 005's narrow generated-ID grants are used; no new grant or migration is introduced.
 - DNS preflight is an acceptance-time check only. It does not authorize a later worker connection.
 - Worker-side DNS revalidation, connection pinning, redirect validation, browser egress interception and network-level egress restrictions remain separate outstanding implementation work.
@@ -49,10 +51,10 @@ Status: **Implementation added; PostgreSQL 17 CI validation passed (Run #114).**
 
 - Invalid body, missing/blank idempotency header, invalid URL syntax/scheme, or DNS/address-policy rejection: HTTP 422 `validation_error`.
 - Same key with a different canonical request hash: HTTP 409 `idempotency_conflict`.
-- Missing API database configuration or a known database connection failure: HTTP 503 `service_unavailable`.
+- Missing API database configuration, a known database connection failure, or an authenticated database login other than `oauth_api`: HTTP 503 `service_unavailable`.
 - Unexpected programming/data-integrity failure: HTTP 500 `internal_error`.
 - Public error responses retain the shared five-field error object with `details: null`. No DNS answer, resolver reason, SQL text, constraint name, or internal address is exposed.
 
 ## Validation scope
 
-Tests use synthetic request bodies and mocked DNS. Repository behavior is tested both with fake connections and against the disposable PostgreSQL 17 CI service using the `oauth_api` role. GitHub Actions Run #114 passed all 66 Python tests, including the real PostgreSQL API 1 create/event/idempotency integration test; the migration, security, SQL smoke, concurrency, rollback, and baseline-restoration steps also passed. No shared Supabase connection, live DNS request, outbound HTTP fetch, provider call, Railway change, secret change, deployment, or merge is performed by this increment.
+Tests use synthetic request bodies and mocked DNS. Repository behavior is tested both with fake connections and against the disposable PostgreSQL 17 CI service using the `oauth_api` role. The API 1 repository verifies `session_user` inside every write transaction and configures the approved database timeout budgets. GitHub Actions Run #114 passed all 66 Python tests, including the real PostgreSQL API 1 create/event/idempotency integration test; the migration, security, SQL smoke, concurrency, rollback, and baseline-restoration steps also passed. No shared Supabase connection, live DNS request, outbound HTTP fetch, provider call, Railway change, secret change, deployment, or merge is performed by this increment.
