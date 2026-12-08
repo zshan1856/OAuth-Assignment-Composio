@@ -54,6 +54,8 @@ jobs:
       - name: Install Chromium for controlled browser execution
         run: |
           python -m playwright install --with-deps chromium
+      - name: Build dedicated worker Docker image
+        run: docker build --file Dockerfile.worker --tag oauth-assignment-worker:ci .
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
