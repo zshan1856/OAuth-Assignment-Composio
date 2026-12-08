@@ -60,8 +60,8 @@ class FakeConnection:
         self.queries.append((normalized, params))
         if "SELECT id,attempt_number,status,output_json" in normalized:
             return FakeCursor(self.latest)
-        if "SELECT event_id,trace_id" in normalized:
-            return FakeCursor((uuid4(), uuid4()))
+        if "SELECT trace_id" in normalized:
+            return FakeCursor((uuid4(),))
         if "SELECT id,status FROM private.oauth_investigation_stage_runs" in normalized:
             return FakeCursor((params[0], None))
         return FakeCursor(rowcount=1)
