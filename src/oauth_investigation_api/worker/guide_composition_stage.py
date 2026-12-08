@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from uuid import UUID, uuid4
 
 from .application_resolution import _append_event, _timestamp
@@ -20,10 +20,7 @@ from .guide_composition import (
 from .guide_composition_contract import GuideCompositionInput
 from .guide_composition_repository import load_guide_composition_input
 from .lease import WorkerLease, WorkerLeaseRepository
-from .openai_structured_composer import (
-    OpenAIStructuredComposer,
-    OpenAIStructuredGenerationError,
-)
+from .openai_structured_composer import OpenAIStructuredGenerationError
 
 STAGE_NAME = "guide_composition"
 
@@ -46,7 +43,7 @@ class GuideCompositionStage:
         self,
         repository: WorkerLeaseRepository,
         *,
-        composer: Callable[[dict[str, Any], dict[str, Any]], Any] | OpenAIStructuredComposer,
+        composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]],
     ) -> None:
         if not callable(composer):
             raise TypeError("A guide composer callable is required.")
