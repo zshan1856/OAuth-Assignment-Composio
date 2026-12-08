@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import unittest
+
+from oauth_investigation_api.worker.guide_composition import compose_guide
+from oauth_investigation_api.worker.guide_validation_stage import (
+    GuideValidationError,
+    validate_guide_semantics,
+)
+from test_guide_composition import draft, snapshot
+
+
+class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.snapshot = snapshot()
+
+        async def composer(_context, _schema):
+            return draft()
+
+        self.stage7 = await compose_guide(self.snapshot, composer)
+
+    async def test_valid_guide_passes_schema_and_provenance_validation(self):
+        result = validate_guide_semantics(
+            self.stage7["guide_json"],
+            expected_run_id=self.snapshot.run_id,
+            snapshot=self.snapshot,
+        )
+        self.assertEqual(result["validation_status"], "valid")
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["summary"]["finding_count"], 0)
+        self.assertEqual(len(result["guide_sha256"]), 64)
+
+    def test_wrong_run_identity_is_rejected(self):
+        guide = dict(self.stage7["guide_json"])
+        guide["metadata"] = dict(guide["metadata"], investigation_run_id="00000000-0000-0000-0000-000000000000")
+        with self.assertRaises(GuideValidationError) as raised:
+            validate_guide_semantics(
+                guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+            )
+        self.assertEqual(str(raised.exception), "guide_run_identity_mismatch")
+
+    def test_unknown_claim_reference_is_rejected(self):
+        guide = dict(self.stage7["guide_json"])
+        guide["setup_steps"] = [{
+            "step_number": 1, "step_key": "configure", "title": "Configure",
+            "description": "Configure OAuth.", "action_type": "oauth_configuration",
+            "responsible_party": "human", "required": True, "estimated_minutes": None,
+            "portal_url": None, "instructions": [], "expected_outcome": "Configured",
+            "depends_on": [], "evidence_claim_keys": ["missing.claim"], "warnings": [],
+        }]
+        with self.assertRaises(GuideValidationError) as raised:
+            validate_guide_semantics(
+                guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+            )
+        self.assertEqual(str(raised.exception), "guide_claim_reference_missing")
+
+    def test_planned_test_cannot_be_reported_as_passed(self):
+        guide = dict(self.stage7["guide_json"])
+        guide["testing"] = {
+            **guide["testing"],
+            "checks_performed": [{
+                "test_key": str(self.snapshot.tests[0].id),
+                "title": "Planned check", "description": "Not executed",
+                "test_type": "documentation_verification", "status": "passed",
+                "executed_at": None, "observed_result": "Passed",
+                "test_run_id": str(self.snapshot.tests[0].id),
+                "evidence_claim_keys": ["redirect_uri.exact"], "limitations": [],
+            }],
+            "checks_not_performed": [],
+            "summary": {"total": 1, "passed": 1, "failed": 0, "blocked": 0,
+                        "skipped": 0, "inconclusive": 0},
+        }
+        with self.assertRaises(GuideValidationError) as raised:
+            validate_guide_semantics(
+                guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+            )
+        self.assertEqual(str(raised.exception), "planned_test_reported_as_executed")
+
+    def test_conflicting_claim_requires_review(self):
+        guide = dict(self.stage7["guide_json"])
+        claim = dict(guide["evidence_summary"][0], verification_status="conflicting")
+        guide["evidence_summary"] = [claim]
+        result = validate_guide_semantics(
+            guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+        )
+        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertEqual(result["findings"][0]["code"], "conflicting_evidence_claim")
+
+    def test_setup_dependency_cycle_is_rejected(self):
+        guide = dict(self.stage7["guide_json"])
+        base = {
+            "title": "Step", "description": "Do work", "action_type": "other",
+            "responsible_party": "human", "required": True, "estimated_minutes": None,
+            "portal_url": None, "instructions": [], "expected_outcome": "Done",
+            "evidence_claim_keys": [], "warnings": [],
+        }
+        guide["setup_steps"] = [
+            {**base, "step_number": 1, "step_key": "one", "depends_on": ["two"]},
+            {**base, "step_number": 2, "step_key": "two", "depends_on": ["one"]},
+        ]
+        with self.assertRaises(GuideValidationError) as raised:
+            validate_guide_semantics(
+                guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+            )
+        self.assertEqual(str(raised.exception), "setup_step_dependency_cycle")
+
+
+if __name__ == "__main__":
+    unittest.main()
