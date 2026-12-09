@@ -39,7 +39,7 @@ INSERT INTO private.oauth_guide_versions (
 SET SESSION AUTHORIZATION oauth_api;
 
 -- Column privileges must not expose either persisted capability fingerprint.
-DO $
+DO $privilege_check$
 BEGIN
   IF has_column_privilege(current_user, 'private.oauth_investigations', 'workspace_token_hash', 'SELECT') THEN
     RAISE EXCEPTION 'oauth_api can SELECT workspace_token_hash';
