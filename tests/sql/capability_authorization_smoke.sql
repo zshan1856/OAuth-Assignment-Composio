@@ -51,7 +51,7 @@ BEGIN
      OR NOT has_column_privilege(current_user, 'private.oauth_investigations', 'create_request_hash', 'SELECT') THEN
     RAISE EXCEPTION 'oauth_api lost required safe investigation SELECT privileges';
   END IF;
-END $;
+END $privilege_check$;
 
 -- No validated capability context: private rows remain invisible.
 SELECT set_config('oauth.capability_scope','',true);
