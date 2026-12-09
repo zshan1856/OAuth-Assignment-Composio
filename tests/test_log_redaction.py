@@ -58,17 +58,19 @@ class LogRedactionTests(unittest.TestCase):
     def test_non_secret_access_log_arguments_remain_unchanged(self):
         logger = logging.getLogger("uvicorn.access")
         args = (
-            "GET /api/v1/health HTTP/1.1",
-            200,
+            "127.0.0.1:54321",
             "GET",
             "/api/v1/health",
-            "127.0.0.1:54321",
+            "1.1",
+            200,
         )
         record = logger.makeRecord(
-            logger.name, logging.INFO, __file__, 80, "%s", args, None
+            logger.name, logging.INFO, __file__, 80, "", args, None
         )
 
-        rendered = AccessFormatter("%(levelprefix)s %(message)s").format(record)
+        rendered = AccessFormatter(
+            '%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s'
+        ).format(record)
 
         self.assertIn("/api/v1/health", rendered)
         self.assertEqual(record.args, args)
