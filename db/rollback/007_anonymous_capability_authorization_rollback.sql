@@ -52,6 +52,10 @@ DROP VIEW private.oauth_api_guide_access;
 REVOKE INSERT (workspace_token_hash, guide_share_token_hash)
   ON private.oauth_investigations FROM oauth_api;
 
+-- Restore Migration 003's original table-level read grant after Migration 007
+-- revoked it and replaced it with safe column-level grants.
+GRANT SELECT ON private.oauth_investigations TO oauth_api;
+
 DROP INDEX IF EXISTS private.oauth_investigations_workspace_created_idx;
 ALTER TABLE private.oauth_investigations
   DROP CONSTRAINT IF EXISTS oauth_investigations_capability_hashes_ck,
