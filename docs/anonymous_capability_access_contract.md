@@ -9,7 +9,8 @@ Status: **Approved design revision.** The user approved revising the affected AP
 - Preserve the existing eleven API operations, nine-stage investigation pipeline, nine-table architecture, and five callable `oauth_*` database functions.
 - Do not expose one browser user's investigations or guide content to another user.
 - Separate management authority from read-only guide sharing.
-- Never store raw capability tokens in PostgreSQL, logs, URLs, event payloads, or idempotency snapshots.
+- Never store raw capability tokens in PostgreSQL, logs, URL paths, URL query parameters, event payloads, or idempotency snapshots.
+- The sole exception is the investigation-specific read-only guide-share token, which may temporarily appear in the URL fragment (`#cap=<share-token>`) to support sharing. The guide page must extract the token, remove the fragment from the visible address bar as soon as practical, and retain the token only in transient page memory for the API 6–8 requests. The workspace management token must never appear in any URL.
 - Enforce authorization on every resource read/write, including nested run, event, review and guide-version identifiers.
 
 ## 2. Capability model
