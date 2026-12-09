@@ -38,6 +38,21 @@ INSERT INTO private.oauth_guide_versions (
 
 SET SESSION AUTHORIZATION oauth_api;
 
+-- Column privileges must not expose either persisted capability fingerprint.
+DO $
+BEGIN
+  IF has_column_privilege(current_user, 'private.oauth_investigations', 'workspace_token_hash', 'SELECT') THEN
+    RAISE EXCEPTION 'oauth_api can SELECT workspace_token_hash';
+  END IF;
+  IF has_column_privilege(current_user, 'private.oauth_investigations', 'guide_share_token_hash', 'SELECT') THEN
+    RAISE EXCEPTION 'oauth_api can SELECT guide_share_token_hash';
+  END IF;
+  IF NOT has_column_privilege(current_user, 'private.oauth_investigations', 'id', 'SELECT')
+     OR NOT has_column_privilege(current_user, 'private.oauth_investigations', 'create_request_hash', 'SELECT') THEN
+    RAISE EXCEPTION 'oauth_api lost required safe investigation SELECT privileges';
+  END IF;
+END $;
+
 -- No validated capability context: private rows remain invisible.
 SELECT set_config('oauth.capability_scope','',true);
 SELECT set_config('oauth.capability_hash','',true);
