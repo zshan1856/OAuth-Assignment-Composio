@@ -20,19 +20,19 @@ class LogRedactionTests(unittest.TestCase):
             logging.INFO,
             __file__,
             42,
-            "%s",
+            "",
             (
-                "GET /api/v1/investigations HTTP/1.1",
-                200,
+                "127.0.0.1:54321",
                 "GET",
                 f"/api/v1/investigations?Authorization=Bearer {self.token}",
-                "127.0.0.1:54321",
+                "1.1",
+                200,
             ),
             None,
         )
 
         self.assertEqual(len(record.args), 5)
-        rendered = AccessFormatter("%(levelprefix)s %(message)s").format(record)
+        rendered = AccessFormatter('%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s').format(record)
 
         self.assertNotIn(self.token, rendered)
         self.assertIn("[REDACTED]", rendered)
