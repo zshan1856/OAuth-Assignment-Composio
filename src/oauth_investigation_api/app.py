@@ -63,14 +63,37 @@ def _install_process_log_redaction() -> None:
     if getattr(current_factory, "_oauth_bearer_redaction", False):
         return
 
+    def redact_argument(value):
+        if isinstance(value, str):
+            return _redact_bearer_text(value)
+        if isinstance(value, tuple):
+            return tuple(redact_argument(item) for item in value)
+        if isinstance(value, list):
+            return [redact_argument(item) for item in value]
+        if isinstance(value, dict):
+            return {key: redact_argument(item) for key, item in value.items()}
+        return value
+
     def redacting_factory(*args, **kwargs):
         record = current_factory(*args, **kwargs)
-        try:
-            rendered = record.getMessage()
-        except Exception:
-            rendered = "[unrenderable log message]"
-        record.msg = _redact_bearer_text(rendered)
-        record.args = ()
+
+        # Preserve the message/argument structure required by specialised
+        # formatters such as Uvicorn's AccessFormatter. Sanitize string
+        # arguments in place structurally, without collapsing the tuple.
+        record.msg = redact_argument(record.msg)
+        record.args = redact_argument(record.args)
+        original_get_message = record.getMessage
+
+        # Also sanitize after %-formatting, covering credentials split between
+        # the format string and its arguments.
+        def sanitized_get_message():
+            try:
+                rendered = original_get_message()
+            except Exception:
+                return "[unrenderable log message]"
+            return _redact_bearer_text(rendered)
+
+        record.getMessage = sanitized_get_message
         return record
 
     redacting_factory._oauth_bearer_redaction = True
