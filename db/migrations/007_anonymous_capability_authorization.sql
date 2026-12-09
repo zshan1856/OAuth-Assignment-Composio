@@ -2,6 +2,12 @@
 -- Candidate only. Validate in disposable PostgreSQL 17 CI before any shared deployment.
 BEGIN;
 
+-- Temporary migration-owner permissions: allow the migration executor to
+-- transfer the two capability views to their least-privilege owner. Restore
+-- the existing membership options and remove schema CREATE before commit.
+GRANT CREATE ON SCHEMA private TO oauth_function_owner;
+GRANT oauth_function_owner TO postgres WITH SET TRUE;
+
 ALTER TABLE private.oauth_investigations
   ADD COLUMN workspace_token_hash bytea,
   ADD COLUMN guide_share_token_hash bytea;
@@ -47,6 +53,10 @@ WHERE current_setting('oauth.capability_scope', true)='workspace'
     END
 LIMIT 1;
 ALTER VIEW private.oauth_api_reject_guide_token OWNER TO oauth_function_owner;
+
+-- Revert both temporary permissions inside this transaction.
+GRANT oauth_function_owner TO postgres WITH SET FALSE;
+REVOKE CREATE ON SCHEMA private FROM oauth_function_owner;
 GRANT SELECT ON private.oauth_api_reject_guide_token TO oauth_api;
 
 -- Remove Migration 003's broad public-prototype read policies.
