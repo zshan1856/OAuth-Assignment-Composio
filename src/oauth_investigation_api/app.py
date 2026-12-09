@@ -65,12 +65,19 @@ def _install_process_log_redaction() -> None:
 
     def redacting_factory(*args, **kwargs):
         record = current_factory(*args, **kwargs)
-        try:
-            rendered = record.getMessage()
-        except Exception:
-            rendered = "[unrenderable log message]"
-        record.msg = _redact_bearer_text(rendered)
-        record.args = ()
+        original_get_message = record.getMessage
+
+        # Redact only after the logger has applied its %-format arguments.
+        # Uvicorn's AccessFormatter requires the original five-element args
+        # tuple, so mutating record.msg/record.args here breaks access logging.
+        def sanitized_get_message():
+            try:
+                rendered = original_get_message()
+            except Exception:
+                return "[unrenderable log message]"
+            return _redact_bearer_text(rendered)
+
+        record.getMessage = sanitized_get_message
         return record
 
     redacting_factory._oauth_bearer_redaction = True
