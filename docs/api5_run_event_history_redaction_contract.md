@@ -1,3 +1,7 @@
+> **Security amendment — API 5 (2026-12-09):** This document is subject to and MUST be read with [the Anonymous Capability Access Contract](anonymous_capability_access_contract.md). That contract supersedes any earlier statement here that describes this operation as public, unauthenticated, globally readable, or lacking user/workspace isolation. API 5 requires the workspace management capability and must resolve the run through its parent investigation before returning the existing redacted projection. The security amendment changes authorization requirements only; preserve this document's request/response validation and domain-specific rules unless the capability contract explicitly states otherwise.
+
+---
+
 # API 5 — Run event history and public redaction contract
 
 Status: **User-approved public projection/redaction policy (2026-12-07).** This is a read-only API contract. It does not add a table, column, callable database function, endpoint, event type, investigation stage, or persisted event-envelope field. It defines a safe public projection of the existing 14-field stored event envelope; it does not claim that the FastAPI route has been implemented.

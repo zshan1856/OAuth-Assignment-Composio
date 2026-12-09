@@ -1,3 +1,7 @@
+> **Security amendment — API 9 (2026-12-09):** This document is subject to and MUST be read with [the Anonymous Capability Access Contract](anonymous_capability_access_contract.md). That contract supersedes any earlier statement here that describes this operation as public, unauthenticated, globally readable, or lacking user/workspace isolation. This operation requires the workspace management capability and must verify the path investigation and every nested review/run identifier against that workspace before any read or mutation. The security amendment changes authorization requirements only; preserve this document's request/response validation and domain-specific rules unless the capability contract explicitly states otherwise.
+
+---
+
 # API 9 — Review input and response contract
 
 Status: approved Phase A.4.1 Blocker 3 contract. This is a contract and disposable-database implementation candidate; it does not change shared Supabase.

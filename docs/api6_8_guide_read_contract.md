@@ -1,3 +1,7 @@
+> **Security amendment — APIs 6–8 (2026-12-09):** This document is subject to and MUST be read with [the Anonymous Capability Access Contract](anonymous_capability_access_contract.md). That contract supersedes any earlier statement here that describes this operation as public, unauthenticated, globally readable, or lacking user/workspace isolation. APIs 6–8 require the investigation-specific read-only guide-share capability; a workspace management token is not a substitute. Guide-version IDs must be scoped through their parent investigation. The security amendment changes authorization requirements only; preserve this document's request/response validation and domain-specific rules unless the capability contract explicitly states otherwise.
+
+---
+
 # APIs 6–8 — Published guide read contract
 
 Status: approved Phase A.4.1 Blocker 4 contract. These read-only API shapes and metadata derivation rules are frozen. No schema migration or architecture-count change is required.

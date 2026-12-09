@@ -1,3 +1,7 @@
+> **Security amendment — APIs 2–3 (2026-12-09):** This document is subject to and MUST be read with [the Anonymous Capability Access Contract](anonymous_capability_access_contract.md). That contract supersedes any earlier statement here that describes this operation as public, unauthenticated, globally readable, or lacking user/workspace isolation. API 2 lists only investigations in the presented workspace; API 3 requires the workspace management capability. The prior global/public-list semantics are superseded. The security amendment changes authorization requirements only; preserve this document's request/response validation and domain-specific rules unless the capability contract explicitly states otherwise.
+
+---
+
 # APIs 2–3 — Investigation read contracts
 
 Status: approved Phase A.4.1 Blocker 5 contract. These are read-only API contracts. No table, column, callable function, endpoint, event type, or investigation stage is added. This document freezes public response shapes and read-model derivation; it does not claim FastAPI implementation exists.
