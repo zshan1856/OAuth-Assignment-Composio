@@ -8,6 +8,8 @@ from uuid import UUID
 
 import psycopg
 
+from .capabilities import set_capability_context
+
 
 class InvestigationNotFoundError(Exception):
     """The requested investigation does not exist."""
@@ -92,11 +94,15 @@ class Api6To8Repository:
         connect: Callable[..., Any] = psycopg.connect,
         connect_timeout_seconds: int = 3,
         statement_timeout_ms: int = 5_000,
+        capability_hash: bytes | None = None,
     ) -> None:
         self._database_url = database_url
         self._connect = connect
         self._connect_timeout_seconds = connect_timeout_seconds
         self._statement_timeout_ms = statement_timeout_ms
+        if capability_hash is not None and len(capability_hash) != 32:
+            raise ValueError("Guide capability hash must be 32 bytes.")
+        self._capability_hash = capability_hash
 
     def _connection(self):
         options = f"-c statement_timeout={int(self._statement_timeout_ms)}"
@@ -159,10 +165,19 @@ class Api6To8Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "guide")
             self._verify_api_role(connection)
             exists = connection.execute(
-                "SELECT id FROM private.oauth_investigations WHERE id = %s",
-                (investigation_id,),
+                """
+                SELECT id FROM private.oauth_investigations WHERE id = %s
+                UNION ALL
+                SELECT investigation_id AS id
+                FROM private.oauth_api_guide_access
+                WHERE investigation_id = %s
+                LIMIT 1
+                """,
+                (investigation_id, investigation_id),
             ).fetchone()
             if exists is None:
                 raise InvestigationNotFoundError
@@ -199,10 +214,19 @@ class Api6To8Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "guide")
             self._verify_api_role(connection)
             exists = connection.execute(
-                "SELECT id FROM private.oauth_investigations WHERE id = %s",
-                (investigation_id,),
+                """
+                SELECT id FROM private.oauth_investigations WHERE id = %s
+                UNION ALL
+                SELECT investigation_id AS id
+                FROM private.oauth_api_guide_access
+                WHERE investigation_id = %s
+                LIMIT 1
+                """,
+                (investigation_id, investigation_id),
             ).fetchone()
             if exists is None:
                 raise InvestigationNotFoundError
@@ -252,6 +276,8 @@ class Api6To8Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "guide")
             self._verify_api_role(connection)
             row = connection.execute(
                 _GUIDE_PROJECTION + " WHERE g.id = %s",

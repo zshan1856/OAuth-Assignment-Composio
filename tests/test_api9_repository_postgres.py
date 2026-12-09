@@ -9,12 +9,14 @@ from psycopg.types.json import Jsonb
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api9_models import ReviewResponseRequest
 from oauth_investigation_api.api9_repository import (
     Api9Repository,
     ReviewAlreadyResolvedError,
     ReviewIdempotencyConflictError,
     ReviewValidationError,
+    ReviewNotFoundError,
 )
 
 
@@ -42,6 +44,7 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
                 application_input=f"Synthetic API 9 fixture {uuid4()}",
             ),
             f"ci-api9-create-{uuid4()}",
+            "A" * 43,
             package_version="0.1.0",
         )
         investigation_id = UUID(created["investigation_id"])
@@ -174,7 +177,10 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
             )
 
     def _repository(self):
-        return Api9Repository(self.database_url, connect=self._connect_api)
+        return Api9Repository(
+            self.database_url, connect=self._connect_api,
+            capability_hash=token_hash("A" * 43),
+        )
 
     def _completion(self, submitted_inputs, summary="Selected access."):
         return ReviewResponseRequest.model_validate({
@@ -377,6 +383,36 @@ class Api9RepositoryPostgresTests(unittest.TestCase):
                 self.assertEqual(event, ("review.dismissed", stage_id, "user_cancelled"))
         finally:
             self._cleanup(investigation_id, run_id, stage_id)
+
+
+    def test_authorized_investigation_cannot_be_paired_with_foreign_review_id(self):
+        investigation_a, run_a, review_a, stage_a = self._create_review()
+        investigation_b, run_b, review_b, stage_b = self._create_review()
+        try:
+            # Both investigations are visible to this workspace capability.
+            # The review identifier must still belong to the investigation in
+            # the request; a valid investigation ID cannot authorize another
+            # investigation's review.
+            with self.assertRaises(ReviewNotFoundError):
+                self._repository().respond_to_review(
+                    investigation_a,
+                    review_b,
+                    ReviewResponseRequest(action="dismiss", response=None),
+                    f"api9-foreign-review-{uuid4()}",
+                )
+            with psycopg.connect(self.database_url) as connection:
+                row = connection.execute(
+                    """
+                    SELECT status
+                    FROM private.oauth_investigation_runs
+                    WHERE id=%s
+                    """,
+                    (run_b,),
+                ).fetchone()
+            self.assertEqual(row, ("needs_review",))
+        finally:
+            self._cleanup(investigation_a, run_a, stage_a)
+            self._cleanup(investigation_b, run_b, stage_b)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Header, Request
 from starlette.concurrency import run_in_threadpool
 
 from .api10_models import RunRequest
+from .capabilities import workspace_capability
 from .api10_repository import (
     Api10Repository, InvestigationNotFoundError, RunNotResumableError,
     ActiveRunExistsError, IdempotencyConflictError, Api10ForbiddenError,
@@ -33,6 +34,7 @@ async def create_run(
         raise _error(503, SERVICE_UNAVAILABLE.code, SERVICE_UNAVAILABLE.message, True)
     repository = Api10Repository(
         settings.database_url,
+        capability_hash=workspace_capability(request),
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=settings.database_statement_timeout_ms,
     )

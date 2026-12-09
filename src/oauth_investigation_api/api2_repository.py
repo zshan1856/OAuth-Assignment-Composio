@@ -7,7 +7,10 @@ from typing import Any
 
 import psycopg
 
+from .errors import ApiError
+
 from .api2_cursor import decode_cursor, encode_cursor
+from .capabilities import set_capability_context
 
 
 class Api2Repository:
@@ -21,12 +24,16 @@ class Api2Repository:
         connect: Callable[..., Any] = psycopg.connect,
         connect_timeout_seconds: int = 3,
         statement_timeout_ms: int = 5_000,
+        capability_hash: bytes | None = None,
     ) -> None:
         self._database_url = database_url
         self._cursor_signing_key = cursor_signing_key
         self._connect = connect
         self._connect_timeout_seconds = connect_timeout_seconds
         self._statement_timeout_ms = statement_timeout_ms
+        if capability_hash is not None and len(capability_hash) != 32:
+            raise ValueError("Workspace capability hash must be 32 bytes.")
+        self._capability_hash = capability_hash
 
     def list_investigations(
         self,
@@ -40,7 +47,10 @@ class Api2Repository:
         cursor_tuple = (
             None
             if cursor is None
-            else decode_cursor(cursor, self._cursor_signing_key)
+            else decode_cursor(
+                cursor, self._cursor_signing_key, self._capability_hash,
+                {"status": status, "q": query},
+            )
         )
         clauses: list[str] = []
         parameters: list[Any] = []
@@ -115,6 +125,17 @@ class Api2Repository:
                 raise psycopg.OperationalError(
                     "API database connection must authenticate as oauth_api."
                 )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "workspace")
+                if connection.execute(
+                    "SELECT is_guide_token FROM private.oauth_api_reject_guide_token LIMIT 1"
+                ).fetchone() is not None:
+                    raise ApiError(
+                        status_code=404,
+                        code="investigation_not_found",
+                        message="Investigation not found.",
+                        retryable=False,
+                    )
             rows = connection.execute(sql, tuple(parameters)).fetchall()
 
         has_more = limit is not None and len(rows) > limit
@@ -177,6 +198,8 @@ class Api2Repository:
                 last_row[2],
                 last_row[0],
                 self._cursor_signing_key,
+                self._capability_hash,
+                {"status": status, "q": query},
             )
         return {
             "items": items,

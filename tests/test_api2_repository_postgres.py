@@ -9,6 +9,7 @@ import psycopg
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api2_repository import Api2Repository
 
 
@@ -64,6 +65,7 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                 ).create_investigation(
                     InvestigationCreateRequest(application_input=submitted),
                     f"ci-api2-{uuid4()}",
+                    "A" * 43,
                     package_version="0.1.0",
                 )
                 fixtures.append((created["investigation_id"], created["run_id"]))
@@ -111,6 +113,7 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                 database_url,
                 cursor_signing_key=CURSOR_KEY,
                 connect=connect_as_api,
+                capability_hash=token_hash("A" * 43),
             )
             literal_search = repository.list_investigations(query="Acme_100%")
             self.assertEqual(

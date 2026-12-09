@@ -14,6 +14,8 @@ from uuid import UUID, uuid4
 
 import psycopg
 
+from .capabilities import set_capability_context
+
 class InvestigationNotFoundError(Exception): pass
 class RunNotResumableError(Exception): pass
 class ActiveRunExistsError(Exception): pass
@@ -51,8 +53,12 @@ def _snapshot(investigation_id, run_id, run_number, mode, created_at):
 class Api10Repository:
     def __init__(self, database_url: str, *, connect: Callable[..., Any] = psycopg.connect,
                  connect_timeout_seconds: int = 3, lock_timeout_ms: int = 2_000,
-                 statement_timeout_ms: int = 5_000, transaction_timeout_ms: int = 10_000):
+                 statement_timeout_ms: int = 5_000, transaction_timeout_ms: int = 10_000,
+                 capability_hash: bytes | None = None):
         self.database_url = database_url
+        if capability_hash is not None and len(capability_hash) != 32:
+            raise ValueError("Workspace capability hash must be 32 bytes.")
+        self.capability_hash = capability_hash
         self.connect = connect
         self.connect_timeout_seconds = connect_timeout_seconds
         self.options = (
@@ -66,6 +72,8 @@ class Api10Repository:
         try:
             with self.connect(self.database_url, connect_timeout=self.connect_timeout_seconds,
                               options=self.options) as conn:
+                if self.capability_hash is not None:
+                    set_capability_context(conn, self.capability_hash, "workspace")
                 if conn.execute("SELECT session_user").fetchone() != ("oauth_api",):
                     raise Api10ForbiddenError()
                 if not conn.execute(

@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api10_repository import (
     Api10Repository,
     ActiveRunExistsError,
@@ -43,6 +44,7 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
                 application_input=f"Synthetic API 10 fixture {uuid4()}",
             ),
             f"ci-api10-create-{uuid4()}",
+            "A" * 43,
             package_version="0.1.0",
         )
         investigation_id = UUID(created["investigation_id"])
@@ -104,7 +106,10 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
             )
 
     def _repository(self):
-        return Api10Repository(self.database_url, connect=self._connect_api)
+        return Api10Repository(
+            self.database_url, connect=self._connect_api,
+            capability_hash=token_hash("A" * 43),
+        )
 
     def test_resume_preserves_run_and_exact_idempotent_snapshot(self):
         investigation_id, run_id = self._create_run()

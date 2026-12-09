@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 
 from .api3_repository import Api3Repository, InvestigationNotFoundError
+from .capabilities import workspace_capability
 from .errors import ApiError, SERVICE_UNAVAILABLE
 
 router = APIRouter()
@@ -26,6 +27,7 @@ async def get_investigation(investigation_id: UUID, request: Request):
 
     repository = Api3Repository(
         settings.database_url,
+        capability_hash=workspace_capability(request),
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=settings.database_statement_timeout_ms,
     )

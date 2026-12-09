@@ -8,6 +8,7 @@ import psycopg
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api5_repository import Api5Repository
 
 
@@ -36,6 +37,7 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
         ).create_investigation(
             InvestigationCreateRequest(application_input=f"Synthetic API 5 {uuid4()}"),
             f"ci-api5-{uuid4()}",
+            "A" * 43,
             package_version="0.1.0",
         )
         run_id = created["run_id"]
@@ -102,6 +104,7 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
             repository = Api5Repository(
                 database_url,
                 connect=connect_as_api,
+                capability_hash=token_hash("A" * 43),
             )
             # API 1 created the initial event before these three API 5 fixtures.
             # Start after it so the assertions cover only the synthetic page set.

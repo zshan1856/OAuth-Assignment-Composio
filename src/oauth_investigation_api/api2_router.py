@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .api2_cursor import CursorSigningKeyError, InvalidCursorError
 from .api2_repository import Api2Repository
+from .capabilities import workspace_capability
 from .errors import ApiError, SERVICE_UNAVAILABLE, VALIDATION_ERROR
 
 router = APIRouter()
@@ -58,6 +59,7 @@ async def list_investigations(
     if cursor is not None and limit is None:
         raise _validation_error()
 
+    capability_hash = workspace_capability(request)
     normalized_query = None if q is None or not q.strip() else q.strip()
     settings = request.app.state.settings
     if not settings.database_url:
@@ -76,6 +78,7 @@ async def list_investigations(
         cursor_signing_key=signing_key_bytes,
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=max(settings.database_statement_timeout_ms, 5_000),
+        capability_hash=capability_hash,
     )
     try:
         return await run_in_threadpool(

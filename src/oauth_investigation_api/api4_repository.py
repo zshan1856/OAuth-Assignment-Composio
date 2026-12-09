@@ -8,6 +8,8 @@ from uuid import UUID
 
 import psycopg
 
+from .capabilities import set_capability_context
+
 
 STAGE_ORDER = (
     "application_resolution",
@@ -36,11 +38,15 @@ class Api4Repository:
         connect: Callable[..., Any] = psycopg.connect,
         connect_timeout_seconds: int = 3,
         statement_timeout_ms: int = 5_000,
+        capability_hash: bytes | None = None,
     ) -> None:
         self._database_url = database_url
         self._connect = connect
         self._connect_timeout_seconds = connect_timeout_seconds
         self._statement_timeout_ms = statement_timeout_ms
+        if capability_hash is not None and len(capability_hash) != 32:
+            raise ValueError("Workspace capability hash must be 32 bytes.")
+        self._capability_hash = capability_hash
 
     def get_latest_run(self, investigation_id: UUID) -> dict[str, Any]:
         """Return the frozen API 4 response projection for an existing investigation."""
@@ -50,6 +56,8 @@ class Api4Repository:
             connect_timeout=self._connect_timeout_seconds,
             options=options,
         ) as connection:
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "workspace")
             # Check the authenticated login, not current_user/SET ROLE.
             role = connection.execute("SELECT session_user").fetchone()
             if role != ("oauth_api",):

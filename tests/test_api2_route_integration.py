@@ -61,6 +61,7 @@ class Api2RouteIntegrationTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.context = TestClient(create_app())
         self.client = self.context.__enter__()
+        self.client.headers.update({"Authorization": "Bearer " + "A" * 43})
         self.addCleanup(self.context.__exit__, None, None, None)
 
     def test_list_route_returns_exact_item_and_pagination_shape(self):
@@ -134,7 +135,7 @@ class Api2RouteIntegrationTests(unittest.TestCase):
         with patch.dict(os.environ, {"OAUTH_CURSOR_SIGNING_KEY": ""}):
             context = TestClient(create_app())
             with context:
-                response = context.get("/api/v1/investigations?limit=10")
+                response = context.get("/api/v1/investigations?limit=10", headers={"Authorization": "Bearer " + "A" * 43})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"]["code"], "service_unavailable")
 
@@ -142,7 +143,7 @@ class Api2RouteIntegrationTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             context = TestClient(create_app())
             with context:
-                response = context.get("/api/v1/investigations")
+                response = context.get("/api/v1/investigations", headers={"Authorization": "Bearer " + "A" * 43})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"]["code"], "service_unavailable")
 

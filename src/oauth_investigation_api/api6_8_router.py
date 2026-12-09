@@ -11,6 +11,7 @@ from .api6_8_repository import (
     GuideVersionNotFoundError,
     InvestigationNotFoundError,
 )
+from .capabilities import guide_capability
 from .errors import ApiError, SERVICE_UNAVAILABLE, VALIDATION_ERROR
 
 router = APIRouter()
@@ -37,6 +38,7 @@ def _repository(request: Request) -> Api6To8Repository:
         )
     return Api6To8Repository(
         settings.database_url,
+        capability_hash=guide_capability(request),
         connect_timeout_seconds=settings.database_connect_timeout_seconds,
         statement_timeout_ms=max(settings.database_statement_timeout_ms, 5_000),
     )

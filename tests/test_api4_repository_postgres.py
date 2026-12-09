@@ -8,6 +8,7 @@ import psycopg
 
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository
+from oauth_investigation_api.capabilities import token_hash
 from oauth_investigation_api.api4_repository import Api4Repository
 
 
@@ -33,6 +34,7 @@ class Api4RepositoryPostgresTests(unittest.TestCase):
                 application_input=f"Synthetic API 4 fixture {uuid4()}",
             ),
             f"ci-api4-{uuid4()}",
+            "A" * 43,
             package_version="0.1.0",
         )
         investigation_id = created["investigation_id"]
@@ -60,6 +62,7 @@ class Api4RepositoryPostgresTests(unittest.TestCase):
             result = Api4Repository(
                 database_url,
                 connect=connect_as_api,
+                capability_hash=token_hash("A" * 43),
             ).get_latest_run(UUID(investigation_id))
 
             self.assertEqual(result["investigation_id"], investigation_id)

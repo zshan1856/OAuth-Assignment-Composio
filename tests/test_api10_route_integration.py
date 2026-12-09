@@ -49,6 +49,7 @@ class Api10RouteIntegrationTests(unittest.TestCase):
         self.addCleanup(env.stop)
         client = TestClient(create_app())
         self.client = client.__enter__()
+        self.client.headers.update({"Authorization": "Bearer " + "A" * 43})
         self.addCleanup(client.__exit__, None, None, None)
 
     def _fake(self):

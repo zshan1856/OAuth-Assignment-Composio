@@ -10,6 +10,7 @@ import psycopg
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.api1_repository import Api1Repository, canonical_request_hash
 from oauth_investigation_api.errors import ApiError
+from oauth_investigation_api.capabilities import token_hash
 
 
 class FakeCursor:
@@ -51,6 +52,10 @@ class FakeConnection:
         return FakeCursor(None)
 
 
+WORKSPACE_TOKEN = "A" * 43
+WORKSPACE_HASH = token_hash(WORKSPACE_TOKEN)
+
+
 class Api1RepositoryTests(unittest.TestCase):
     def setUp(self):
         self.body = InvestigationCreateRequest(
@@ -67,8 +72,8 @@ class Api1RepositoryTests(unittest.TestCase):
             application_input=" Notion",
             scenario_description="Connect Notion to CRM",
         )
-        self.assertEqual(canonical_request_hash(self.body), canonical_request_hash(same))
-        self.assertNotEqual(canonical_request_hash(self.body), canonical_request_hash(changed))
+        self.assertEqual(canonical_request_hash(self.body, WORKSPACE_HASH), canonical_request_hash(same, WORKSPACE_HASH))
+        self.assertNotEqual(canonical_request_hash(self.body, WORKSPACE_HASH), canonical_request_hash(changed, WORKSPACE_HASH))
 
     def test_new_create_writes_investigation_run_and_created_event_in_one_transaction(self):
         connection = FakeConnection(insert_row=("investigation-id",))
@@ -78,7 +83,7 @@ class Api1RepositoryTests(unittest.TestCase):
             connect=connect,
         )
         response = repository.create_investigation(
-            self.body, "key-new", package_version="0.1.0"
+            self.body, "key-new", WORKSPACE_TOKEN, package_version="0.1.0"
         )
         self.assertEqual(
             connect.call_args.kwargs["options"],
@@ -91,22 +96,26 @@ class Api1RepositoryTests(unittest.TestCase):
         self.assertEqual(response["application_id"], None)
         self.assertEqual(response["investigation_status"], "queued")
         self.assertEqual(response["run_number"], 1)
-        self.assertEqual(len(connection.calls), 4)
-        self.assertEqual(connection.calls[0][0], "SELECT session_user")
-        self.assertIn("INSERT INTO private.oauth_investigation_runs", connection.calls[2][0])
-        event_json = json.loads(connection.calls[3][1][0])
+        self.assertEqual(len(connection.calls), 6)
+        self.assertIn("set_config('oauth.capability_hash'", connection.calls[0][0])
+        self.assertEqual(connection.calls[1][0], "SELECT session_user")
+        self.assertIn("oauth_api_reject_guide_token", connection.calls[2][0])
+        self.assertIn("INSERT INTO private.oauth_investigation_runs", connection.calls[4][0])
+        event_json = json.loads(connection.calls[5][1][0])
         self.assertEqual(event_json["event_type"], "investigation.created")
         self.assertEqual(event_json["payload"], {})
         self.assertEqual(len(event_json), 14)
         self.assertEqual(event_json["producer"]["producer_type"], "deterministic_service")
         self.assertEqual(event_json["sequence_number"], 1)
 
-        investigation_params = connection.calls[1][1]
+        investigation_params = connection.calls[3][1]
         self.assertEqual(investigation_params[1], "Notion")
         self.assertEqual(json.loads(investigation_params[3]), {
             "scenario_description": "Connect Notion to CRM"
         })
         self.assertEqual(json.loads(investigation_params[6]), response)
+        self.assertEqual(investigation_params[7], WORKSPACE_HASH)
+        self.assertEqual(len(investigation_params[8]), 32)
 
     def test_same_key_same_hash_replays_stored_response_without_new_run_or_event(self):
         stored = {
@@ -120,17 +129,17 @@ class Api1RepositoryTests(unittest.TestCase):
         }
         connection = FakeConnection(
             insert_row=None,
-            existing_row=(canonical_request_hash(self.body), stored),
+            existing_row=(canonical_request_hash(self.body, WORKSPACE_HASH), stored),
         )
         repository = Api1Repository(
             "postgresql://oauth_api:test@localhost/test",
             connect=Mock(return_value=connection),
         )
         response = repository.create_investigation(
-            self.body, "key-replay", package_version="0.1.0"
+            self.body, "key-replay", WORKSPACE_TOKEN, package_version="0.1.0"
         )
         self.assertEqual(response, stored)
-        self.assertEqual(len(connection.calls), 3)
+        self.assertEqual(len(connection.calls), 5)
         self.assertNotIn("INSERT INTO private.oauth_investigation_runs", " ".join(
             call[0] for call in connection.calls
         ))
@@ -146,22 +155,23 @@ class Api1RepositoryTests(unittest.TestCase):
         )
         with self.assertRaises(ApiError) as caught:
             repository.create_investigation(
-                self.body, "key-conflict", package_version="0.1.0"
+                self.body, "key-conflict", WORKSPACE_TOKEN, package_version="0.1.0"
             )
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(caught.exception.code, "idempotency_conflict")
-        self.assertEqual(len(connection.calls), 3)
+        self.assertEqual(len(connection.calls), 5)
 
-    def test_missing_conflict_row_is_internal_consistency_error(self):
+    def test_conflict_row_hidden_by_rls_returns_idempotency_conflict(self):
         connection = FakeConnection(insert_row=None, existing_row=None)
         repository = Api1Repository(
             "postgresql://oauth_api:test@localhost/test",
             connect=Mock(return_value=connection),
         )
-        with self.assertRaisesRegex(RuntimeError, "could not be reloaded"):
+        with self.assertRaises(ApiError) as caught:
             repository.create_investigation(
-                self.body, "key-race", package_version="0.1.0"
+                self.body, "key-race", WORKSPACE_TOKEN, package_version="0.1.0"
             )
+        self.assertEqual(caught.exception.status_code, 409)
 
     def test_wrong_authenticated_database_role_fails_before_any_write(self):
         connection = FakeConnection(insert_row=("must-not-be-used",), session_user="postgres")
@@ -171,10 +181,10 @@ class Api1RepositoryTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(psycopg.OperationalError, "authenticate as oauth_api"):
             repository.create_investigation(
-                self.body, "key-wrong-role", package_version="0.1.0"
+                self.body, "key-wrong-role", WORKSPACE_TOKEN, package_version="0.1.0"
             )
-        self.assertEqual(len(connection.calls), 1)
-        self.assertEqual(connection.calls[0][0], "SELECT session_user")
+        self.assertEqual(len(connection.calls), 2)
+        self.assertEqual(connection.calls[1][0], "SELECT session_user")
 
 
 if __name__ == "__main__":

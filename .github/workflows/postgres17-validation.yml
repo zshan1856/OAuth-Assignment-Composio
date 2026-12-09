@@ -100,6 +100,11 @@ jobs:
         run: bash tests/concurrency/worker_process_smoke.sh 2>&1 | tee artifacts/worker-process-smoke.log
       - name: Run concurrent API 10 resume validation
         run: bash tests/concurrency/api10_resume_race.sh 2>&1 | tee artifacts/api10-resume-race.log
+      # Apply the capability schema before Python PostgreSQL integration tests.
+      # API 1 now intentionally queries the guide-token rejection view and writes
+      # capability hashes; testing it against the pre-007 schema is invalid.
+      - name: Apply anonymous capability authorization migration
+        run: psql -v ON_ERROR_STOP=1 -f db/migrations/007_anonymous_capability_authorization.sql 2>&1 | tee artifacts/capability-migration.log
       - name: Run Python contract and idempotency tests
         timeout-minutes: 7
         run: |
@@ -113,6 +118,18 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           sys.exit(0 if result.wasSuccessful() else 1)
           PY
+      - name: Run anonymous capability RLS smoke tests
+        run: psql -v ON_ERROR_STOP=1 -f tests/sql/capability_authorization_smoke.sql 2>&1 | tee artifacts/capability-rls-smoke.log
+      - name: Run API 1 capability-aware PostgreSQL integration test
+        env:
+          OAUTH_CAPABILITY_MIGRATION: "1"
+        run: python -m unittest discover -s tests -p test_api1_repository_postgres.py -v 2>&1 | tee artifacts/api1-capability-postgres.log
+      - name: Run cross-workspace capability integration tests
+        env:
+          OAUTH_CAPABILITY_MIGRATION: "1"
+        run: python -m unittest discover -s tests -p test_capability_cross_workspace_postgres.py -v 2>&1 | tee artifacts/capability-cross-workspace-postgres.log
+      - name: Roll back anonymous capability authorization candidate
+        run: psql -v ON_ERROR_STOP=1 -f db/rollback/007_anonymous_capability_authorization_rollback.sql 2>&1 | tee artifacts/capability-rollback.log
       - name: Execute API 9 review validation rollback candidate
         run: psql -v ON_ERROR_STOP=1 -f db/rollback/006_oauth_assignment_api9_review_validation_rollback.sql 2>&1 | tee artifacts/api9-review-validation-rollback.log
       - name: Execute API 1 generated-ID grant rollback candidate

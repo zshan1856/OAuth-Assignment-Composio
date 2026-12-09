@@ -34,6 +34,7 @@ Rules:
 
 | Stable code | HTTP status | Retryable | Meaning and use |
 |---|---:|---|---|
+| `unauthorized` | 401 | No | Missing, malformed, or invalid anonymous workspace/guide bearer capability. Does not reveal whether a resource exists. |
 | `validation_error` | 422 | No | Invalid request body, path UUID, query parameter, required header, unsupported input, malformed URL, or API 1 URL/SSRF policy rejection. |
 | `investigation_not_found` | 404 | No | The requested investigation does not exist. |
 | `run_not_found` | 404 | No | The requested run does not exist. |
@@ -62,6 +63,8 @@ Rules:
 9. Ingress rate-limit rejection uses `rate_limited` (429), `retryable: true`, and an integer `Retry-After` header bounded to 1–3,600 seconds. The header is not an additional error-envelope field. Ingress must emit the exact shared five-field error envelope and a request ID; it must not return an undocumented provider/platform-specific body.
 
 ## 3. Endpoint-specific HTTP status matrix
+
+APIs 1–10 additionally return HTTP 401 `unauthorized` when the required bearer capability is missing or invalid. API 11 remains public.
 
 The following is the public HTTP contract for the 11 existing routes. It does not create new routes.
 

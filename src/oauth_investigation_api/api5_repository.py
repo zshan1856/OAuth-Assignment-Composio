@@ -8,6 +8,8 @@ from uuid import UUID
 
 import psycopg
 
+from .capabilities import set_capability_context
+
 from .api5_projection import EventProjectionError, project_event
 
 
@@ -31,11 +33,15 @@ class Api5Repository:
         connect: Callable[..., Any] = psycopg.connect,
         connect_timeout_seconds: int = 3,
         statement_timeout_ms: int = 5_000,
+        capability_hash: bytes | None = None,
     ) -> None:
         self._database_url = database_url
         self._connect = connect
         self._connect_timeout_seconds = connect_timeout_seconds
         self._statement_timeout_ms = statement_timeout_ms
+        if capability_hash is not None and len(capability_hash) != 32:
+            raise ValueError("Workspace capability hash must be 32 bytes.")
+        self._capability_hash = capability_hash
 
     def get_run_events(
         self,
@@ -53,6 +59,8 @@ class Api5Repository:
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
+            if self._capability_hash is not None:
+                set_capability_context(connection, self._capability_hash, "workspace")
             role = connection.execute("SELECT session_user").fetchone()
             if role != ("oauth_api",):
                 raise psycopg.OperationalError(
