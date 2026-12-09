@@ -175,6 +175,15 @@ USING (
 );
 
 -- API 1 may write the two server-computed fingerprints, but cannot read them.
+-- Migration 003 granted table-level SELECT, which would also cover columns added
+-- later. Revoke that broad privilege and restore only the investigation fields
+-- required by the frozen API repositories and API 1 idempotency replay.
+REVOKE SELECT ON private.oauth_investigations FROM oauth_api;
+GRANT SELECT (
+  id, application_id, submitted_input, submitted_url, scenario_input,
+  create_idempotency_key, create_request_hash, create_response_json,
+  created_at, updated_at
+) ON private.oauth_investigations TO oauth_api;
 GRANT INSERT (workspace_token_hash, guide_share_token_hash)
   ON private.oauth_investigations TO oauth_api;
 
