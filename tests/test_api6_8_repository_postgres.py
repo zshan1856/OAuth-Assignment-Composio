@@ -56,7 +56,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
             return connection
 
         created = Api1Repository(database_url, connect=connect_as_api).create_investigation(
-            InvestigationCreateRequest(application_name=f"Synthetic API 6–8 fixture {uuid4()}"),
+            InvestigationCreateRequest(application_name=f"Synthetic API 6–8 fixture {uuid4()}", official_website_url="https://synthetic.example/"),
             f"ci-api6-8-{uuid4()}",
             workspace_token,
             package_version="0.1.0",
@@ -64,7 +64,7 @@ class Api6To8RepositoryPostgresTests(unittest.TestCase):
         investigation_id = UUID(created["investigation_id"])
         run_id = UUID(created["run_id"])
         foreign_created = Api1Repository(database_url, connect=connect_as_api).create_investigation(
-            InvestigationCreateRequest(application_name=f"Foreign synthetic API 6–8 fixture {uuid4()}"),
+            InvestigationCreateRequest(application_name=f"Foreign synthetic API 6–8 fixture {uuid4()}", official_website_url="https://synthetic.example/"),
             f"ci-api6-8-foreign-{uuid4()}",
             foreign_workspace_token,
             package_version="0.1.0",
