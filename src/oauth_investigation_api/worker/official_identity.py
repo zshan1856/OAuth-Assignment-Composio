@@ -642,7 +642,13 @@ class OfficialIdentityVerifier:
                 continue
             canonical_name, canonical_domain, website_url = identity
 
-            docs_urls = _developer_urls(homepage.final_url, page, canonical_domain)
+            documentation_hint_hosts = _documentation_hint_hosts(sources)
+            docs_urls = _developer_urls(
+                homepage.final_url,
+                page,
+                canonical_domain,
+                preferred_hosts=documentation_hint_hosts,
+            )
             verified_docs = None
             for docs_url in docs_urls:
                 try:
@@ -892,10 +898,41 @@ def _homepage_identity(
         return None
 
 
+def _documentation_hint_hosts(sources: Iterable[SearchSource]) -> frozenset[str]:
+    """Extract host-only documentation hints from search results.
+
+    These hints can prioritize links already published by a verified homepage;
+    they never authorize fetching an unlinked search-result URL.
+    """
+    hosts: set[str] = set()
+    for source in sources:
+        try:
+            parsed = urlsplit(classify_application_input(source.url).normalized_url or "")
+            if not parsed.hostname:
+                continue
+            host = normalize_dns_hostname(parsed.hostname)
+        except (TypeError, ValueError):
+            continue
+        first_label = host.split(".", 1)[0]
+        hint_text = f"{parsed.path} {source.title}".casefold()
+        if (
+            first_label in {"api", "docs", "developer", "developers", "dev"}
+            or re.search(
+                r"developer documentation|api reference|oauth (?:guide|documentation|docs)|"
+                r"access token|authentication guide|cloud api",
+                hint_text,
+            )
+        ):
+            hosts.add(host)
+    return frozenset(hosts)
+
+
 def _developer_urls(
     homepage_url: str,
     page: _PageMetadata,
     canonical_domain: str,
+    *,
+    preferred_hosts: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """Return documentation/portal links published by an already verified page.
 
@@ -917,11 +954,16 @@ def _developer_urls(
                 continue
             seen.add(target.normalized_url)
             found.append(target.normalized_url)
-            if len(found) >= MAX_DEVELOPER_LINKS:
-                break
         except ValueError:
             continue
-    return tuple(found)
+    # Search-derived hosts only reorder first-party links. They never add URLs.
+    found.sort(
+        key=lambda url: (
+            0 if normalize_dns_hostname(urlsplit(url).hostname or "") in preferred_hosts else 1,
+            found.index(url),
+        )
+    )
+    return tuple(found[:MAX_DEVELOPER_LINKS])
 
 
 def _docs_redirect_is_safe(
