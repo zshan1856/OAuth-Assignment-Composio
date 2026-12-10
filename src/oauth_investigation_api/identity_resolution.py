@@ -28,6 +28,9 @@ VERIFIED_DOMAIN_RELATIONSHIPS = frozenset(
     {
         "official_product_domain",
         "official_canonical_host",
+        # Developer documentation is authoritative for identity only when
+        # the verified product homepage explicitly links to it.
+        "officially_linked_developer_documentation",
     }
 )
 
