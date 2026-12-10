@@ -272,6 +272,62 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(doc["documentation_context_match"])
         self.assertTrue(doc["technical_content_match"])
 
+    async def test_first_party_link_recognises_developer_hostname_with_generic_anchor(self):
+        homepage_html = HOME.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://developers.vendor.example/start",
+        ).replace(
+            "Developer documentation</a>",
+            "Open integration portal</a>",
+        )
+        generic_docs = """<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Vendor Developer Portal">
+</head><body><h1>Getting started</h1>
+<p>OAuth access token endpoint and redirect URI configuration.</p></body></html>"""
+
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage_html)
+            if url == "https://developers.vendor.example/start":
+                return response(url, generic_docs)
+            raise AssertionError("Unexpected URL")
+
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        self.assertEqual(result["resolution_status"], "verified")
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["first_party_link_verified"])
+        self.assertTrue(doc["documentation_identity_accepted"])
+        self.assertTrue(doc["first_party_source_url_valid"])
+        self.assertTrue(doc["first_party_source_domain_match"])
+        self.assertTrue(doc["first_party_target_url_valid"])
+        self.assertTrue(doc["first_party_requested_url_match"])
+        self.assertTrue(doc["first_party_documentation_hint_match"])
+        self.assertFalse(doc["documentation_identity_match"])
+
+    async def test_first_party_provenance_diagnostics_explain_nonmatching_target(self):
+        from oauth_investigation_api.worker.official_identity import (
+            FirstPartyDocumentationLink,
+            _first_party_documentation_link_diagnostics,
+        )
+        link = FirstPartyDocumentationLink(
+            url="https://developers.vendor.example/start",
+            source_url="https://diagnostic-app.example/",
+            anchor_text="Open integration portal",
+        )
+        checks = _first_party_documentation_link_diagnostics(
+            link,
+            "https://attacker.example/start",
+            "diagnostic-app.example",
+        )
+        self.assertTrue(checks["first_party_source_url_valid"])
+        self.assertTrue(checks["first_party_source_domain_match"])
+        self.assertTrue(checks["first_party_target_url_valid"])
+        self.assertFalse(checks["first_party_requested_url_match"])
+        self.assertTrue(checks["first_party_documentation_hint_match"])
+
     async def test_first_party_link_does_not_bypass_technical_or_canonical_checks(self):
         homepage_html = HOME.replace(
             "https://docs.diagnostic-app.example/oauth",
