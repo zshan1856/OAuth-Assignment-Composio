@@ -449,6 +449,49 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
             "officially_linked_developer_documentation",
         )
 
+    async def test_cross_domain_documentation_redirect_finds_reciprocal_link_after_long_navigation(self):
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="https://api.verified-app.example/oauth"',
+        )
+        navigation = "".join(
+            f'<a href="https://verified-app.example/resource-{index}">Resource {index}</a>'
+            for index in range(125)
+        )
+        migrated_docs = """<!doctype html><html><head>
+        <title>Verified App OAuth API Reference</title>
+        <meta property="og:site_name" content="Verified App">
+        <link rel="canonical" href="https://docs.verified-app.dev/oauth">
+        </head><body>
+        <h1>OAuth API Reference</h1>
+        <p>Exchange the authorization code for an access token at the token endpoint.</p>
+        """ + navigation + """
+        <a href="https://verified-app.example/">Verified App</a>
+        </body></html>"""
+        redirected_docs = WorkerFetchResult(
+            requested_url="https://api.verified-app.example/oauth",
+            final_url="https://docs.verified-app.dev/oauth",
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=migrated_docs.encode("utf-8"),
+            redirects_followed=1,
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", homepage
+            ),
+            "https://api.verified-app.example/oauth": redirected_docs,
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.developer_url, "https://docs.verified-app.dev/oauth")
+
     async def test_cross_domain_documentation_redirect_without_destination_canonical_is_rejected(self):
         homepage = HOME.replace(
             'href="/developers/oauth"',
