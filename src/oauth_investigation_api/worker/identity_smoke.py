@@ -25,6 +25,7 @@ from .official_identity import (
     _docs_canonical_is_safe,
     _developer_page_matches,
     _developer_page_identity_diagnostics,
+    _developer_page_has_conflicting_identity,
     _developer_documentation_diagnostics,
     _documentation_links_back_to_application,
     _first_party_documentation_link_verified,
@@ -326,7 +327,13 @@ def _documentation_page_diagnostics(
     identity_match = bool(
         canonical_name and _developer_page_matches(page, canonical_name)
     )
-    identity_accepted = identity_match or first_party_link_verified
+    identity_accepted = identity_match or (
+        first_party_link_verified
+        and not (
+            canonical_name
+            and _developer_page_has_conflicting_identity(page, canonical_name)
+        )
+    )
     identity_field_checks = (
         _developer_page_identity_diagnostics(page, canonical_name)
         if canonical_name else {
