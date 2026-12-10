@@ -253,6 +253,50 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             "product_phrase_found_in_high_signal_field",
         )
 
+    async def test_connective_word_in_declared_brand_does_not_block_exact_parent_brand_match(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _homepage_product_match_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html(b"""<html><head>
+<title>WhatsApp for Business</title>
+<meta property="og:site_name" content="WhatsApp for Business">
+</head><body><h1>WhatsApp Business Platform</h1></body></html>""")
+        checks = _homepage_product_match_diagnostics(
+            page,
+            canonical_name="WhatsApp for Business",
+            expected_name="WhatsApp Business Platform",
+        )
+        self.assertTrue(checks["brand_matches_submitted_name"])
+        self.assertTrue(checks["product_phrase_in_headings"])
+        self.assertTrue(checks["parent_brand_product_signal_match"])
+        self.assertTrue(checks["product_identity_match"])
+        self.assertEqual(checks["product_identity_match_mode"], "parent_brand_with_product_signal")
+
+    async def test_brand_match_remains_exact_ordered_and_requires_full_product_signal(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _contains_brand_name,
+            _homepage_product_match_diagnostics,
+            _parse_html,
+        )
+        self.assertFalse(_contains_brand_name("WhatsApp", "Business Platform"))
+        self.assertFalse(_contains_brand_name("Business WhatsApp", "WhatsApp Business Platform"))
+        self.assertFalse(_contains_brand_name("WhatsApp for Business", "WhatsApp Business Platform Extra"))
+        page = _parse_html(b"""<html><head>
+<title>WhatsApp for Business</title>
+<meta property="og:site_name" content="WhatsApp for Business">
+</head><body><p>WhatsApp Business Platform</p></body></html>""")
+        checks = _homepage_product_match_diagnostics(
+            page,
+            canonical_name="WhatsApp for Business",
+            expected_name="WhatsApp Business Platform",
+        )
+        self.assertTrue(checks["brand_matches_submitted_name"])
+        self.assertFalse(checks["product_phrase_in_title"])
+        self.assertFalse(checks["product_phrase_in_description"])
+        self.assertFalse(checks["product_phrase_in_headings"])
+        self.assertFalse(checks["product_identity_match"])
+
     async def test_parent_brand_with_product_phrase_in_description_is_diagnosed_as_match(self):
         from oauth_investigation_api.worker.official_identity import (
             _homepage_product_match_diagnostics,

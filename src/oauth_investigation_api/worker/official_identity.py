@@ -840,7 +840,7 @@ def _homepage_product_match_diagnostics(
         brand_source = "jsonld"
     else:
         brand_source = "unknown"
-    brand_matches_submitted_name = _contains_name(expected_name, canonical_name)
+    brand_matches_submitted_name = _contains_brand_name(canonical_name, expected_name)
     title_match = _contains_name(page.title, expected_name)
     description_match = bool(
         page.description and _contains_name(page.description, expected_name)
@@ -1161,6 +1161,17 @@ def _contains_name(candidate: str, expected: str) -> bool:
             candidate_normalized,
         )
     )
+
+
+def _contains_brand_name(candidate: str, expected: str) -> bool:
+    """Match exact brand tokens while ignoring the connective 'for'."""
+    ignored_connectives = {"for"}
+    candidate_tokens = [token for token in _normalize_name(candidate).split() if token not in ignored_connectives]
+    expected_tokens = [token for token in _normalize_name(expected).split() if token not in ignored_connectives]
+    if not candidate_tokens or len(candidate_tokens) > len(expected_tokens):
+        return False
+    width = len(candidate_tokens)
+    return any(expected_tokens[index:index + width] == candidate_tokens for index in range(len(expected_tokens) - width + 1))
 
 
 def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
