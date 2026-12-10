@@ -33,7 +33,8 @@ class Api3RepositoryPostgresTests(unittest.TestCase):
             connect=connect_as_api,
         ).create_investigation(
             InvestigationCreateRequest(
-                application_input=f"Synthetic API 3 fixture {uuid4()}",
+                application_name=f"Synthetic API 3 fixture {uuid4()}",
+                official_website_url="https://synthetic.example/",
             ),
             f"ci-api3-{uuid4()}",
             "A" * 43,
