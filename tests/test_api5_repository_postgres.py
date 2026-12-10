@@ -35,7 +35,7 @@ class Api5RepositoryPostgresTests(unittest.TestCase):
             database_url,
             connect=connect_as_api,
         ).create_investigation(
-            InvestigationCreateRequest(application_input=f"Synthetic API 5 {uuid4()}"),
+            InvestigationCreateRequest(application_name=f"Synthetic API 5 {uuid4()}"),
             f"ci-api5-{uuid4()}",
             "A" * 43,
             package_version="0.1.0",
