@@ -27,6 +27,7 @@ from .official_identity import (
     _developer_page_identity_diagnostics,
     _developer_documentation_diagnostics,
     _documentation_links_back_to_application,
+    _first_party_documentation_link_verified,
     _is_developer_documentation,
     _is_developer_portal,
     _DISCOVERY_INTENTS,
@@ -76,6 +77,7 @@ class _DiagnosticFetcher:
         self.homepages_seen: set[str] = set()
         self.canonical_names: dict[str, str] = {}
         self.canonical_domains: dict[str, str] = {}
+        self.first_party_documentation_links: dict[str, tuple[Any, ...]] = {}
 
     async def __call__(self, url: str, *, budget: Any) -> Any:
         requested_host = urlsplit(url).hostname or "unknown"
@@ -127,17 +129,29 @@ class _DiagnosticFetcher:
                     canonical_name, canonical_domain, _website = identity
                     self.canonical_names[candidate_domain] = canonical_name
                     self.canonical_domains[candidate_domain] = canonical_domain
+                    self.first_party_documentation_links[candidate_domain] = _developer_urls(
+                        response.final_url, page, canonical_domain
+                    )
         else:
             same_host = (
                 isinstance(final_host, str)
                 and final_host.casefold() == requested_host.casefold()
             )
             record["redirect_requires_reciprocal_verification"] = not same_host
+            canonical_name = self.canonical_names.get(candidate_domain)
+            canonical_domain = self.canonical_domains.get(candidate_domain)
+            first_party_link_verified = bool(
+                canonical_domain and any(
+                    _first_party_documentation_link_verified(link, url, canonical_domain)
+                    for link in self.first_party_documentation_links.get(candidate_domain, ())
+                )
+            )
             record.update(_documentation_page_diagnostics(
                 response,
-                canonical_name=self.canonical_names.get(candidate_domain),
-                canonical_domain=self.canonical_domains.get(candidate_domain),
+                canonical_name=canonical_name,
+                canonical_domain=canonical_domain,
                 requested_url=url,
+                first_party_link_verified=first_party_link_verified,
             ))
         self.records.append(record)
         return response
@@ -255,6 +269,7 @@ def _documentation_page_diagnostics(
     canonical_name: str | None,
     canonical_domain: str | None,
     requested_url: str,
+    first_party_link_verified: bool = False,
 ) -> dict[str, Any]:
     """Report independent documentation checks without retaining page content."""
     if not _is_html_success(response):
@@ -270,6 +285,11 @@ def _documentation_page_diagnostics(
             "heading_present": False,
             "heading_identity_match": False,
             "documentation_identity_match": False,
+            "first_party_link_verified": first_party_link_verified,
+            "documentation_identity_accepted": first_party_link_verified,
+            "documentation_identity_match_mode": (
+                "first_party_link" if first_party_link_verified else "no_match"
+            ),
             "documentation_context_match": False,
             "technical_content_match": False,
             "canonical_check_status": "not_checked",
@@ -301,6 +321,7 @@ def _documentation_page_diagnostics(
     identity_match = bool(
         canonical_name and _developer_page_matches(page, canonical_name)
     )
+    identity_accepted = identity_match or first_party_link_verified
     identity_field_checks = (
         _developer_page_identity_diagnostics(page, canonical_name)
         if canonical_name else {
@@ -357,6 +378,13 @@ def _documentation_page_diagnostics(
     )
     record = {
         "documentation_identity_match": identity_match,
+        "first_party_link_verified": first_party_link_verified,
+        "documentation_identity_accepted": identity_accepted,
+        "documentation_identity_match_mode": (
+            "metadata_or_heading" if identity_match
+            else "first_party_link" if first_party_link_verified
+            else "no_match"
+        ),
         **identity_field_checks,
         "documentation_context_match": content_checks["documentation_context_match"],
         "technical_content_match": content_checks["technical_content_match"],
@@ -371,7 +399,7 @@ def _documentation_page_diagnostics(
             else "not_checked"
         ),
     }
-    if not identity_match:
+    if not identity_accepted:
         reason = "documentation_application_identity_mismatch"
     elif canonical_status == "failed":
         reason = "documentation_canonical_declaration_invalid"
