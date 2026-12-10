@@ -107,6 +107,15 @@ class SearchSource:
 
 
 @dataclass(frozen=True)
+class FirstPartyDocumentationLink:
+    """A documentation URL published by a successfully verified homepage."""
+
+    url: str
+    source_url: str
+    anchor_text: str
+
+
+@dataclass(frozen=True)
 class _PageMetadata:
     title: str
     site_name: str | None
@@ -658,14 +667,19 @@ class OfficialIdentityVerifier:
             canonical_name, canonical_domain, website_url = identity
 
             documentation_hint_hosts = _documentation_hint_hosts(sources)
-            docs_urls = _developer_urls(
+            docs_links = _developer_urls(
                 homepage.final_url,
                 page,
                 canonical_domain,
                 preferred_hosts=documentation_hint_hosts,
             )
             verified_docs = None
-            for docs_url in docs_urls:
+            verified_docs_relationship = "independent_documentation_identity"
+            for docs_link in docs_links:
+                docs_url = docs_link.url
+                first_party_link_verified = _first_party_documentation_link_verified(
+                    docs_link, docs_url, canonical_domain
+                )
                 try:
                     docs = await self.fetcher(docs_url, budget=budget)
                 except (WorkerFetchError, ValueError, OSError):
@@ -716,6 +730,7 @@ class OfficialIdentityVerifier:
                             and _is_developer_documentation(nested_page, nested.final_url)
                         ):
                             verified_docs = (nested, nested_page)
+                            verified_docs_relationship = "independent_documentation_identity"
                             break
                 elif (
                     _docs_canonical_is_safe(
@@ -723,10 +738,15 @@ class OfficialIdentityVerifier:
                         docs.final_url,
                         urlsplit(docs.final_url).hostname or "",
                     )
-                    and _developer_page_matches(docs_page, canonical_name)
+                    and (
+                        _developer_page_matches(docs_page, canonical_name)
+                        or first_party_link_verified
+                    )
                     and _is_developer_documentation(docs_page, docs.final_url)
                 ):
                     verified_docs = (docs, docs_page)
+                    if not _developer_page_matches(docs_page, canonical_name):
+                        verified_docs_relationship = "first_party_link"
 
                 if verified_docs is not None:
                     break
@@ -741,6 +761,7 @@ class OfficialIdentityVerifier:
                 homepage_page=page,
                 docs=docs,
                 docs_page=docs_page,
+                documentation_relationship=verified_docs_relationship,
             )
             verified[canonical_domain] = VerifiedApplicationIdentity(
                 canonical_name=canonical_name,
@@ -1003,38 +1024,61 @@ def _developer_urls(
     canonical_domain: str,
     *,
     preferred_hosts: frozenset[str] = frozenset(),
-) -> tuple[str, ...]:
-    """Return documentation/portal links published by an already verified page.
+) -> tuple[FirstPartyDocumentationLink, ...]:
+    """Return documentation links with provenance from a verified homepage.
 
-    External hosts are allowed only when explicitly linked by that verified
-    first-party page. Shared-hosting and directory destinations remain blocked.
+    Search-derived hosts may reorder links but never add or authorize URLs.
+    Each returned item retains the exact publishing homepage and anchor text.
     """
-    found: list[str] = []
+    found: list[FirstPartyDocumentationLink] = []
     seen: set[str] = set()
-    for href, _text in page.developer_links:
+    for href, anchor_text in page.developer_links:
         try:
             target = classify_application_input(urljoin(homepage_url, href))
             if target.kind != "url" or not target.normalized_url:
                 continue
-            host = urlsplit(target.normalized_url).hostname or ""
-            host = normalize_dns_hostname(host)
-            if _is_shared_hosting_host(host):
-                continue
-            if target.normalized_url in seen:
+            host = normalize_dns_hostname(urlsplit(target.normalized_url).hostname or "")
+            if _is_shared_hosting_host(host) or target.normalized_url in seen:
                 continue
             seen.add(target.normalized_url)
-            found.append(target.normalized_url)
+            found.append(FirstPartyDocumentationLink(
+                url=target.normalized_url,
+                source_url=homepage_url,
+                anchor_text=anchor_text[:300],
+            ))
         except ValueError:
             continue
-    # Search-derived hosts only reorder first-party links. They never add URLs.
-    original_order = {url: index for index, url in enumerate(found)}
+    original_order = {item.url: index for index, item in enumerate(found)}
     found.sort(
-        key=lambda url: (
-            0 if normalize_dns_hostname(urlsplit(url).hostname or "") in preferred_hosts else 1,
-            original_order[url],
+        key=lambda item: (
+            0 if normalize_dns_hostname(urlsplit(item.url).hostname or "") in preferred_hosts else 1,
+            original_order[item.url],
         )
     )
     return tuple(found[:MAX_DEVELOPER_LINKS])
+
+
+def _first_party_documentation_link_verified(
+    link: FirstPartyDocumentationLink,
+    requested_url: str,
+    canonical_domain: str,
+) -> bool:
+    """Verify exact URL provenance from the already verified application homepage."""
+    try:
+        source = classify_application_input(link.source_url)
+        target = classify_application_input(link.url)
+        requested = classify_application_input(requested_url)
+        if any(item.kind != "url" or not item.normalized_url for item in (source, target, requested)):
+            return False
+        source_host = normalize_dns_hostname(urlsplit(source.normalized_url).hostname or "")
+        if not _same_domain_or_subdomain(source_host, canonical_domain):
+            return False
+        if target.normalized_url != requested.normalized_url:
+            return False
+        hint = f"{urlsplit(target.normalized_url).path} {link.anchor_text}"
+        return bool(_DOC_HINT_PATTERN.search(hint.casefold()))
+    except (TypeError, ValueError):
+        return False
 
 
 def _docs_redirect_is_safe(
@@ -1239,6 +1283,7 @@ def _evidence_records(
     homepage_page: _PageMetadata,
     docs: Any,
     docs_page: _PageMetadata,
+    documentation_relationship: str = "independent_documentation_identity",
 ) -> list[dict[str, Any]]:
     retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     return [
@@ -1286,12 +1331,22 @@ def _evidence_records(
             "verification_status": "verified",
             "supports": "canonical_domain",
             "observed_value": canonical_domain,
-            "relationship": "officially_linked_developer_documentation",
+            "relationship": (
+                "first_party_linked_technical_documentation"
+                if documentation_relationship == "first_party_link"
+                else "officially_linked_developer_documentation"
+            ),
             "retrieved_at": retrieved_at,
             "content_hash": sha256(docs.body).hexdigest(),
             "notes": (
                 "This technical developer/API page was linked directly from the fetched, verified "
-                "application homepage and independently identifies the same application."
+                "application homepage. Its documentation context and technical content were "
+                "independently verified; product identity was established by the first-party link."
+                if documentation_relationship == "first_party_link"
+                else (
+                    "This technical developer/API page was linked directly from the fetched, verified "
+                    "application homepage and independently identifies the same application."
+                )
             ),
         },
     ]
