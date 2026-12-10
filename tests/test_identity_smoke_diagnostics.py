@@ -297,6 +297,53 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(doc["technical_content_match"])
         self.assertEqual(doc["canonical_check_status"], "failed")
 
+    async def test_first_party_link_rejects_explicit_conflicting_application_metadata(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_has_conflicting_identity,
+            _parse_html,
+        )
+        page = _parse_html(b"""<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Vendor Developer Portal">
+<meta name="application-name" content="Different Product">
+</head><body><h1>OAuth API reference</h1>
+<p>Access token endpoint and redirect URI configuration.</p></body></html>""")
+        self.assertIsNotNone(page)
+        self.assertTrue(
+            _developer_page_has_conflicting_identity(page, "Diagnostic App")
+        )
+
+    async def test_first_party_link_allows_generic_vendor_portal_identity(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_has_conflicting_identity,
+            _parse_html,
+        )
+        page = _parse_html(b"""<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Vendor Developer Portal">
+</head><body><h1>OAuth API reference</h1>
+<p>Access token endpoint and redirect URI configuration.</p></body></html>""")
+        self.assertIsNotNone(page)
+        self.assertFalse(
+            _developer_page_has_conflicting_identity(page, "Diagnostic App")
+        )
+
+    async def test_api_reference_heading_alone_is_not_technical_content(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_documentation_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html(b"""<!doctype html><html><head>
+<title>Developer Documentation</title></head><body>
+<h1>API reference</h1><p>Welcome to our developer portal.</p>
+</body></html>""")
+        self.assertIsNotNone(page)
+        checks = _developer_documentation_diagnostics(
+            page, "https://docs.vendor.example/reference"
+        )
+        self.assertTrue(checks["documentation_context_match"])
+        self.assertFalse(checks["technical_content_match"])
+
     async def test_documentation_identity_matches_connective_word_variation(self):
         from oauth_investigation_api.worker.official_identity import (
             _developer_page_matches,
