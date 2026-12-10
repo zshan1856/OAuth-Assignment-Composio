@@ -51,7 +51,7 @@ class Api1RepositoryTests(unittest.TestCase):
         self.assertEqual(params[1], "Notion")
         self.assertEqual(params[2], "https://www.notion.so/")
         scenario = json.loads(params[3])
-        self.assertEqual(scenario["scenario_description"], "Connect Notion to CRM")
+        self.assertEqual(scenario["description"], "Connect Notion to CRM")
         self.assertEqual(scenario["submission_metadata"]["official_website_url_original"], "https://www.notion.so/")
         self.assertEqual(json.loads(params[6]), response)
         self.assertEqual(params[7], WORKSPACE_HASH)
