@@ -704,7 +704,8 @@ class OfficialIdentityVerifier:
                     if _is_developer_portal(docs_page) else ()
                 )
                 if _is_developer_portal(docs_page):
-                    for nested_url in candidates:
+                    for nested_link in candidates:
+                        nested_url = nested_link.url
                         try:
                             nested = await self.fetcher(nested_url, budget=budget)
                         except (WorkerFetchError, ValueError, OSError):
