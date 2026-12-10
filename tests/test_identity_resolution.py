@@ -113,6 +113,18 @@ class OfficialEvidenceTests(unittest.TestCase):
         self.assertEqual(result.canonical_domain, "example.com")
         self.assertEqual(result.identity_key, "domain:v1:example.com")
 
+    def test_homepage_linked_developer_documentation_can_establish_domain(self):
+        result = resolve_official_domain([
+            official(
+                "example.com",
+                evidence_type="official_developer_documentation",
+                relationship="officially_linked_developer_documentation",
+            )
+        ])
+        self.assertEqual(result.status, "resolved")
+        self.assertEqual(result.canonical_domain, "example.com")
+        self.assertEqual(result.identity_key, "domain:v1:example.com")
+
     def test_developer_documentation_outranks_corporate_legal_evidence(self):
         result = resolve_official_domain([
             official(
