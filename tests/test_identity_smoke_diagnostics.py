@@ -18,6 +18,7 @@ Developer documentation</a></body></html>"""
 DOCS = """<!doctype html><html><head>
 <title>Diagnostic App OAuth API Reference</title>
 <meta property="og:site_name" content="Diagnostic App">
+<link rel="canonical" href="https://docs.diagnostic-app.example/oauth">
 </head><body>OAuth access token endpoint and redirect URI configuration.</body></html>"""
 
 
@@ -66,6 +67,9 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             "https://api.diagnostic-app.example/oauth",
         )
         migrated_docs = DOCS.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://docs.diagnostic-app.dev/oauth",
+        ).replace(
             "</body>",
             '<a href="https://diagnostic-app.example/">Diagnostic App</a></body>',
         )
