@@ -1,0 +1,78 @@
+"""Tests for sanitized candidate-level identity smoke diagnostics."""
+from __future__ import annotations
+
+import unittest
+
+from oauth_investigation_api.worker.identity_smoke import run_identity_smoke
+from oauth_investigation_api.worker.official_identity import SearchSource
+from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+
+
+HOME = """<!doctype html><html><head>
+<title>Diagnostic App</title>
+<meta property="og:site_name" content="Diagnostic App">
+<link rel="canonical" href="https://diagnostic-app.example/">
+</head><body><a href="https://docs.diagnostic-app.example/oauth">
+Developer documentation</a></body></html>"""
+
+DOCS = """<!doctype html><html><head>
+<title>Diagnostic App OAuth API Reference</title>
+<meta property="og:site_name" content="Diagnostic App">
+</head><body>OAuth access token endpoint and redirect URI configuration.</body></html>"""
+
+
+def response(url: str, body: str, status: int = 200) -> WorkerFetchResult:
+    return WorkerFetchResult(
+        requested_url=url,
+        final_url=url,
+        status_code=status,
+        headers={"content-type": "text/html; charset=utf-8"},
+        body=body.encode(),
+        redirects_followed=0,
+    )
+
+
+class Searcher:
+    async def search(self, _name: str):
+        return (SearchSource("https://diagnostic-app.example/", "Diagnostic App"),)
+
+
+class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    async def test_successful_candidate_reports_homepage_and_external_docs_fetch(self):
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, HOME)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, DOCS)
+            raise AssertionError("Unexpected URL")
+
+        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        self.assertEqual(result["resolution_status"], "verified")
+        self.assertEqual(result["database_writes"], 0)
+        self.assertEqual(result["queue_claims"], 0)
+        candidate = result["candidate_diagnostics"][0]
+        self.assertEqual(candidate["candidate_domain"], "diagnostic-app.example")
+        self.assertEqual(candidate["homepage"]["stage"], "homepage")
+        self.assertEqual(candidate["documentation_fetch_count"], 1)
+        self.assertEqual(candidate["documentation"][0]["stage"], "documentation")
+        self.assertEqual(candidate["verification_status"], "verified")
+        self.assertIsNone(candidate["rejection_reason"])
+        self.assertNotIn("/oauth", str(candidate))
+        self.assertNotIn("Diagnostic App OAuth", str(candidate))
+
+    async def test_homepage_fetch_failure_has_sanitized_reason(self):
+        async def fetcher(_url, *, budget):
+            raise OSError("sensitive URL and response details must not be exposed")
+
+        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        candidate = result["candidate_diagnostics"][0]
+        self.assertEqual(candidate["rejection_reason"], "homepage_fetch_failed")
+        self.assertEqual(candidate["homepage"]["error_type"], "OSError")
+        self.assertNotIn("sensitive", str(result))
+        self.assertNotIn("https://", str(result))
+        self.assertEqual(result["database_writes"], 0)
+        self.assertEqual(result["queue_claims"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
