@@ -1,6 +1,6 @@
 # API 1.1 — Request validation implementation status
 
-Status: **Frozen application-submission contract implemented in code; updated-head CI validation pending.**
+Status: **Frozen application-submission contract implemented; CI follow-up in progress after updating legacy PostgreSQL fixtures.**
 
 ## Current public request body
 
@@ -58,6 +58,6 @@ DNS preflight does not establish ownership or authorize a later worker connectio
 - Atomic persistence, idempotency replay and conflict behavior.
 - Disposable PostgreSQL CI only; never use shared Supabase for these tests.
 
-## Frontend handoff
+## CI follow-up\n\nRun #726 completed with 19 test errors because API 2–10 PostgreSQL integration fixtures still instantiated the removed `application_input` field, plus one whitespace fixture used literal backslash characters. The existing fixtures have been updated to supply the new required application name and synthetic HTTPS homepage; the whitespace test now uses actual tab/newline characters. No product runtime or database schema failure was reported by those errors. Re-run the full PostgreSQL 17 workflow on the final branch head before declaring this work package validated.\n\n## Frontend handoff
 
 WeWeb must submit exactly `application_name`, `official_website_url`, and optional `scenario_description`. It must continue to send the existing `Idempotency-Key` and workspace management capability headers. The API response shape is unchanged.
