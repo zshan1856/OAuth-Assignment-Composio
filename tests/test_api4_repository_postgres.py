@@ -31,7 +31,8 @@ class Api4RepositoryPostgresTests(unittest.TestCase):
         repository = Api1Repository(database_url, connect=connect_as_api)
         created = repository.create_investigation(
             InvestigationCreateRequest(
-                application_input=f"Synthetic API 4 fixture {uuid4()}",
+                application_name=f"Synthetic API 4 fixture {uuid4()}",
+                official_website_url="https://synthetic.example/",
             ),
             f"ci-api4-{uuid4()}",
             "A" * 43,
