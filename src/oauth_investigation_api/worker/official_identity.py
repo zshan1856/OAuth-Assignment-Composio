@@ -1198,6 +1198,8 @@ def _developer_page_identity_diagnostics(
         "application_name_identity_match": matches(page.application_name),
         "jsonld_name_present": jsonld_name_present,
         "jsonld_identity_match": any(matches(name) for name in page.jsonld_names),
+        "heading_present": bool(page.headings),
+        "heading_identity_match": any(matches(heading) for heading in page.headings),
     }
 
 
@@ -1209,13 +1211,24 @@ def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
     Business" versus "WhatsApp Business Platform") without fuzzy matching,
     token reordering, or accepting unrelated product names.
     """
-    candidates = [page.title, page.site_name, page.application_name, *page.jsonld_names]
-    return any(
+    metadata_candidates = [
+        page.title, page.site_name, page.application_name, *page.jsonld_names
+    ]
+    metadata_match = any(
         isinstance(candidate, str)
         and _contains_brand_name(canonical_name, candidate)
-        for candidate in candidates
+        for candidate in metadata_candidates
         if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
     )
+    # Some first-party docs portals identify the product in their visible
+    # page headings while exposing only generic portal metadata. Restrict this
+    # fallback to parsed h1-h3 headings; body-only mentions remain insufficient.
+    heading_match = any(
+        _contains_brand_name(canonical_name, heading)
+        for heading in page.headings
+        if heading and _normalize_name(heading) not in _GENERIC_NAMES
+    )
+    return metadata_match or heading_match
 
 
 def _evidence_records(
