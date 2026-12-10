@@ -271,7 +271,10 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         result = await verifier({"submitted_input": "Verified App"})
         self.assertIsNotNone(result)
         self.assertEqual(result.website_url, "https://verified-app.example/")
-        self.assertEqual(result.evidence[0]["observed_value"], "verified-app.example")
+        self.assertEqual(result.evidence[0]["observed_value"], "www.verified-app.example")
+        self.assertEqual(result.evidence[0]["relationship"], "official_product_domain")
+        self.assertEqual(result.evidence[1]["observed_value"], "verified-app.example")
+        self.assertEqual(result.evidence[1]["relationship"], "official_canonical_host")
 
     async def test_homepage_cross_domain_redirect_is_rejected(self):
         searcher = FakeSearcher([
