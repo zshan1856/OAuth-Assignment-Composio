@@ -60,6 +60,70 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("/oauth", str(candidate))
         self.assertNotIn("Diagnostic App OAuth", str(candidate))
 
+    async def test_cross_host_documentation_migration_reports_reciprocal_verification(self):
+        homepage = HOME.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://api.diagnostic-app.example/oauth",
+        )
+        migrated_docs = DOCS.replace(
+            "</body>",
+            '<a href="https://diagnostic-app.example/">Diagnostic App</a></body>',
+        )
+        redirected = WorkerFetchResult(
+            requested_url="https://api.diagnostic-app.example/oauth",
+            final_url="https://docs.diagnostic-app.dev/oauth",
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=migrated_docs.encode(),
+            redirects_followed=1,
+        )
+
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage)
+            if url == "https://api.diagnostic-app.example/oauth":
+                return redirected
+            raise AssertionError("Unexpected URL")
+
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        self.assertEqual(result["resolution_status"], "verified")
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["redirect_requires_reciprocal_verification"])
+        self.assertEqual(doc["redirect_verification_status"], "verified")
+        self.assertTrue(doc["redirect_safe"])
+
+    async def test_cross_host_documentation_migration_without_reciprocal_link_stays_needs_review(self):
+        homepage = HOME.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://api.diagnostic-app.example/oauth",
+        )
+        redirected = WorkerFetchResult(
+            requested_url="https://api.diagnostic-app.example/oauth",
+            final_url="https://attacker.example/oauth",
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=DOCS.encode(),
+            redirects_followed=1,
+        )
+
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage)
+            if url == "https://api.diagnostic-app.example/oauth":
+                return redirected
+            raise AssertionError("Unexpected URL")
+
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        self.assertEqual(result["resolution_status"], "needs_review")
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["redirect_requires_reciprocal_verification"])
+        self.assertEqual(doc["redirect_verification_status"], "not_verified")
+        self.assertIsNone(doc["redirect_safe"])
+
     async def test_homepage_fetch_failure_has_sanitized_reason(self):
         async def fetcher(_url, *, budget):
             raise OSError("sensitive URL and response details must not be exposed")
