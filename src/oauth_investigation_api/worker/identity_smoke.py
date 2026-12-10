@@ -297,13 +297,29 @@ async def run_identity_smoke(
     for intent in _DISCOVERY_INTENTS[:MAX_SEARCH_QUERIES]:
         try:
             batch = await searcher.search(search_name, search_intent=intent)
-            if not isinstance(batch, (tuple, list)):
-                raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
-            successful_searches += 1
-            unique_before = len(seen_sources)
-            intent_domains: list[str] = []
-            intent_seen: set[str] = set()
-            for source in batch[:MAX_SEARCH_SOURCES]:
+        except Exception as exc:
+            failed_searches += 1
+            discovery_diagnostics.append({
+                "search_intent": intent,
+                "status": "failed",
+                "error_type": type(exc).__name__,
+                "source_count": 0,
+                "new_unique_source_count": 0,
+                "candidate_domains": [],
+            })
+            continue
+
+        # A completed search must honor the same tuple contract as the
+        # production search adapter. Do not misreport malformed adapter output
+        # as a transient search outage.
+        if not isinstance(batch, tuple):
+            raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
+
+        successful_searches += 1
+        unique_before = len(seen_sources)
+        intent_domains: list[str] = []
+        intent_seen: set[str] = set()
+        for source in batch[:MAX_SEARCH_SOURCES]:
                 if not isinstance(source, SearchSource):
                     continue
                 try:
@@ -321,23 +337,13 @@ async def run_identity_smoke(
                     continue
                 seen_sources.add(normalized)
                 discovered.append(SearchSource(normalized, source.title))
-            discovery_diagnostics.append({
-                "search_intent": intent,
-                "status": "succeeded",
-                "source_count": min(len(batch), MAX_SEARCH_SOURCES),
-                "new_unique_source_count": len(seen_sources) - unique_before,
-                "candidate_domains": intent_domains[:MAX_SEARCH_SOURCES],
-            })
-        except Exception as exc:
-            failed_searches += 1
-            discovery_diagnostics.append({
-                "search_intent": intent,
-                "status": "failed",
-                "error_type": type(exc).__name__,
-                "source_count": 0,
-                "new_unique_source_count": 0,
-                "candidate_domains": [],
-            })
+        discovery_diagnostics.append({
+            "search_intent": intent,
+            "status": "succeeded",
+            "source_count": min(len(batch), MAX_SEARCH_SOURCES),
+            "new_unique_source_count": len(seen_sources) - unique_before,
+            "candidate_domains": intent_domains[:MAX_SEARCH_SOURCES],
+        })
     sources = tuple(discovered[:MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES])
     candidate_urls = _candidate_home_urls(
         sources, expected_name=expected_name or search_name
