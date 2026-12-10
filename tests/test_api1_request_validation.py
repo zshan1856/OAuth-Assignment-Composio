@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from oauth_investigation_api.api1_body_limit import API1_BODY_LIMIT_BYTES
-from oauth_investigation_api.api1_input_classification import classify_application_input
+from oauth_investigation_api.api1_input_classification import classify_application_name
 from oauth_investigation_api.api1_models import InvestigationCreateRequest
 from oauth_investigation_api.app import create_app
 
