@@ -39,6 +39,8 @@ MAX_SEARCH_SOURCES = 12
 MAX_CANDIDATE_HOSTS = 5
 MAX_DEVELOPER_LINKS = 3
 MAX_PARSED_HTML_BYTES = 2 * 1024 * 1024
+# Some official documentation pages place reciprocal brand links after long navigation.
+MAX_OUTBOUND_LINKS = 500
 
 # Domains where a customer can publish a tenant/site are candidate hosts only,
 # never canonical provider identities.
@@ -219,7 +221,7 @@ class _MetadataParser(HTMLParser):
             headings=tuple(dict.fromkeys(self.headings)),
             body_text=" ".join(" ".join(self.body_parts).split())[:12000],
             developer_links=tuple(links[:20]),
-            outbound_links=tuple(self._anchors[:100]),
+            outbound_links=tuple(self._anchors[:MAX_OUTBOUND_LINKS]),
         )
 
 
