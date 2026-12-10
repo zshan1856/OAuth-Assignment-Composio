@@ -328,6 +328,13 @@ def _documentation_page_diagnostics(
         "canonical_check_status": canonical_status,
         "reciprocal_link_status": reciprocal_status,
         "documentation_redirect_safe": redirect_safe,
+        "redirect_safe": redirect_safe,
+        "redirect_verification_status": (
+            "not_required" if reciprocal_status == "not_required"
+            else "verified" if reciprocal_status == "verified" and redirect_safe
+            else "not_verified" if reciprocal_status != "not_checked"
+            else "not_checked"
+        ),
     }
     if not identity_match:
         reason = "documentation_application_identity_mismatch"
@@ -522,19 +529,6 @@ async def run_identity_smoke(
     identity = await verifier({"submitted_input": application_name.strip()})
     verified_domain = urlsplit(identity.website_url).hostname if identity else None
     verified_docs_host = urlsplit(identity.developer_url).hostname if identity else None
-    for record in diagnostic_fetcher.records:
-        if record.get("stage") == "documentation" and record.get("redirect_requires_reciprocal_verification"):
-            matched_verified_destination = bool(
-                identity is not None
-                and verified_docs_host
-                and record.get("final_domain")
-                and record["final_domain"].casefold() == verified_docs_host.casefold()
-            )
-            record["redirect_verification_status"] = (
-                "verified" if matched_verified_destination else "not_verified"
-            )
-            if matched_verified_destination:
-                record["redirect_safe"] = True
     result["candidate_diagnostics"] = _candidate_diagnostics(
         candidate_urls, diagnostic_fetcher.records, verified_domain
     )
