@@ -6,7 +6,7 @@ import asyncio
 import json
 import sys
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .official_identity import (
     OfficialIdentityVerifier,
@@ -146,7 +146,7 @@ def _homepage_check_diagnostics(
     canonical_name = declared_names[0].strip()
     if _normalize_name(canonical_name) in _GENERIC_NAMES:
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_generic"}
-    if expected_name and not _contains_name(canonical_name, expected_name):
+    if expected_name and _normalize_name(canonical_name) != _normalize_name(expected_name):
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_mismatch"}
     if not page.title:
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_title_missing"}

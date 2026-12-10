@@ -146,7 +146,7 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
     async def test_homepage_diagnostics_distinguish_conflicting_brand_metadata(self):
         conflict = HOME.replace(
             '<meta property="og:site_name" content="Diagnostic App">',
-            '<meta property="og:site_name" content="Diagnostic App">\\n<meta name="application-name" content="Other Brand">',
+            '<meta property="og:site_name" content="Diagnostic App">\n<meta name="application-name" content="Other Brand">',
         )
         async def fetcher(url, *, budget):
             return response(url, conflict)
@@ -155,7 +155,7 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_homepage_diagnostics_distinguish_missing_developer_link(self):
         no_link = HOME.replace(
-            '<a href="https://docs.diagnostic-app.example/oauth">\\nDeveloper documentation</a>',
+            '<a href="https://docs.diagnostic-app.example/oauth">\nDeveloper documentation</a>',
             '<p>Welcome to Diagnostic App</p>',
         )
         async def fetcher(url, *, budget):
