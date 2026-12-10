@@ -1,6 +1,6 @@
 # Phase 2.1D — Live identity-search adapter and Stage 1 wiring
 
-Status: implementation candidate on a draft PR stacked on Phase 2.1C. No live API credential has been exercised by CI; no shared database or deployment is changed.
+Status: implementation candidate on a draft PR targeting current main. Automated CI passed on Run #661. No live API credential has been exercised; no shared database or deployment is changed.
 
 ## Objective
 
@@ -10,9 +10,9 @@ This remains a Stage 1 task. It does not implement or activate the nine-stage wo
 
 ## Stage 1 wiring
 
-- When `ApplicationResolutionStage` is constructed without an explicit verifier, it loads `OfficialIdentityVerifier` from environment only if `OPENAI_API_KEY` is present.
-- Passing `identity_verifier=None` explicitly disables external identity discovery.
-- Passing a test or custom verifier preserves that injected dependency.
+- The production worker creates `OfficialIdentityVerifier` from environment and injects it into the existing orchestrator/Stage 1 builder.
+- If `OPENAI_API_KEY` is absent, the factory returns no verifier and Stage 1 retains its existing human-review fallback.
+- Tests and custom callers can inject a verifier explicitly; passing `identity_verifier=None` disables external identity discovery.
 - If the API key is absent, Stage 1 retains the existing human-review fallback for unsupported new identities.
 - Search/API errors are fail-closed by the verifier and cannot establish identity.
 
@@ -74,5 +74,5 @@ This supports providers that publish developer documentation on a separately bra
 - No OpenAI SDK or new search provider dependency.
 - No live API call in CI.
 - No shared Supabase, Railway, WeWeb or production secret changes.
-- No production worker activation: `worker.main` remains fail-closed until the complete run handler exists.
+- No production worker activation or deployment: the worker remains idle unless `WORKER_ENABLE_INVESTIGATION_PIPELINE=1` is explicitly set. This PR does not change that default.
 - No merge.
