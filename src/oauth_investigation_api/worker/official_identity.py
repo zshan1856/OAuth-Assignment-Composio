@@ -741,7 +741,12 @@ class OfficialIdentityVerifier:
                     )
                     and (
                         _developer_page_matches(docs_page, canonical_name)
-                        or first_party_link_verified
+                        or (
+                            first_party_link_verified
+                            and not _developer_page_has_conflicting_identity(
+                                docs_page, canonical_name
+                            )
+                        )
                     )
                     and _is_developer_documentation(docs_page, docs.final_url)
                 ):
@@ -1174,7 +1179,7 @@ def _developer_documentation_diagnostics(page: _PageMetadata, url: str) -> dict[
     technical_artifacts = re.findall(
         r"oauth|authorization code|token endpoint|access token|refresh token|"
         r"redirect uri|redirect url|\bscope\b|client id|client secret|"
-        r"bearer token|webhook|api reference|"
+        r"bearer token|webhook|"
         r"\b(?:get|post|put|patch|delete)\s+/(?:[a-z0-9_{}.-]+/?)+|"
         r"authorization header|content-type: application/json|"
         r"curl\s+",
@@ -1274,6 +1279,53 @@ def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
         if heading and _normalize_name(heading) not in _GENERIC_NAMES
     )
     return metadata_match or heading_match
+
+
+def _developer_page_has_conflicting_identity(
+    page: _PageMetadata, canonical_name: str
+) -> bool:
+    """Reject explicit, contradictory product identity on linked documentation.
+
+    A first-party homepage link can establish the relationship for generic
+    vendor portals, but it must not override an explicit application identity
+    declaration for a different product.
+    """
+    def is_match(value: str | None) -> bool:
+        return bool(
+            isinstance(value, str)
+            and value.strip()
+            and _contains_brand_name(canonical_name, value)
+        )
+
+    # Structured application identity is an explicit declaration, not generic
+    # portal branding. A mismatch here must fail closed.
+    if page.application_name and not is_match(page.application_name):
+        return True
+    if any(not is_match(name) for name in page.jsonld_names):
+        return True
+
+    # Also reject a consistent different product label in both title and
+    # site-name metadata, while allowing generic titles and vendor portal names.
+    def product_label(value: str | None) -> str:
+        if not isinstance(value, str):
+            return ""
+        descriptors = {
+            "developer", "developers", "documentation", "docs", "doc",
+            "api", "reference", "guide", "portal", "oauth", "authentication",
+        }
+        return " ".join(
+            token for token in _normalize_name(value).split()
+            if token not in descriptors
+        )
+
+    title_label = product_label(page.title)
+    site_label = product_label(page.site_name)
+    return bool(
+        title_label
+        and site_label
+        and title_label == site_label
+        and not _contains_brand_name(canonical_name, title_label)
+    )
 
 
 def _evidence_records(
