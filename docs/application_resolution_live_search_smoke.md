@@ -64,9 +64,9 @@ A fetched application homepage must explicitly link to a candidate developer/doc
 - Application identity signals matching the canonical application.
 - Documentation context plus technical content (for example OAuth/authentication, API endpoints, scopes, tokens, SDKs, requests or webhooks).
 
-A linked developer hub may be followed for one additional bounded hop to its linked technical documentation. The hub itself is not recorded as documentation evidence. Redirects to a different hostname are rejected. Shared-hosting and directory hosts remain excluded.
+A linked developer hub may be followed for one additional bounded hop to its linked technical documentation. The hub itself is not recorded as documentation evidence. Same-host redirects remain supported. A cross-host documentation migration is accepted only when the fetched destination independently matches the application identity, declares a canonical URL on its own final host, and links back to the already verified application domain using an application-name label. The pinned HTTPS fetcher validates every redirect hop and public destination; shared-hosting and directory hosts remain excluded.
 
-This supports providers that publish developer documentation on a separately branded first-party domain, but does not treat an arbitrary search result or an unlinked external site as authoritative. Feature/marketing pages without technical documentation content must fail verification and fall back to human review.
+This reciprocal check is deliberately contextual: it does not create a global redirect allowlist or trust a destination merely because it appeared in search results. A cross-host destination without the matching identity, canonical-host, and reciprocal-link evidence must fail verification and fall back to human review. Feature/marketing pages without technical documentation content must also fail verification.
 
 ## Explicit boundaries
 

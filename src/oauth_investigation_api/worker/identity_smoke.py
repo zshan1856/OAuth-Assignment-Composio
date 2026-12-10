@@ -76,10 +76,12 @@ class _DiagnosticFetcher:
         if stage == "homepage":
             record["redirect_safe"] = _homepage_redirect_is_safe(response)
         else:
-            record["redirect_safe"] = (
+            same_host = (
                 isinstance(final_host, str)
                 and final_host.casefold() == requested_host.casefold()
             )
+            record["redirect_safe"] = True if same_host else None
+            record["redirect_requires_reciprocal_verification"] = not same_host
         self.records.append(record)
         return response
 
@@ -175,6 +177,13 @@ async def run_identity_smoke(
     )
     identity = await verifier({"submitted_input": application_name.strip()})
     verified_domain = urlsplit(identity.website_url).hostname if identity else None
+    for record in diagnostic_fetcher.records:
+        if record.get("stage") == "documentation" and record.get("redirect_requires_reciprocal_verification"):
+            record["redirect_verification_status"] = (
+                "verified" if identity is not None else "not_verified"
+            )
+            if identity is not None and verified_domain:
+                record["redirect_safe"] = True
     result["candidate_diagnostics"] = _candidate_diagnostics(
         candidate_urls, diagnostic_fetcher.records, verified_domain
     )
