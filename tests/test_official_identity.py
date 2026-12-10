@@ -266,6 +266,7 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
 
         sources = [
             SearchSource("https://faq.verified-app.example/", "Verified App FAQ"),
+            SearchSource("https://external-docs.example/oauth", "Verified App OAuth API docs"),
             SearchSource("https://www.postman.com/verified-app", "Verified App Postman collection"),
             SearchSource("https://appexchange.salesforce.com/appxListingDetail?listingId=1", "Verified App AppExchange"),
             SearchSource("https://verified-app.example/", "Verified App official website"),
