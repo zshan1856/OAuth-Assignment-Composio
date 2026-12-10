@@ -177,6 +177,13 @@ async def run_identity_smoke(
     )
     identity = await verifier({"submitted_input": application_name.strip()})
     verified_domain = urlsplit(identity.website_url).hostname if identity else None
+    for record in diagnostic_fetcher.records:
+        if record.get("stage") == "documentation" and record.get("redirect_requires_reciprocal_verification"):
+            record["redirect_verification_status"] = (
+                "verified" if identity is not None else "not_verified"
+            )
+            if identity is not None and verified_domain:
+                record["redirect_safe"] = True
     result["candidate_diagnostics"] = _candidate_diagnostics(
         candidate_urls, diagnostic_fetcher.records, verified_domain
     )
