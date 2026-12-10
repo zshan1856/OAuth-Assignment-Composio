@@ -957,10 +957,11 @@ def _developer_urls(
         except ValueError:
             continue
     # Search-derived hosts only reorder first-party links. They never add URLs.
+    original_order = {url: index for index, url in enumerate(found)}
     found.sort(
         key=lambda url: (
             0 if normalize_dns_hostname(urlsplit(url).hostname or "") in preferred_hosts else 1,
-            found.index(url),
+            original_order[url],
         )
     )
     return tuple(found[:MAX_DEVELOPER_LINKS])
