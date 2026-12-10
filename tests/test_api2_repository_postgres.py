@@ -63,7 +63,7 @@ class Api2RepositoryPostgresTests(unittest.TestCase):
                     database_url,
                     connect=connect_as_api,
                 ).create_investigation(
-                    InvestigationCreateRequest(application_input=submitted),
+                    InvestigationCreateRequest(application_name=submitted, official_website_url="https://synthetic.example/"),
                     f"ci-api2-{uuid4()}",
                     "A" * 43,
                     package_version="0.1.0",
