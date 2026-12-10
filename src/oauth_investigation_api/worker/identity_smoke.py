@@ -76,10 +76,12 @@ class _DiagnosticFetcher:
         if stage == "homepage":
             record["redirect_safe"] = _homepage_redirect_is_safe(response)
         else:
-            record["redirect_safe"] = (
+            same_host = (
                 isinstance(final_host, str)
                 and final_host.casefold() == requested_host.casefold()
             )
+            record["redirect_safe"] = True if same_host else None
+            record["redirect_requires_reciprocal_verification"] = not same_host
         self.records.append(record)
         return response
 
