@@ -96,6 +96,7 @@ def _safe_content_type(headers: Any) -> str | None:
 def _candidate_diagnostics(
     candidate_urls: list[str],
     fetch_records: list[dict[str, Any]],
+    verified_domain: str | None = None,
 ) -> list[dict[str, Any]]:
     """Summarize candidate verification without paths, query strings, or content."""
     diagnostics: list[dict[str, Any]] = []
@@ -123,8 +124,12 @@ def _candidate_diagnostics(
         else:
             reason = "documentation_identity_or_technical_content_not_verified"
 
+        if verified_domain and host.casefold() == verified_domain.casefold():
+            reason = None
+
         diagnostics.append({
             "candidate_domain": host,
+            "verification_status": "verified" if reason is None else "needs_review",
             "homepage": homepage,
             "documentation_fetch_count": len(docs),
             "documentation": docs,
@@ -169,8 +174,9 @@ async def run_identity_smoke(
         fetcher=diagnostic_fetcher,
     )
     identity = await verifier({"submitted_input": application_name.strip()})
+    verified_domain = urlsplit(identity.website_url).hostname if identity else None
     result["candidate_diagnostics"] = _candidate_diagnostics(
-        candidate_urls, diagnostic_fetcher.records
+        candidate_urls, diagnostic_fetcher.records, verified_domain
     )
     if identity is None:
         result["resolution_reason"] = "no_unique_official_identity_passed_checks"
