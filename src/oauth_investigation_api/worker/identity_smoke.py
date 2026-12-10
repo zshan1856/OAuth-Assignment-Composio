@@ -18,7 +18,11 @@ from .official_identity import (
     _developer_urls,
     _GENERIC_NAMES,
     _homepage_identity,
+    _homepage_matches_expected_product,
     _homepage_redirect_is_safe,
+    _DISCOVERY_INTENTS,
+    MAX_SEARCH_QUERIES,
+    MAX_SEARCH_SOURCES,
     _is_html_success,
     _normalize_name,
     _parse_html,
@@ -153,7 +157,11 @@ def _homepage_check_diagnostics(
     canonical_name = declared_names[0].strip()
     if _normalize_name(canonical_name) in _GENERIC_NAMES:
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_generic"}
-    if expected_name and _normalize_name(canonical_name) != _normalize_name(expected_name):
+    if expected_name and not _homepage_matches_expected_product(
+        page,
+        canonical_name=canonical_name,
+        expected_name=expected_name,
+    ):
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_mismatch"}
     if not page.title:
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_title_missing"}
@@ -269,19 +277,82 @@ async def run_identity_smoke(
     if not isinstance(application_name, str) or not application_name.strip():
         raise ValueError("Application name or website must be non-empty.")
 
-    sources = await searcher.search(application_name.strip())
-    if not isinstance(sources, tuple):
-        raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
-
     submitted = application_name.strip()
     parsed_input = classify_application_input(submitted)
+    search_name = (
+        urlsplit(parsed_input.normalized_url or "").hostname or ""
+        if parsed_input.kind == "url"
+        else submitted
+    )
     expected_name = None if parsed_input.kind == "url" else submitted
 
+    # Exercise the same three focused searches as the production verifier.
+    # Keep per-intent diagnostics host-only: no result paths, query strings,
+    # titles, snippets, or page content are retained in smoke output.
+    discovered: list[SearchSource] = []
+    seen_sources: set[str] = set()
+    discovery_diagnostics: list[dict[str, Any]] = []
+    successful_searches = 0
+    failed_searches = 0
+    for intent in _DISCOVERY_INTENTS[:MAX_SEARCH_QUERIES]:
+        try:
+            batch = await searcher.search(search_name, search_intent=intent)
+            if not isinstance(batch, (tuple, list)):
+                raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
+            successful_searches += 1
+            unique_before = len(seen_sources)
+            intent_domains: list[str] = []
+            intent_seen: set[str] = set()
+            for source in batch[:MAX_SEARCH_SOURCES]:
+                if not isinstance(source, SearchSource):
+                    continue
+                try:
+                    normalized = classify_application_input(source.url).normalized_url
+                    host = urlsplit(normalized or "").hostname
+                    if not normalized or not host:
+                        continue
+                    host = normalize_dns_hostname(host)
+                except (TypeError, ValueError):
+                    continue
+                if host not in intent_seen:
+                    intent_seen.add(host)
+                    intent_domains.append(host)
+                if normalized in seen_sources:
+                    continue
+                seen_sources.add(normalized)
+                discovered.append(SearchSource(normalized, source.title))
+            discovery_diagnostics.append({
+                "search_intent": intent,
+                "status": "succeeded",
+                "source_count": min(len(batch), MAX_SEARCH_SOURCES),
+                "new_unique_source_count": len(seen_sources) - unique_before,
+                "candidate_domains": intent_domains[:MAX_SEARCH_SOURCES],
+            })
+        except Exception as exc:
+            failed_searches += 1
+            discovery_diagnostics.append({
+                "search_intent": intent,
+                "status": "failed",
+                "error_type": type(exc).__name__,
+                "source_count": 0,
+                "new_unique_source_count": 0,
+                "candidate_domains": [],
+            })
+    sources = tuple(discovered[:MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES])
     candidate_urls = _candidate_home_urls(
-        sources, expected_name=expected_name
+        sources, expected_name=expected_name or search_name
     )
+    if successful_searches == 0:
+        search_status = "failed"
+    elif failed_searches:
+        search_status = "partial"
+    else:
+        search_status = "succeeded"
     result: dict[str, Any] = {
-        "search_status": "succeeded",
+        "search_status": search_status,
+        "successful_search_count": successful_searches,
+        "failed_search_count": failed_searches,
+        "discovery_diagnostics": discovery_diagnostics,
         "candidate_source_count": len(sources),
         "eligible_homepage_candidate_count": len(candidate_urls),
         "excluded_candidate_source_count": max(0, len(sources) - len(candidate_urls)),
