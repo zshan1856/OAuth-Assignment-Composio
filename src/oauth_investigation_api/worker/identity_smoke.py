@@ -28,7 +28,6 @@ from .official_identity import (
     _developer_page_has_conflicting_identity,
     _developer_documentation_diagnostics,
     _documentation_links_back_to_application,
-    _first_party_documentation_link_verified,
     _first_party_documentation_link_diagnostics,
     _is_developer_documentation,
     _is_developer_portal,
