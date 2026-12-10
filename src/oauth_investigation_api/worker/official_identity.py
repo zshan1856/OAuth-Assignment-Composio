@@ -1123,16 +1123,16 @@ def _developer_documentation_diagnostics(page: _PageMetadata, url: str) -> dict[
     )).casefold()
     content = " ".join((*page.headings, page.body_text)).casefold()
     has_documentation_context = bool(re.search(
-        r"developer|documentation|\\bdocs?\\b|\\bapi\\b|oauth|authentication|reference|sdk",
+        r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
         structural,
     )) and not marketing_path_rejected
     technical_artifacts = re.findall(
         r"oauth|authorization code|token endpoint|access token|refresh token|"
-        r"redirect uri|redirect url|\\bscope\\b|client id|client secret|"
+        r"redirect uri|redirect url|\bscope\b|client id|client secret|"
         r"bearer token|webhook|api reference|"
-        r"\\b(?:get|post|put|patch|delete)\\s+/(?:[a-z0-9_{}.-]+/?)+|"
+        r"\b(?:get|post|put|patch|delete)\s+/(?:[a-z0-9_{}.-]+/?)+|"
         r"authorization header|content-type: application/json|"
-        r"curl\\s+",
+        r"curl\s+",
         content,
     )
     return {
