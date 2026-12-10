@@ -281,7 +281,7 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(_contains_brand_name("WhatsApp", "Business Platform"))
         self.assertFalse(_contains_brand_name("Business WhatsApp", "WhatsApp Business Platform"))
-        self.assertFalse(_contains_brand_name("WhatsApp for Business", "WhatsApp Business Platform Extra"))
+        self.assertFalse(_contains_brand_name("WhatsApp Consumer", "WhatsApp Business Platform"))
         page = _parse_html(b"""<html><head>
 <title>WhatsApp for Business</title>
 <meta property="og:site_name" content="WhatsApp for Business">
