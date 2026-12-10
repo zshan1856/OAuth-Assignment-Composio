@@ -104,6 +104,7 @@ class _PageMetadata:
     headings: tuple[str, ...]
     body_text: str
     developer_links: tuple[tuple[str, str], ...]
+    outbound_links: tuple[tuple[str, str], ...]
 
 
 class _MetadataParser(HTMLParser):
@@ -218,6 +219,7 @@ class _MetadataParser(HTMLParser):
             headings=tuple(dict.fromkeys(self.headings)),
             body_text=" ".join(" ".join(self.body_parts).split())[:12000],
             developer_links=tuple(links[:20]),
+            outbound_links=tuple(self._anchors[:100]),
         )
 
 
@@ -565,10 +567,16 @@ class OfficialIdentityVerifier:
                     docs = await self.fetcher(docs_url, budget=budget)
                 except (WorkerFetchError, ValueError, OSError):
                     continue
-                if not _is_html_success(docs) or not _docs_redirect_is_safe(docs_url, docs.final_url):
+                if not _is_html_success(docs):
                     continue
                 docs_page = _parse_html(docs.body)
-                if docs_page is None:
+                if docs_page is None or not _docs_redirect_is_safe(
+                    docs_url,
+                    docs.final_url,
+                    page=docs_page,
+                    canonical_name=canonical_name,
+                    canonical_domain=canonical_domain,
+                ):
                     continue
 
                 # A provider's developer hub may be a navigation page rather
@@ -584,19 +592,34 @@ class OfficialIdentityVerifier:
                             nested = await self.fetcher(nested_url, budget=budget)
                         except (WorkerFetchError, ValueError, OSError):
                             continue
-                        if not _is_html_success(nested) or not _docs_redirect_is_safe(nested_url, nested.final_url):
+                        if not _is_html_success(nested):
                             continue
                         nested_page = _parse_html(nested.body)
                         if (
                             nested_page is not None
-                            and _docs_canonical_is_safe(nested_page, nested.final_url, urlsplit(nested_url).hostname or "")
+                            and _docs_redirect_is_safe(
+                                nested_url,
+                                nested.final_url,
+                                page=nested_page,
+                                canonical_name=canonical_name,
+                                canonical_domain=canonical_domain,
+                            )
+                            and _docs_canonical_is_safe(
+                                nested_page,
+                                nested.final_url,
+                                urlsplit(nested.final_url).hostname or "",
+                            )
                             and _developer_page_matches(nested_page, canonical_name)
                             and _is_developer_documentation(nested_page, nested.final_url)
                         ):
                             verified_docs = (nested, nested_page)
                             break
                 elif (
-                    _docs_canonical_is_safe(docs_page, docs.final_url, urlsplit(docs_url).hostname or "")
+                    _docs_canonical_is_safe(
+                        docs_page,
+                        docs.final_url,
+                        urlsplit(docs.final_url).hostname or "",
+                    )
                     and _developer_page_matches(docs_page, canonical_name)
                     and _is_developer_documentation(docs_page, docs.final_url)
                 ):
@@ -788,14 +811,67 @@ def _developer_urls(
     return tuple(found)
 
 
-def _docs_redirect_is_safe(requested_url: str, final_url: str) -> bool:
-    """Do not let a documentation link redirect to an unrelated host."""
+def _docs_redirect_is_safe(
+    requested_url: str,
+    final_url: str,
+    *,
+    page: _PageMetadata | None = None,
+    canonical_name: str | None = None,
+    canonical_domain: str | None = None,
+) -> bool:
+    """Accept same-host redirects or a cross-host migration with reciprocal proof.
+
+    A verified homepage may link to a legacy documentation host that redirects
+    to a new host. Cross-host redirects are accepted only when the fetched
+    destination independently identifies the same application, declares a
+    canonical URL on its own final host, and links back to the verified
+    application domain with an application-name label. The safe HTTPS fetcher
+    still validates every redirect hop and public destination.
+    """
     try:
         requested_host = normalize_dns_hostname(urlsplit(requested_url).hostname or "")
         final_host = normalize_dns_hostname(urlsplit(final_url).hostname or "")
     except ValueError:
         return False
-    return requested_host == final_host
+    if requested_host == final_host:
+        return True
+    if (
+        page is None
+        or not canonical_name
+        or not canonical_domain
+        or _is_shared_or_directory_host(final_host)
+        or not _docs_canonical_is_safe(page, final_url, final_host)
+        or not _developer_page_matches(page, canonical_name)
+    ):
+        return False
+    return _documentation_links_back_to_application(
+        page,
+        final_url,
+        canonical_name,
+        canonical_domain,
+    )
+
+
+def _documentation_links_back_to_application(
+    page: _PageMetadata,
+    page_url: str,
+    canonical_name: str,
+    canonical_domain: str,
+) -> bool:
+    """Require a branded documentation page to link back to the verified app."""
+    for href, text in page.outbound_links:
+        if not _contains_name(text, canonical_name):
+            continue
+        try:
+            target = classify_application_input(urljoin(page_url, href))
+            if target.kind != "url" or not target.normalized_url:
+                continue
+            host = normalize_dns_hostname(urlsplit(target.normalized_url).hostname or "")
+            if host == canonical_domain or host.endswith("." + canonical_domain):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _is_developer_portal(page: _PageMetadata) -> bool:
