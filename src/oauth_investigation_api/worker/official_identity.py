@@ -953,7 +953,7 @@ def _docs_redirect_is_safe(
         or not canonical_name
         or not canonical_domain
         or not page.canonical_url
-        or _is_shared_or_directory_host(final_host)
+        or _is_shared_hosting_host(final_host)
         or not _docs_canonical_is_safe(page, final_url, final_host)
         or not _developer_page_matches(page, canonical_name)
     ):

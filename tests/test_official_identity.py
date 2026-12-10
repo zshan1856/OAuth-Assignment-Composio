@@ -582,6 +582,45 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.developer_url, "https://docs.verified-app.dev/oauth")
 
+    async def test_cross_host_docs_migration_to_parent_company_domain_requires_reciprocal_link(self):
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="https://legacy-docs.example/oauth"',
+        )
+        migrated_docs = """<!doctype html><html><head>
+        <title>Verified App OAuth API Reference</title>
+        <meta property="og:site_name" content="Facebook for Developers">
+        <link rel="canonical" href="https://developers.facebook.com/docs/verified-app/oauth">
+        </head><body><h1>Verified App OAuth API Reference</h1>
+        <p>Exchange the authorization code for an access token at the token endpoint.</p>
+        <a href="https://verified-app.example/">Verified App</a>
+        </body></html>"""
+        redirected_docs = WorkerFetchResult(
+            requested_url="https://legacy-docs.example/oauth",
+            final_url="https://developers.facebook.com/docs/verified-app/oauth",
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=migrated_docs.encode("utf-8"),
+            redirects_followed=1,
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App official website"),
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", homepage
+            ),
+            "https://legacy-docs.example/oauth": redirected_docs,
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.developer_url,
+            "https://developers.facebook.com/docs/verified-app/oauth",
+        )
+
     async def test_cross_domain_documentation_redirect_without_destination_canonical_is_rejected(self):
         homepage = HOME.replace(
             'href="/developers/oauth"',
