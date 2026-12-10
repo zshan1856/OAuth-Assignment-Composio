@@ -1064,27 +1064,62 @@ def _developer_urls(
     return tuple(found[:MAX_DEVELOPER_LINKS])
 
 
+def _first_party_documentation_link_diagnostics(
+    link: FirstPartyDocumentationLink,
+    requested_url: str,
+    canonical_domain: str,
+) -> dict[str, bool]:
+    """Explain exact homepage-link provenance using sanitised boolean checks."""
+    checks = {
+        "first_party_source_url_valid": False,
+        "first_party_source_domain_match": False,
+        "first_party_target_url_valid": False,
+        "first_party_requested_url_match": False,
+        "first_party_documentation_hint_match": False,
+    }
+    try:
+        source = classify_application_input(link.source_url)
+        target = classify_application_input(link.url)
+        requested = classify_application_input(requested_url)
+        if source.kind != "url" or not source.normalized_url:
+            return checks
+        if target.kind != "url" or not target.normalized_url:
+            return checks
+        if requested.kind != "url" or not requested.normalized_url:
+            return checks
+
+        checks["first_party_source_url_valid"] = True
+        source_host = normalize_dns_hostname(urlsplit(source.normalized_url).hostname or "")
+        checks["first_party_source_domain_match"] = _same_domain_or_subdomain(
+            source_host, canonical_domain
+        )
+        checks["first_party_target_url_valid"] = True
+        checks["first_party_requested_url_match"] = (
+            target.normalized_url == requested.normalized_url
+        )
+
+        # The hostname is meaningful provenance too: official docs commonly
+        # live on a developer/API subdomain while using generic anchor text.
+        target_parts = urlsplit(target.normalized_url)
+        hint = f"{target_parts.hostname or ''} {target_parts.path} {link.anchor_text}"
+        checks["first_party_documentation_hint_match"] = bool(
+            _DOC_HINT_PATTERN.search(hint.casefold())
+        )
+        return checks
+    except (TypeError, ValueError):
+        return checks
+
+
 def _first_party_documentation_link_verified(
     link: FirstPartyDocumentationLink,
     requested_url: str,
     canonical_domain: str,
 ) -> bool:
     """Verify exact URL provenance from the already verified application homepage."""
-    try:
-        source = classify_application_input(link.source_url)
-        target = classify_application_input(link.url)
-        requested = classify_application_input(requested_url)
-        if any(item.kind != "url" or not item.normalized_url for item in (source, target, requested)):
-            return False
-        source_host = normalize_dns_hostname(urlsplit(source.normalized_url).hostname or "")
-        if not _same_domain_or_subdomain(source_host, canonical_domain):
-            return False
-        if target.normalized_url != requested.normalized_url:
-            return False
-        hint = f"{urlsplit(target.normalized_url).path} {link.anchor_text}"
-        return bool(_DOC_HINT_PATTERN.search(hint.casefold()))
-    except (TypeError, ValueError):
-        return False
+    checks = _first_party_documentation_link_diagnostics(
+        link, requested_url, canonical_domain
+    )
+    return all(checks.values())
 
 
 def _docs_redirect_is_safe(
