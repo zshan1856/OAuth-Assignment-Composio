@@ -14,7 +14,7 @@ import json
 import inspect
 import re
 import time
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -240,7 +240,7 @@ class ApplicationResolutionStage:
         self,
         repository: WorkerLeaseRepository,
         *,
-        identity_verifier: Callable[[dict[str, Any]], VerifiedApplicationIdentity | None] | None = None,
+        identity_verifier: Callable[[dict[str, Any]], VerifiedApplicationIdentity | None | Awaitable[VerifiedApplicationIdentity | None]] | None = None,
         fetcher: Callable[..., Any] = fetch_https_url,
         agent_client: Callable[[str, dict[str, Any]], Any] | None = None,
     ) -> None:
