@@ -176,7 +176,117 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         doc = result["candidate_diagnostics"][0]["documentation"][0]
         self.assertTrue(doc["redirect_requires_reciprocal_verification"])
         self.assertEqual(doc["redirect_verification_status"], "not_verified")
-        self.assertIsNone(doc["redirect_safe"])
+        self.assertFalse(doc["redirect_safe"])
+
+    async def test_documentation_identity_passes_but_missing_technical_content_is_diagnosed(self):
+        nontechnical = """<!doctype html><html><head>
+<title>Diagnostic App Developer Guide</title>
+<meta property="og:site_name" content="Diagnostic App">
+</head><body><h1>Developer documentation</h1><p>Welcome to the developer portal.</p></body></html>"""
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, HOME)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, nontechnical)
+            raise AssertionError("Unexpected URL")
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["documentation_identity_match"])
+        self.assertTrue(doc["documentation_context_match"])
+        self.assertFalse(doc["technical_content_match"])
+        self.assertEqual(doc["canonical_check_status"], "not_declared")
+        self.assertEqual(
+            doc["documentation_rejection_reason"],
+            "documentation_technical_content_missing",
+        )
+
+    async def test_documentation_has_technical_content_but_wrong_application_identity(self):
+        wrong_identity = DOCS.replace(
+            "Diagnostic App", "Different Product"
+        )
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, HOME)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, wrong_identity)
+            raise AssertionError("Unexpected URL")
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertFalse(doc["documentation_identity_match"])
+        self.assertTrue(doc["documentation_context_match"])
+        self.assertTrue(doc["technical_content_match"])
+        self.assertEqual(
+            doc["documentation_rejection_reason"],
+            "documentation_application_identity_mismatch",
+        )
+
+    async def test_reciprocal_link_is_reported_even_when_technical_check_fails(self):
+        homepage = HOME.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://api.diagnostic-app.example/oauth",
+        )
+        migrated_nontechnical = """<!doctype html><html><head>
+<title>Diagnostic App Developer Guide</title>
+<meta property="og:site_name" content="Diagnostic App">
+<link rel="canonical" href="https://docs.diagnostic-app.dev/oauth">
+</head><body><h1>Developer documentation</h1>
+<a href="https://diagnostic-app.example/">Diagnostic App</a>
+</body></html>"""
+        redirected = WorkerFetchResult(
+            requested_url="https://api.diagnostic-app.example/oauth",
+            final_url="https://docs.diagnostic-app.dev/oauth",
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=migrated_nontechnical.encode(),
+            redirects_followed=1,
+        )
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage)
+            if url == "https://api.diagnostic-app.example/oauth":
+                return redirected
+            raise AssertionError("Unexpected URL")
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["documentation_identity_match"])
+        self.assertEqual(doc["reciprocal_link_status"], "verified")
+        self.assertEqual(doc["redirect_verification_status"], "verified")
+        self.assertTrue(doc["redirect_safe"])
+        self.assertFalse(doc["technical_content_match"])
+        self.assertEqual(
+            doc["documentation_rejection_reason"],
+            "documentation_technical_content_missing",
+        )
+        self.assertEqual(result["resolution_status"], "needs_review")
+
+    async def test_invalid_documentation_canonical_declaration_is_diagnosed(self):
+        invalid_canonical = DOCS.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://unrelated.example/oauth",
+        )
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, HOME)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, invalid_canonical)
+            raise AssertionError("Unexpected URL")
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["documentation_identity_match"])
+        self.assertEqual(doc["canonical_check_status"], "failed")
+        self.assertEqual(
+            doc["documentation_rejection_reason"],
+            "documentation_canonical_declaration_invalid",
+        )
+        self.assertEqual(result["resolution_status"], "needs_review")
 
     async def test_homepage_diagnostics_distinguish_rate_limit(self):
         async def fetcher(url, *, budget):
