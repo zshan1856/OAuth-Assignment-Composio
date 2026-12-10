@@ -27,6 +27,7 @@ test = [
 [project.scripts]
 oauth-investigation-api = "oauth_investigation_api.app:main"
 oauth-investigation-worker = "oauth_investigation_api.worker.main:main"
+oauth-identity-verification-smoke = "oauth_investigation_api.worker.identity_smoke:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
