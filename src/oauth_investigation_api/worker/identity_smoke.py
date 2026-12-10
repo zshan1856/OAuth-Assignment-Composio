@@ -21,6 +21,13 @@ from .official_identity import (
     _homepage_matches_expected_product,
     _homepage_product_match_diagnostics,
     _homepage_redirect_is_safe,
+    _docs_redirect_is_safe,
+    _docs_canonical_is_safe,
+    _developer_page_matches,
+    _developer_documentation_diagnostics,
+    _documentation_links_back_to_application,
+    _is_developer_documentation,
+    _is_developer_portal,
     _DISCOVERY_INTENTS,
     MAX_SEARCH_QUERIES,
     MAX_SEARCH_SOURCES,
@@ -66,6 +73,8 @@ class _DiagnosticFetcher:
         self.records: list[dict[str, Any]] = []
         self.active_candidate: str | None = None
         self.homepages_seen: set[str] = set()
+        self.canonical_names: dict[str, str] = {}
+        self.canonical_domains: dict[str, str] = {}
 
     async def __call__(self, url: str, *, budget: Any) -> Any:
         requested_host = urlsplit(url).hostname or "unknown"
@@ -108,13 +117,27 @@ class _DiagnosticFetcher:
         if stage == "homepage":
             record["redirect_safe"] = _homepage_redirect_is_safe(response)
             record.update(_homepage_check_diagnostics(response, self.expected_name))
+            page = _parse_html(getattr(response, "body", b""))
+            if page is not None:
+                identity = _homepage_identity(
+                    response, page, expected_name=self.expected_name
+                )
+                if identity is not None:
+                    canonical_name, canonical_domain, _website = identity
+                    self.canonical_names[candidate_domain] = canonical_name
+                    self.canonical_domains[candidate_domain] = canonical_domain
         else:
             same_host = (
                 isinstance(final_host, str)
                 and final_host.casefold() == requested_host.casefold()
             )
-            record["redirect_safe"] = True if same_host else None
             record["redirect_requires_reciprocal_verification"] = not same_host
+            record.update(_documentation_page_diagnostics(
+                response,
+                canonical_name=self.canonical_names.get(candidate_domain),
+                canonical_domain=self.canonical_domains.get(candidate_domain),
+                requested_url=url,
+            ))
         self.records.append(record)
         return response
 
@@ -225,6 +248,103 @@ def _homepage_check_diagnostics(
     }
 
 
+def _documentation_page_diagnostics(
+    response: Any,
+    *,
+    canonical_name: str | None,
+    canonical_domain: str | None,
+    requested_url: str,
+) -> dict[str, Any]:
+    """Report independent documentation checks without retaining page content."""
+    if not _is_html_success(response):
+        return {
+            "documentation_identity_match": False,
+            "documentation_context_match": False,
+            "technical_content_match": False,
+            "canonical_check_status": "not_checked",
+            "reciprocal_link_status": "not_checked",
+            "documentation_rejection_reason": "documentation_fetch_or_content_type_failed",
+        }
+
+    page = _parse_html(getattr(response, "body", b""))
+    if page is None:
+        return {
+            "documentation_identity_match": False,
+            "documentation_context_match": False,
+            "technical_content_match": False,
+            "canonical_check_status": "not_checked",
+            "reciprocal_link_status": "not_checked",
+            "documentation_rejection_reason": "documentation_html_parse_failed",
+        }
+
+    final_url = getattr(response, "final_url", "")
+    final_domain = urlsplit(final_url).hostname or ""
+    identity_match = bool(
+        canonical_name and _developer_page_matches(page, canonical_name)
+    )
+    content_checks = _developer_documentation_diagnostics(page, final_url)
+    canonical_ok = bool(
+        _docs_canonical_is_safe(page, final_url, final_domain)
+    )
+    canonical_status = (
+        "not_declared" if not page.canonical_url
+        else "passed" if canonical_ok
+        else "failed"
+    )
+
+    try:
+        requested_domain = normalize_dns_hostname(urlsplit(requested_url).hostname or "")
+        normalized_final_domain = normalize_dns_hostname(final_domain)
+    except ValueError:
+        requested_domain = ""
+        normalized_final_domain = ""
+    same_host = bool(requested_domain and requested_domain == normalized_final_domain)
+    if same_host:
+        reciprocal_status = "not_required"
+    elif canonical_name and canonical_domain:
+        reciprocal_status = (
+            "verified"
+            if _documentation_links_back_to_application(
+                page, final_url, canonical_name, canonical_domain
+            )
+            else "not_verified"
+        )
+    else:
+        reciprocal_status = "not_checked"
+
+    redirect_safe = bool(
+        canonical_name and canonical_domain and _docs_redirect_is_safe(
+            requested_url,
+            final_url,
+            page=page,
+            canonical_name=canonical_name,
+            canonical_domain=canonical_domain,
+        )
+    )
+    record = {
+        "documentation_identity_match": identity_match,
+        "documentation_context_match": content_checks["documentation_context_match"],
+        "technical_content_match": content_checks["technical_content_match"],
+        "canonical_check_status": canonical_status,
+        "reciprocal_link_status": reciprocal_status,
+        "documentation_redirect_safe": redirect_safe,
+    }
+    if not identity_match:
+        reason = "documentation_application_identity_mismatch"
+    elif canonical_status == "failed":
+        reason = "documentation_canonical_declaration_invalid"
+    elif not content_checks["documentation_context_match"]:
+        reason = "documentation_context_missing"
+    elif not content_checks["technical_content_match"]:
+        reason = "documentation_technical_content_missing"
+    elif not redirect_safe:
+        reason = "documentation_redirect_or_reciprocal_verification_failed"
+    else:
+        reason = None
+    record["documentation_rejection_reason"] = reason
+    return record
+
+
 def _safe_content_type(headers: Any) -> str | None:
     if not isinstance(headers, dict):
         return None
@@ -263,9 +383,17 @@ def _candidate_diagnostics(
             and item.get("redirect_safe")
             for item in docs
         ):
-            reason = "linked_documentation_fetch_or_redirect_rejected"
+            reason = next((
+                item.get("documentation_rejection_reason")
+                for item in docs
+                if item.get("documentation_rejection_reason")
+            ), "linked_documentation_fetch_or_redirect_rejected")
         else:
-            reason = "documentation_identity_or_technical_content_not_verified"
+            reason = next((
+                item.get("documentation_rejection_reason")
+                for item in docs
+                if item.get("documentation_rejection_reason")
+            ), "documentation_identity_or_technical_content_not_verified")
 
         if verified_domain and host.casefold() == verified_domain.casefold():
             reason = None
