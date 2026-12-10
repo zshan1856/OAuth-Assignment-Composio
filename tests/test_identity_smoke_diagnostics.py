@@ -791,5 +791,73 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["queue_claims"], 0)
 
 
+    async def test_candidate_status_requires_exact_accepted_documentation_fetch(self):
+        from hashlib import sha256
+        from oauth_investigation_api.worker.identity_smoke import _candidate_diagnostics
+
+        accepted_url = "https://docs.diagnostic-app.example/oauth/reference"
+        accepted_fingerprint = sha256(accepted_url.encode("utf-8")).hexdigest()
+        homepage = {
+            "candidate_domain": "diagnostic-app.example",
+            "stage": "homepage",
+            "fetch_status": "completed",
+            "html_success": True,
+            "redirect_safe": True,
+            "homepage_rejection_reason": None,
+        }
+        rejected_doc = {
+            "candidate_domain": "diagnostic-app.example",
+            "stage": "documentation",
+            "fetch_status": "completed",
+            "html_success": True,
+            "redirect_safe": False,
+            "final_url_fingerprint": sha256(
+                "https://business.facebook.com/rejected".encode("utf-8")
+            ).hexdigest(),
+            "documentation_rejection_reason": (
+                "documentation_redirect_or_reciprocal_verification_failed"
+            ),
+        }
+        accepted_doc = {
+            "candidate_domain": "diagnostic-app.example",
+            "stage": "documentation",
+            "fetch_status": "completed",
+            "html_success": True,
+            "redirect_safe": True,
+            "final_url_fingerprint": accepted_fingerprint,
+            "documentation_rejection_reason": None,
+        }
+
+        # A matching homepage domain alone must not erase documentation failure.
+        rejected_only = _candidate_diagnostics(
+            ["https://diagnostic-app.example/"],
+            [homepage, rejected_doc],
+            "diagnostic-app.example",
+        )[0]
+        self.assertEqual(rejected_only["verification_status"], "needs_review")
+        self.assertEqual(
+            rejected_only["rejection_reason"],
+            "documentation_redirect_or_reciprocal_verification_failed",
+        )
+        self.assertFalse(rejected_only["accepted_documentation_fetch"])
+
+        # A later successful fetch is explicitly identified, while earlier
+        # rejected attempts remain visible as rejected attempts.
+        with_accepted = _candidate_diagnostics(
+            ["https://diagnostic-app.example/"],
+            [homepage, rejected_doc, accepted_doc],
+            "diagnostic-app.example",
+            accepted_url,
+        )[0]
+        self.assertEqual(with_accepted["verification_status"], "verified")
+        self.assertIsNone(with_accepted["rejection_reason"])
+        self.assertTrue(with_accepted["accepted_documentation_fetch"])
+        self.assertFalse(with_accepted["documentation"][0]["accepted_for_identity"])
+        self.assertTrue(with_accepted["documentation"][1]["accepted_for_identity"])
+        self.assertEqual(
+            with_accepted["documentation"][0]["documentation_rejection_reason"],
+            "documentation_redirect_or_reciprocal_verification_failed",
+        )
+
 if __name__ == "__main__":
     unittest.main()
