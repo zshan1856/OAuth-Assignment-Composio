@@ -220,7 +220,38 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(checks["product_phrase_in_headings"])
         self.assertFalse(checks["parent_brand_product_signal_match"])
         self.assertEqual(checks["product_identity_match_mode"], "no_match")
-        self.assertNotIn("WhatsApp", str(checks))
+        self.assertEqual(checks["declared_brand_name_normalized"], "whatsapp")
+        self.assertEqual(checks["declared_brand_source"], "og:site_name")
+        self.assertEqual(checks["brand_name_match_reason"], "brand_name_matches_submitted_name")
+        self.assertEqual(checks["product_phrase_match_reason"], "product_phrase_missing_from_title_description_and_headings")
+
+    async def test_brand_mismatch_reports_normalized_value_source_and_reason(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _homepage_product_match_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html(b"""<html><head>
+<title>WhatsApp for Business</title>
+<meta property="og:site_name" content="WhatsApp for Business">
+<meta name="description" content="Business messaging tools">
+</head><body><h1>WhatsApp Business Platform</h1></body></html>""")
+        checks = _homepage_product_match_diagnostics(
+            page,
+            canonical_name="WhatsApp for Business",
+            expected_name="WhatsApp Business Platform",
+        )
+        self.assertEqual(checks["declared_brand_name_normalized"], "whatsapp for business")
+        self.assertEqual(checks["declared_brand_source"], "og:site_name")
+        self.assertFalse(checks["brand_matches_submitted_name"])
+        self.assertEqual(
+            checks["brand_name_match_reason"],
+            "declared_brand_not_contained_in_submitted_name",
+        )
+        self.assertTrue(checks["product_phrase_in_headings"])
+        self.assertEqual(
+            checks["product_phrase_match_reason"],
+            "product_phrase_found_in_high_signal_field",
+        )
 
     async def test_parent_brand_with_product_phrase_in_description_is_diagnosed_as_match(self):
         from oauth_investigation_api.worker.official_identity import (
