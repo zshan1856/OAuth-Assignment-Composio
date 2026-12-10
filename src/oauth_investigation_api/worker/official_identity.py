@@ -357,8 +357,8 @@ def _candidate_home_urls(
 
         title = source.title.casefold()
         if re.search(
-            r"\\b(?:developer documentation|api reference|oauth (?:guide|documentation|docs)|"
-            r"authentication guide|access token documentation|developer docs)\\b",
+            r"\b(?:developer documentation|api reference|oauth (?:guide|documentation|docs)|"
+            r"authentication guide|access token documentation|developer docs)\b",
             title,
         ):
             continue
