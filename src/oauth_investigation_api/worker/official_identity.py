@@ -1106,26 +1106,15 @@ def _is_developer_portal(page: _PageMetadata) -> bool:
     return bool(re.search(r"developer (?:hub|portal)", text))
 
 
-def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
-    """Require a documentation destination and concrete protocol/API material.
-
-    Product and marketing destinations are never documentation evidence, even
-    when their copy mentions APIs or integrations. Generic words such as
-    "API", "request", or "integration" are insufficient without a concrete
-    authentication, endpoint, token, scope, webhook, or HTTP example signal.
-    """
+def _developer_documentation_diagnostics(page: _PageMetadata, url: str) -> dict[str, bool]:
+    """Expose independent, sanitized documentation-context and technical checks."""
     parsed = urlsplit(url)
     path = parsed.path.casefold()
-    # Reject common product/marketing content paths before considering copy.
-    # This prevents pages such as /features/agentic-platform from qualifying
-    # merely because their marketing text mentions APIs or integrations.
-    if re.search(
+    marketing_path_rejected = bool(re.search(
         r"/(?:features?|products?|solutions?|pricing|customers?|case-studies|"
         r"blog|news|about)(?:/|$)",
         path,
-    ):
-        return False
-
+    ))
     structural = " ".join((
         path,
         page.title,
@@ -1134,21 +1123,29 @@ def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
     )).casefold()
     content = " ".join((*page.headings, page.body_text)).casefold()
     has_documentation_context = bool(re.search(
-        r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
+        r"developer|documentation|\\bdocs?\\b|\\bapi\\b|oauth|authentication|reference|sdk",
         structural,
-    ))
-    # Require at least one concrete technical artifact. A generic mention of
-    # "API" or "integration" is deliberately not sufficient.
+    )) and not marketing_path_rejected
     technical_artifacts = re.findall(
         r"oauth|authorization code|token endpoint|access token|refresh token|"
-        r"redirect uri|redirect url|\bscope\b|client id|client secret|"
+        r"redirect uri|redirect url|\\bscope\\b|client id|client secret|"
         r"bearer token|webhook|api reference|"
-        r"\b(?:get|post|put|patch|delete)\s+/(?:[a-z0-9_{}.-]+/?)+|"
+        r"\\b(?:get|post|put|patch|delete)\\s+/(?:[a-z0-9_{}.-]+/?)+|"
         r"authorization header|content-type: application/json|"
-        r"curl\s+",
+        r"curl\\s+",
         content,
     )
-    return has_documentation_context and bool(technical_artifacts)
+    return {
+        "marketing_path_rejected": marketing_path_rejected,
+        "documentation_context_match": has_documentation_context,
+        "technical_content_match": bool(technical_artifacts),
+    }
+
+
+def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
+    """Require the same documentation-context and technical-content checks."""
+    checks = _developer_documentation_diagnostics(page, url)
+    return checks["documentation_context_match"] and checks["technical_content_match"]
 
 def _contains_name(candidate: str, expected: str) -> bool:
     candidate_normalized = _normalize_name(candidate)
