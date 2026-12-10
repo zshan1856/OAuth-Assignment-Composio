@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import asyncio
 import json
 import sys
@@ -102,16 +103,21 @@ class _DiagnosticFetcher:
                 "candidate_domain": candidate_domain,
                 "stage": stage,
                 "requested_domain": requested_host,
+                "requested_url_fingerprint": sha256(url.encode("utf-8")).hexdigest(),
+                "final_url_fingerprint": None,
                 "fetch_status": "failed",
                 "error_type": type(exc).__name__,
             })
             raise
 
-        final_host = urlsplit(getattr(response, "final_url", "")).hostname
+        final_url = getattr(response, "final_url", "")
+        final_host = urlsplit(final_url).hostname
         record = {
             "candidate_domain": candidate_domain,
             "stage": stage,
             "requested_domain": requested_host,
+            "requested_url_fingerprint": sha256(url.encode("utf-8")).hexdigest(),
+            "final_url_fingerprint": sha256(final_url.encode("utf-8")).hexdigest() if final_url else None,
             "fetch_status": "completed",
             "http_status": getattr(response, "status_code", None),
             "content_type": _safe_content_type(getattr(response, "headers", {})),
@@ -455,14 +461,28 @@ def _candidate_diagnostics(
     candidate_urls: list[str],
     fetch_records: list[dict[str, Any]],
     verified_domain: str | None = None,
+    verified_documentation_url: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Summarize candidate verification without paths, query strings, or content."""
+    """Summarize attempts and identify the exact documentation page accepted by the verifier."""
+    accepted_fingerprint = (
+        sha256(verified_documentation_url.encode("utf-8")).hexdigest()
+        if verified_documentation_url else None
+    )
     diagnostics: list[dict[str, Any]] = []
     for candidate_url in candidate_urls:
         host = urlsplit(candidate_url).hostname or "unknown"
         records = [item for item in fetch_records if item["candidate_domain"] == host]
         homepage = next((item for item in records if item["stage"] == "homepage"), None)
         docs = [item for item in records if item["stage"] == "documentation"]
+        accepted_doc = next((
+            item for item in docs
+            if accepted_fingerprint
+            and item.get("final_url_fingerprint") == accepted_fingerprint
+            and item.get("fetch_status") == "completed"
+            and item.get("html_success")
+            and item.get("redirect_safe")
+            and item.get("documentation_rejection_reason") is None
+        ), None)
 
         if homepage is None:
             reason = "homepage_not_fetched"
@@ -472,34 +492,26 @@ def _candidate_diagnostics(
             reason = homepage["homepage_rejection_reason"]
         elif not homepage.get("html_success") or not homepage.get("redirect_safe"):
             reason = "homepage_response_or_redirect_rejected"
+        elif accepted_doc is not None and verified_domain and host.casefold() == verified_domain.casefold():
+            reason = None
         elif not docs:
             reason = "linked_documentation_not_fetched"
-        elif not any(
-            item["fetch_status"] == "completed"
-            and item.get("html_success")
-            and item.get("redirect_safe")
-            for item in docs
-        ):
-            reason = next((
-                item.get("documentation_rejection_reason")
-                for item in docs
-                if item.get("documentation_rejection_reason")
-            ), "linked_documentation_fetch_or_redirect_rejected")
         else:
             reason = next((
                 item.get("documentation_rejection_reason")
                 for item in docs
                 if item.get("documentation_rejection_reason")
-            ), "documentation_identity_or_technical_content_not_verified")
+            ), "verified_documentation_fetch_not_identified")
 
-        if verified_domain and host.casefold() == verified_domain.casefold():
-            reason = None
+        for item in docs:
+            item["accepted_for_identity"] = item is accepted_doc
 
         diagnostics.append({
             "candidate_domain": host,
             "verification_status": "verified" if reason is None else "needs_review",
             "homepage": homepage,
             "documentation_fetch_count": len(docs),
+            "accepted_documentation_fetch": accepted_doc is not None,
             "documentation": docs,
             "rejection_reason": reason,
         })
@@ -620,7 +632,10 @@ async def run_identity_smoke(
     verified_domain = urlsplit(identity.website_url).hostname if identity else None
     verified_docs_host = urlsplit(identity.developer_url).hostname if identity else None
     result["candidate_diagnostics"] = _candidate_diagnostics(
-        candidate_urls, diagnostic_fetcher.records, verified_domain
+        candidate_urls,
+        diagnostic_fetcher.records,
+        verified_domain,
+        identity.developer_url if identity else None,
     )
     if identity is None:
         result["resolution_reason"] = "no_unique_official_identity_passed_checks"
