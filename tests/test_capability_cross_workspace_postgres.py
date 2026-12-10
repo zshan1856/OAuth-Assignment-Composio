@@ -48,7 +48,8 @@ class CapabilityCrossWorkspacePostgresTests(unittest.TestCase):
                 self.database_url, connect=self.connect_as_api
             ).create_investigation(
                 InvestigationCreateRequest(
-                    application_input=f"Cross-workspace {label} {uuid4()}"
+                    application_name=f"Cross-workspace {label} {uuid4()}",
+                    official_website_url="https://synthetic.example/",
                 ),
                 f"ci-cross-workspace-{label}-{uuid4()}",
                 token,

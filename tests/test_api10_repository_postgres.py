@@ -41,7 +41,8 @@ class Api10RepositoryPostgresTests(unittest.TestCase):
             self.database_url, connect=self._connect_api
         ).create_investigation(
             InvestigationCreateRequest(
-                application_input=f"Synthetic API 10 fixture {uuid4()}",
+                application_name=f"Synthetic API 10 fixture {uuid4()}",
+                official_website_url="https://synthetic.example/",
             ),
             f"ci-api10-create-{uuid4()}",
             "A" * 43,

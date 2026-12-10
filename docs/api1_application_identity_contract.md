@@ -12,21 +12,22 @@ API 1 creates an investigation and its initial queued run before canonical appli
 
 API 1 MUST NOT create a provisional row in `private.oauth_applications`. The API role has no application INSERT privilege and no investigation `application_id` UPDATE privilege. The worker owns canonical application creation/reuse and the investigation link.
 
-No table, callable `oauth_*` function, endpoint, event type, or investigation stage is added.
+No table, column, callable `oauth_*` function, endpoint, event type, or investigation stage is added.
 
 ## API 1 request and response
 
-The existing request fields remain unchanged:
+The request contract was updated on 2026-12-11 under the user's approved frozen application-submission decision:
 
-- `application_input`: required submitted application name or URL.
-- `scenario_description`: optional scenario context.
+- `application_name`: required application/product name (1–2,048 characters).
+- `official_website_url`: required claimed official product homepage (1–2,048 characters); must be an explicit HTTPS URL.
+- `scenario_description`: optional scenario context (up to 4,000 characters).
 - `Idempotency-Key`: required request idempotency key.
 
 The response retains the frozen fields: `investigation_id`, `application_id`, `run_id`, `trace_id`, `investigation_status`, `run_number`, and `created_at`.
 
 For a newly created investigation, `application_id` is explicitly JSON null. It is not omitted, represented by an empty string, or populated with a guessed/provisional UUID.
 
-The investigation stores the original submitted value in `submitted_input`; a parsed URL, when present, is stored in `submitted_url`. The original value is preserved for traceability. Scenario context is stored in `scenario_input`.
+The investigation stores the exact `application_name` in `submitted_input`. The normalized HTTPS homepage URL is stored in `submitted_url`. The exact user-submitted homepage string is retained in `scenario_input.submission_metadata.official_website_url_original`; optional scenario text is mapped to the existing Guide scenario `description` key in `scenario_input`. This preserves URL provenance without adding a database column. The normalized `submitted_url` is the fetch target; the original URL is never substituted as a trust decision.
 
 ## Approved input, URL normalization and SSRF policy
 
@@ -34,17 +35,16 @@ Status: **approved by the user on 2026-12-07**. This section freezes API 1 reque
 
 ### Input classification and limits
 
-- `application_input` is required, trimmed for validation, and limited to 2,048 characters. Preserve the exact submitted value in `submitted_input`; do not replace it with a normalized value.
+- `application_name` is required, must not be blank after trimming, and is limited to 2,048 characters. Preserve the exact submitted value in `submitted_input`.
 - `scenario_description` is optional and limited to 4,000 characters.
 - The complete API 1 JSON request body is limited to 8 KiB. Reject oversized bodies before parsing/processing.
-- An ordinary application name remains a name. A scheme-less value such as `example.com` is not fetched as a URL; it proceeds through the existing application-resolution stage as submitted name input.
-- An explicitly schemed URL is parsed as a URL and must pass the URL policy below. Do not guess that arbitrary dotted text is a URL.
+- `official_website_url` is a separate required field. It must be an explicitly schemed HTTPS URL and is parsed using the existing URL policy below. A scheme-less hostname is not accepted as the homepage URL.
 - Explicit `https://` is the only accepted fetchable scheme. Explicit `http://` is rejected; do not silently upgrade it.
 - Reject all other schemes, including `file:`, `ftp:`, `javascript:`, `data:`, and `gopher:`.
 - Reject malformed/ambiguous URLs, URLs containing username/password user information, and IP-literal hosts (IPv4 or IPv6), including otherwise public IP literals.
 - Permit only the default HTTPS port 443. Reject non-standard ports.
 - Normalize the hostname for comparison using lowercase and IDNA processing; normalize the URL for fetch use without changing the original submitted input. Remove the fragment from the fetch URL because it is not sent in HTTP requests. Do not log full query strings.
-- Store the parsed/normalized HTTPS URL in `submitted_url` when applicable. Keep `submitted_input` unchanged for traceability.
+- Store the parsed/normalized HTTPS URL in `submitted_url`. Store the exact original homepage string in `scenario_input.submission_metadata.official_website_url_original`; keep `submitted_input` as the exact application name.
 
 ### DNS and address policy
 
@@ -78,7 +78,7 @@ DNS validation alone is insufficient. To prevent DNS rebinding, the HTTP transpo
 
 ### Architecture and persistence boundary
 
-This policy introduces no table, column, callable database function, public endpoint, event type, investigation stage, or event-envelope field. The existing `submitted_input` and `submitted_url` fields are sufficient. FastAPI validates request shape and URL syntax. The worker's reusable HTTPS fetch transport now implements connection-time DNS validation and IP pinning, but it is not yet wired into a live stage. Playwright/browser and network-level egress controls remain outstanding. Canonical identity remains the responsibility of the existing `application_resolution` stage. No provisional canonical application is created.
+This policy introduces no table, column, callable database function, public endpoint, event type, investigation stage, or event-envelope field. The existing `submitted_input`, `submitted_url` and `scenario_input` JSONB fields are sufficient; no database column is added. FastAPI validates request shape and URL syntax. The worker's reusable HTTPS fetch transport now implements connection-time DNS validation and IP pinning, but it is not yet wired into a live stage. Playwright/browser and network-level egress controls remain outstanding. Canonical identity remains the responsibility of the existing `application_resolution` stage. No provisional canonical application is created.
 
 ### Required implementation tests
 

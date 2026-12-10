@@ -21,9 +21,10 @@ API1_TRANSACTION_TIMEOUT_MS = 10_000
 
 
 def canonical_request_hash(body: InvestigationCreateRequest, workspace_hash: bytes) -> str:
-    """Hash the semantic request while preserving the exact submitted input."""
+    """Hash the complete submitted request and workspace scope for idempotency."""
     canonical = {
-        "application_input": body.application_input,
+        "application_name": body.application_name,
+        "official_website_url": body.official_website_url,
         "scenario_description": body.scenario_description,
         "workspace_token_hash": workspace_hash.hex(),
     }
@@ -88,11 +89,13 @@ class Api1Repository:
             "run_number": 1,
             "created_at": created_at_text,
         }
-        scenario_input = (
-            {}
-            if body.scenario_description is None
-            else {"scenario_description": body.scenario_description}
-        )
+        scenario_input: dict[str, Any] = {
+            "submission_metadata": {
+                "official_website_url_original": body.official_website_url,
+            }
+        }
+        if body.scenario_description is not None:
+            scenario_input["description"] = body.scenario_description
 
         # A single connection context owns the transaction. Any failure in the
         # investigation, run, or event write rolls all three back.
@@ -138,8 +141,8 @@ class Api1Repository:
                 """,
                 (
                     investigation_id,
-                    body.application_input,
-                    body.application_input_classification.normalized_url,
+                    body.application_name,
+                    body.official_website_url_classification.normalized_url,
                     json.dumps(scenario_input, ensure_ascii=False, separators=(",", ":")),
                     idempotency_key,
                     request_hash,
@@ -159,8 +162,6 @@ class Api1Repository:
                     (idempotency_key,),
                 ).fetchone()
                 if existing is None:
-                    # This indicates a violated DB/transaction assumption, not a
-                    # user conflict. Let the shared handler return safe HTTP 500.
                     # A conflicting key may belong to a different workspace and
                     # is intentionally hidden by RLS. Return the same conflict.
                     raise IDEMPOTENCY_CONFLICT

@@ -26,7 +26,8 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
         idempotency_key = f"ci-api1-repository-{uuid4()}"
         workspace_token = "A" * 43
         body = InvestigationCreateRequest(
-            application_input="Synthetic API 1 integration fixture",
+            application_name="Synthetic API 1 integration fixture",
+            official_website_url="https://synthetic.example/",
             scenario_description="Disposable PostgreSQL repository test",
         )
 
@@ -60,8 +61,8 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             with psycopg.connect(database_url) as connection:
                 persisted = connection.execute(
                     """
-                    SELECT i.application_id, i.submitted_input,
-                           i.create_response_json, i.workspace_token_hash,
+                    SELECT i.application_id, i.submitted_input, i.submitted_url,
+                           i.scenario_input, i.create_response_json, i.workspace_token_hash,
                            i.guide_share_token_hash, r.status, r.execution_mode,
                            e.event_type, e.sequence_number
                     FROM private.oauth_investigations i
@@ -75,11 +76,14 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
                 ).fetchone()
 
             self.assertIsNone(persisted[0])
-            self.assertEqual(persisted[1], body.application_input)
-            self.assertEqual(persisted[2], first)
-            self.assertEqual(persisted[3], token_hash(workspace_token))
-            self.assertEqual(len(persisted[4]), 32)
-            self.assertEqual(persisted[5:9], ("queued", "initial", "investigation.created", 1))
+            self.assertEqual(persisted[1], body.application_name)
+            self.assertEqual(persisted[2], "https://synthetic.example/")
+            self.assertEqual(persisted[3]["description"], body.scenario_description)
+            self.assertEqual(persisted[3]["submission_metadata"]["official_website_url_original"], body.official_website_url)
+            self.assertEqual(persisted[4], first)
+            self.assertEqual(persisted[5], token_hash(workspace_token))
+            self.assertEqual(len(persisted[6]), 32)
+            self.assertEqual(persisted[7:11], ("queued", "initial", "investigation.created", 1))
 
             replay = repository.create_investigation(
                 body,
@@ -90,7 +94,8 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             self.assertEqual(replay, first)
 
             changed = InvestigationCreateRequest(
-                application_input="A different synthetic application",
+                application_name="A different synthetic application",
+                official_website_url="https://synthetic.example/",
                 scenario_description="Disposable PostgreSQL repository test",
             )
             with self.assertRaises(ApiError) as caught:
@@ -137,7 +142,8 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
         workspace_b = base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode("ascii")
         idempotency_key = f"ci-api1-cross-workspace-idem-{uuid4()}"
         body = InvestigationCreateRequest(
-            application_input=f"Cross-workspace idempotency fixture {uuid4()}",
+            application_name=f"Cross-workspace idempotency fixture {uuid4()}",
+            official_website_url="https://synthetic.example/",
         )
 
         def connect_as_api(*args, **kwargs):
@@ -192,7 +198,8 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
         workspace_token = "A" * 43
         idempotency_key = f"ci-api1-token-storage-{uuid4()}"
         body = InvestigationCreateRequest(
-            application_input=f"Token storage fixture {uuid4()}",
+            application_name=f"Token storage fixture {uuid4()}",
+            official_website_url="https://synthetic.example/",
         )
 
         def connect_as_api(*args, **kwargs):
