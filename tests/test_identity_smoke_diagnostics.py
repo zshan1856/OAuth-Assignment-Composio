@@ -128,6 +128,41 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(doc["redirect_verification_status"], "not_verified")
         self.assertIsNone(doc["redirect_safe"])
 
+    async def test_homepage_diagnostics_distinguish_rate_limit(self):
+        async def fetcher(url, *, budget):
+            return response(url, "", status=429)
+        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        candidate = result["candidate_diagnostics"][0]
+        self.assertEqual(candidate["rejection_reason"], "homepage_rate_limited")
+        self.assertEqual(candidate["homepage"]["homepage_check_status"], "failed")
+
+    async def test_homepage_diagnostics_distinguish_brand_mismatch(self):
+        wrong_brand = HOME.replace("Diagnostic App", "Different Product")
+        async def fetcher(url, *, budget):
+            return response(url, wrong_brand)
+        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        self.assertEqual(result["candidate_diagnostics"][0]["rejection_reason"], "homepage_brand_name_mismatch")
+
+    async def test_homepage_diagnostics_distinguish_conflicting_brand_metadata(self):
+        conflict = HOME.replace(
+            '<meta property="og:site_name" content="Diagnostic App">',
+            '<meta property="og:site_name" content="Diagnostic App">\\n<meta name="application-name" content="Other Brand">',
+        )
+        async def fetcher(url, *, budget):
+            return response(url, conflict)
+        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        self.assertEqual(result["candidate_diagnostics"][0]["rejection_reason"], "homepage_brand_metadata_conflict")
+
+    async def test_homepage_diagnostics_distinguish_missing_developer_link(self):
+        no_link = HOME.replace(
+            '<a href="https://docs.diagnostic-app.example/oauth">\\nDeveloper documentation</a>',
+            '<p>Welcome to Diagnostic App</p>',
+        )
+        async def fetcher(url, *, budget):
+            return response(url, no_link)
+        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        self.assertEqual(result["candidate_diagnostics"][0]["rejection_reason"], "homepage_developer_link_not_found")
+
     async def test_homepage_fetch_failure_has_sanitized_reason(self):
         async def fetcher(_url, *, budget):
             raise OSError("sensitive URL and response details must not be exposed")

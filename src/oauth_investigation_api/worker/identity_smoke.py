@@ -14,9 +14,17 @@ from .official_identity import (
     OpenAIWebSearchError,
     SearchSource,
     _candidate_home_urls,
+    _contains_name,
+    _developer_urls,
+    _GENERIC_NAMES,
+    _homepage_identity,
     _homepage_redirect_is_safe,
     _is_html_success,
+    _normalize_name,
+    _parse_html,
 )
+from ..api1_input_classification import classify_application_input
+from ..network_policy import normalize_dns_hostname
 from .safe_http import fetch_https_url
 
 
@@ -33,16 +41,28 @@ class _StaticSearch:
 class _DiagnosticFetcher:
     """Record bounded fetch metadata only; never retain response bodies."""
 
-    def __init__(self, fetcher: Callable[..., Any], candidate_urls: list[str]) -> None:
+    def __init__(
+        self,
+        fetcher: Callable[..., Any],
+        candidate_urls: list[str],
+        expected_name: str | None,
+    ) -> None:
         self.fetcher = fetcher
+        self.candidate_urls = set(candidate_urls)
         self.candidate_hosts = {urlsplit(item).hostname or "" for item in candidate_urls}
+        self.expected_name = expected_name
         self.records: list[dict[str, Any]] = []
         self.active_candidate: str | None = None
         self.homepages_seen: set[str] = set()
 
     async def __call__(self, url: str, *, budget: Any) -> Any:
         requested_host = urlsplit(url).hostname or "unknown"
-        if requested_host in self.candidate_hosts and requested_host not in self.homepages_seen:
+        # Match the exact candidate origin URL. Documentation links may share
+        # a candidate hostname but must not be misclassified as homepages.
+        is_candidate_homepage = (
+            url in self.candidate_urls and requested_host not in self.homepages_seen
+        )
+        if is_candidate_homepage:
             self.active_candidate = requested_host
             self.homepages_seen.add(requested_host)
             stage = "homepage"
@@ -75,6 +95,7 @@ class _DiagnosticFetcher:
         }
         if stage == "homepage":
             record["redirect_safe"] = _homepage_redirect_is_safe(response)
+            record.update(_homepage_check_diagnostics(response, self.expected_name))
         else:
             same_host = (
                 isinstance(final_host, str)
@@ -84,6 +105,95 @@ class _DiagnosticFetcher:
             record["redirect_requires_reciprocal_verification"] = not same_host
         self.records.append(record)
         return response
+
+
+def _homepage_check_diagnostics(
+    response: Any,
+    expected_name: str | None,
+) -> dict[str, Any]:
+    """Return bounded reason codes and counts; never expose source-page content."""
+    status = getattr(response, "status_code", None)
+    content_type = _safe_content_type(getattr(response, "headers", {}))
+    if status == 429:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_rate_limited"}
+    if status == 403:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_access_denied"}
+    if isinstance(status, int) and 500 <= status <= 599:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_upstream_error"}
+    if status != 200:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_http_status_rejected"}
+    if content_type != "text/html":
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_content_type_rejected"}
+    if not _homepage_redirect_is_safe(response):
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_redirect_not_allowed"}
+
+    page = _parse_html(getattr(response, "body", b""))
+    if page is None:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_html_parse_failed"}
+    declared_names = [
+        value for value in (page.site_name, page.application_name, *page.jsonld_names)
+        if isinstance(value, str) and value.strip()
+    ]
+    if not declared_names:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_metadata_missing"}
+    normalized_names = {_normalize_name(value) for value in declared_names}
+    if len(normalized_names) > 1:
+        return {
+            "homepage_check_status": "failed",
+            "homepage_rejection_reason": "homepage_brand_metadata_conflict",
+            "homepage_brand_signal_count": len(normalized_names),
+        }
+    canonical_name = declared_names[0].strip()
+    if _normalize_name(canonical_name) in _GENERIC_NAMES:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_generic"}
+    if expected_name and not _contains_name(canonical_name, expected_name):
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_mismatch"}
+    if not page.title:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_title_missing"}
+    if not _contains_name(page.title, canonical_name):
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_title_brand_mismatch"}
+
+    try:
+        final_url = getattr(response, "final_url", "")
+        final_host = normalize_dns_hostname(urlsplit(final_url).hostname or "")
+        if page.canonical_url:
+            canonical = classify_application_input(urljoin(final_url, page.canonical_url))
+            if canonical.kind != "url" or not canonical.normalized_url:
+                return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_canonical_url_invalid"}
+            canonical_host = normalize_dns_hostname(urlsplit(canonical.normalized_url).hostname or "")
+            if canonical_host != final_host and not (
+                final_host.startswith("www.") and canonical_host == final_host.removeprefix("www.")
+            ):
+                return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_canonical_host_mismatch"}
+    except (TypeError, ValueError):
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_canonical_url_invalid"}
+
+    identity = _homepage_identity(response, page, expected_name=expected_name)
+    if identity is None:
+        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_identity_checks_failed"}
+    _name, canonical_domain, _website = identity
+    recognized_links = len(page.developer_links)
+    eligible_links = len(_developer_urls(response.final_url, page, canonical_domain))
+    if recognized_links == 0:
+        return {
+            "homepage_check_status": "failed",
+            "homepage_rejection_reason": "homepage_developer_link_not_found",
+            "developer_link_count": 0,
+            "eligible_developer_link_count": 0,
+        }
+    if eligible_links == 0:
+        return {
+            "homepage_check_status": "failed",
+            "homepage_rejection_reason": "homepage_developer_link_targets_rejected",
+            "developer_link_count": recognized_links,
+            "eligible_developer_link_count": 0,
+        }
+    return {
+        "homepage_check_status": "passed",
+        "homepage_rejection_reason": None,
+        "developer_link_count": recognized_links,
+        "eligible_developer_link_count": eligible_links,
+    }
 
 
 def _safe_content_type(headers: Any) -> str | None:
@@ -112,10 +222,12 @@ def _candidate_diagnostics(
             reason = "homepage_not_fetched"
         elif homepage["fetch_status"] == "failed":
             reason = "homepage_fetch_failed"
+        elif homepage.get("homepage_rejection_reason"):
+            reason = homepage["homepage_rejection_reason"]
         elif not homepage.get("html_success") or not homepage.get("redirect_safe"):
             reason = "homepage_response_or_redirect_rejected"
         elif not docs:
-            reason = "homepage_identity_or_developer_link_not_verified"
+            reason = "linked_documentation_not_fetched"
         elif not any(
             item["fetch_status"] == "completed"
             and item.get("html_success")
@@ -170,19 +282,29 @@ async def run_identity_smoke(
     if not sources:
         return result
 
-    diagnostic_fetcher = _DiagnosticFetcher(fetcher, candidate_urls)
+    submitted = application_name.strip()
+    parsed_input = classify_application_input(submitted)
+    expected_name = None if parsed_input.kind == "url" else submitted
+    diagnostic_fetcher = _DiagnosticFetcher(fetcher, candidate_urls, expected_name)
     verifier = OfficialIdentityVerifier(
         searcher=_StaticSearch(sources),
         fetcher=diagnostic_fetcher,
     )
     identity = await verifier({"submitted_input": application_name.strip()})
     verified_domain = urlsplit(identity.website_url).hostname if identity else None
+    verified_docs_host = urlsplit(identity.developer_url).hostname if identity else None
     for record in diagnostic_fetcher.records:
         if record.get("stage") == "documentation" and record.get("redirect_requires_reciprocal_verification"):
-            record["redirect_verification_status"] = (
-                "verified" if identity is not None else "not_verified"
+            matched_verified_destination = bool(
+                identity is not None
+                and verified_docs_host
+                and record.get("final_domain")
+                and record["final_domain"].casefold() == verified_docs_host.casefold()
             )
-            if identity is not None and verified_domain:
+            record["redirect_verification_status"] = (
+                "verified" if matched_verified_destination else "not_verified"
+            )
+            if matched_verified_destination:
                 record["redirect_safe"] = True
     result["candidate_diagnostics"] = _candidate_diagnostics(
         candidate_urls, diagnostic_fetcher.records, verified_domain
