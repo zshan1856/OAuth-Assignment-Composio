@@ -297,6 +297,61 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(_developer_page_matches(wrong_order, "WhatsApp for Business"))
         self.assertFalse(_developer_page_matches(unrelated_product, "WhatsApp for Business"))
 
+    async def test_documentation_identity_can_match_product_in_visible_heading(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_identity_diagnostics,
+            _developer_page_matches,
+            _parse_html,
+        )
+        page = _parse_html(b"""<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Developer Portal">
+</head><body>
+<h1>WhatsApp Business Platform API</h1>
+<h2>Cloud API reference</h2>
+<p>OAuth authorization code and access token guidance.</p>
+</body></html>""")
+        self.assertIsNotNone(page)
+        checks = _developer_page_identity_diagnostics(page, "WhatsApp for Business")
+        self.assertTrue(checks["heading_present"])
+        self.assertTrue(checks["heading_identity_match"])
+        self.assertFalse(checks["title_identity_match"])
+        self.assertFalse(checks["site_name_identity_match"])
+        self.assertTrue(_developer_page_matches(page, "WhatsApp for Business"))
+
+    async def test_documentation_identity_does_not_accept_body_only_or_unrelated_heading(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_identity_diagnostics,
+            _developer_page_matches,
+            _parse_html,
+        )
+        body_only = _parse_html(b"""<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Developer Portal">
+</head><body>
+<h1>Getting Started</h1>
+<p>Documentation for the WhatsApp Business Platform.</p>
+</body></html>""")
+        unrelated = _parse_html(b"""<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Developer Portal">
+</head><body>
+<h1>WhatsApp Consumer API</h1>
+<p>OAuth authorization code and access token guidance.</p>
+</body></html>""")
+        self.assertIsNotNone(body_only)
+        self.assertIsNotNone(unrelated)
+        body_checks = _developer_page_identity_diagnostics(
+            body_only, "WhatsApp for Business"
+        )
+        unrelated_checks = _developer_page_identity_diagnostics(
+            unrelated, "WhatsApp for Business"
+        )
+        self.assertFalse(body_checks["heading_identity_match"])
+        self.assertFalse(unrelated_checks["heading_identity_match"])
+        self.assertFalse(_developer_page_matches(body_only, "WhatsApp for Business"))
+        self.assertFalse(_developer_page_matches(unrelated, "WhatsApp for Business"))
+
     async def test_reciprocal_link_is_reported_even_when_technical_check_fails(self):
         homepage = HOME.replace(
             "https://docs.diagnostic-app.example/oauth",
