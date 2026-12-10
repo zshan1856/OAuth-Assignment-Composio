@@ -236,6 +236,50 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(page)
         self.assertTrue(_developer_page_matches(page, "WhatsApp for Business"))
 
+    async def test_documentation_identity_diagnostics_identify_matching_metadata_field(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_identity_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html(b"""<html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="WhatsApp Business Platform">
+<meta name="application-name" content="WhatsApp Business Platform">
+<script type="application/ld+json">{"@type":"SoftwareApplication","name":"WhatsApp Business Platform"}</script>
+</head></html>""")
+        self.assertIsNotNone(page)
+        checks = _developer_page_identity_diagnostics(page, "WhatsApp for Business")
+        self.assertTrue(checks["title_present"])
+        self.assertFalse(checks["title_identity_match"])
+        self.assertTrue(checks["site_name_present"])
+        self.assertTrue(checks["site_name_identity_match"])
+        self.assertTrue(checks["application_name_present"])
+        self.assertTrue(checks["application_name_identity_match"])
+        self.assertTrue(checks["jsonld_name_present"])
+        self.assertTrue(checks["jsonld_identity_match"])
+
+    async def test_documentation_identity_diagnostics_do_not_accept_unrelated_metadata(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_identity_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html(b"""<html><head>
+<title>WhatsApp Consumer Developers</title>
+<meta property="og:site_name" content="WhatsApp Consumer">
+<meta name="application-name" content="Other Product">
+<script type="application/ld+json">{"@type":"SoftwareApplication","name":"Other Product"}</script>
+</head></html>""")
+        self.assertIsNotNone(page)
+        checks = _developer_page_identity_diagnostics(page, "WhatsApp for Business")
+        self.assertTrue(checks["title_present"])
+        self.assertFalse(checks["title_identity_match"])
+        self.assertTrue(checks["site_name_present"])
+        self.assertFalse(checks["site_name_identity_match"])
+        self.assertTrue(checks["application_name_present"])
+        self.assertFalse(checks["application_name_identity_match"])
+        self.assertTrue(checks["jsonld_name_present"])
+        self.assertFalse(checks["jsonld_identity_match"])
+
     async def test_documentation_identity_match_remains_ordered_and_product_specific(self):
         from oauth_investigation_api.worker.official_identity import (
             _developer_page_matches,
