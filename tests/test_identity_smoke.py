@@ -37,9 +37,11 @@ class FakeSearcher:
     def __init__(self, sources):
         self.sources = tuple(sources)
         self.calls = []
+        self.intents = []
 
-    async def search(self, application_name):
+    async def search(self, application_name, *, search_intent: str | None = None):
         self.calls.append(application_name)
+        self.intents.append(search_intent)
         return self.sources
 
 
@@ -69,7 +71,10 @@ class IdentitySmokeTests(unittest.IsolatedAsyncioTestCase):
             fetcher=fetcher,
         )
 
-        self.assertEqual(searcher.calls, ["Smoke Test App"])
+        self.assertEqual(searcher.calls, ["Smoke Test App"] * 3)
+        self.assertEqual(len(set(searcher.intents)), 3)
+        self.assertEqual(result["successful_search_count"], 3)
+        self.assertEqual(result["failed_search_count"], 0)
         self.assertEqual(result["search_status"], "succeeded")
         self.assertEqual(result["candidate_source_count"], 1)
         self.assertEqual(result["resolution_status"], "verified")
@@ -130,7 +135,7 @@ class IdentitySmokeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_searcher_result_is_rejected(self):
         class InvalidSearcher:
-            async def search(self, _name):
+            async def search(self, _name, *, search_intent: str | None = None):
                 return []
 
         with self.assertRaisesRegex(OpenAIWebSearchError, "invalid source collection"):
