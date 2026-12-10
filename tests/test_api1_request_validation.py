@@ -35,7 +35,7 @@ class Api1RequestModelTests(unittest.TestCase):
 
     def test_rejects_blank_required_fields(self):
         for field in ("application_name", "official_website_url"):
-            for value in ("", " ", "\\t\\n"):
+            for value in ("", " ", "\t\n"):
                 with self.subTest(field=field, value=value), self.assertRaises(ValidationError):
                     InvestigationCreateRequest.model_validate(self.payload(**{field: value}))
 
