@@ -294,6 +294,48 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         result = await verifier({"submitted_input": "Verified App"})
         self.assertIsNone(result)
 
+    async def test_marketing_feature_page_with_api_language_is_not_developer_documentation(self):
+        # Regression for the live Slack result: a feature/marketing page can
+        # mention APIs and OAuth without being developer documentation.
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="/intl/en-in/features/agentic-platform"',
+        ).replace(
+            "Developer documentation",
+            "Developer platform",
+        )
+        marketing_page = """<!doctype html><html><head>
+        <title>Verified App Agentic Platform</title>
+        <meta property="og:site_name" content="Verified App">
+        <meta name="description" content="Build agents with our platform and APIs.">
+        </head><body><h1>Verified App Agentic Platform</h1>
+        <p>Connect agents to business tools using our APIs and OAuth integrations.
+        Explore product features and automate workflows.</p>
+        </body></html>"""
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App official website")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", homepage
+            ),
+            "https://verified-app.example/intl/en-in/features/agentic-platform": html_response(
+                "https://verified-app.example/intl/en-in/features/agentic-platform",
+                marketing_page,
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNone(result)
+        self.assertEqual(
+            fetcher.urls,
+            [
+                "https://verified-app.example/",
+                "https://verified-app.example/intl/en-in/features/agentic-platform",
+            ],
+        )
+
     async def test_feature_page_is_not_misclassified_as_developer_documentation(self):
         feature_page = """<!doctype html><html><head>
         <title>Verified App Canvas</title>
