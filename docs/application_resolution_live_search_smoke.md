@@ -22,7 +22,7 @@ After installing the project in a local environment, configure the key as an env
 
 ```powershell
 $env:OPENAI_API_KEY = "<your key>"
-$env:OPENAI_IDENTITY_SEARCH_MODEL = "gpt-6.2-astra"
+$env:OPENAI_IDENTITY_SEARCH_MODEL = "gpt-6-luna"
 oauth-identity-verification-smoke "Slack"
 ```
 
@@ -30,7 +30,7 @@ On macOS/Linux:
 
 ```bash
 export OPENAI_API_KEY="<your key>"
-export OPENAI_IDENTITY_SEARCH_MODEL="gpt-6.2-astra"
+export OPENAI_IDENTITY_SEARCH_MODEL="gpt-6-luna"
 oauth-identity-verification-smoke "Slack"
 ```
 
