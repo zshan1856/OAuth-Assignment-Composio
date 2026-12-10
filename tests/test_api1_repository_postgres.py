@@ -78,7 +78,7 @@ class Api1RepositoryPostgresTests(unittest.TestCase):
             self.assertIsNone(persisted[0])
             self.assertEqual(persisted[1], body.application_name)
             self.assertEqual(persisted[2], "https://synthetic.example/")
-            self.assertEqual(persisted[3]["scenario_description"], body.scenario_description)
+            self.assertEqual(persisted[3]["description"], body.scenario_description)
             self.assertEqual(persisted[3]["submission_metadata"]["official_website_url_original"], body.official_website_url)
             self.assertEqual(persisted[4], first)
             self.assertEqual(persisted[5], token_hash(workspace_token))
