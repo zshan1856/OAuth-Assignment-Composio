@@ -804,10 +804,27 @@ def _is_developer_portal(page: _PageMetadata) -> bool:
 
 
 def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
-    """Require documentation context and substantive technical material."""
+    """Require a documentation destination and concrete protocol/API material.
+
+    Product and marketing destinations are never documentation evidence, even
+    when their copy mentions APIs or integrations. Generic words such as
+    "API", "request", or "integration" are insufficient without a concrete
+    authentication, endpoint, token, scope, webhook, or HTTP example signal.
+    """
     parsed = urlsplit(url)
+    path = parsed.path.casefold()
+    # Reject common product/marketing content paths before considering copy.
+    # This prevents pages such as /features/agentic-platform from qualifying
+    # merely because their marketing text mentions APIs or integrations.
+    if re.search(
+        r"/(?:features?|products?|solutions?|pricing|customers?|case-studies|"
+        r"blog|news|about)(?:/|$)",
+        path,
+    ):
+        return False
+
     structural = " ".join((
-        parsed.path,
+        path,
         page.title,
         page.description or "",
         " ".join(page.headings),
@@ -817,19 +834,18 @@ def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
         r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
         structural,
     ))
-    # Strong protocol/API signals are individually meaningful. Generic terms
-    # such as "integration" or "request" are not enough on their own.
-    strong_signals = re.findall(
-        r"oauth|authori[sz]ation|\bapi\b|endpoint|scope|access token|refresh token|sdk|webhook|redirect uri|api reference",
+    # Require at least one concrete technical artifact. A generic mention of
+    # "API" or "integration" is deliberately not sufficient.
+    technical_artifacts = re.findall(
+        r"oauth|authorization code|token endpoint|access token|refresh token|"
+        r"redirect uri|redirect url|\bscope\b|client id|client secret|"
+        r"bearer token|webhook|api reference|"
+        r"\b(?:get|post|put|patch|delete)\s+/(?:[a-z0-9_{}.-]+/?)+|"
+        r"authorization header|content-type: application/json|"
+        r"curl\s+",
         content,
     )
-    supporting_signals = re.findall(
-        r"\b(?:request|response|method|parameter|header|payload|callback|client|integration)\b",
-        content,
-    )
-    has_technical_content = bool(strong_signals) or len(set(supporting_signals)) >= 2
-    return has_documentation_context and has_technical_content
-
+    return has_documentation_context and bool(technical_artifacts)
 
 def _contains_name(candidate: str, expected: str) -> bool:
     candidate_normalized = _normalize_name(candidate)
