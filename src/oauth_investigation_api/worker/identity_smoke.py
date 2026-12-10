@@ -24,6 +24,7 @@ from .official_identity import (
     _docs_redirect_is_safe,
     _docs_canonical_is_safe,
     _developer_page_matches,
+    _developer_page_identity_diagnostics,
     _developer_documentation_diagnostics,
     _documentation_links_back_to_application,
     _is_developer_documentation,
@@ -258,6 +259,14 @@ def _documentation_page_diagnostics(
     """Report independent documentation checks without retaining page content."""
     if not _is_html_success(response):
         return {
+            "title_present": False,
+            "title_identity_match": False,
+            "site_name_present": False,
+            "site_name_identity_match": False,
+            "application_name_present": False,
+            "application_name_identity_match": False,
+            "jsonld_name_present": False,
+            "jsonld_identity_match": False,
             "documentation_identity_match": False,
             "documentation_context_match": False,
             "technical_content_match": False,
@@ -269,6 +278,14 @@ def _documentation_page_diagnostics(
     page = _parse_html(getattr(response, "body", b""))
     if page is None:
         return {
+            "title_present": False,
+            "title_identity_match": False,
+            "site_name_present": False,
+            "site_name_identity_match": False,
+            "application_name_present": False,
+            "application_name_identity_match": False,
+            "jsonld_name_present": False,
+            "jsonld_identity_match": False,
             "documentation_identity_match": False,
             "documentation_context_match": False,
             "technical_content_match": False,
@@ -281,6 +298,19 @@ def _documentation_page_diagnostics(
     final_domain = urlsplit(final_url).hostname or ""
     identity_match = bool(
         canonical_name and _developer_page_matches(page, canonical_name)
+    )
+    identity_field_checks = (
+        _developer_page_identity_diagnostics(page, canonical_name)
+        if canonical_name else {
+            "title_present": bool(page.title.strip()),
+            "title_identity_match": False,
+            "site_name_present": bool(page.site_name),
+            "site_name_identity_match": False,
+            "application_name_present": bool(page.application_name),
+            "application_name_identity_match": False,
+            "jsonld_name_present": bool(page.jsonld_names),
+            "jsonld_identity_match": False,
+        }
     )
     content_checks = _developer_documentation_diagnostics(page, final_url)
     canonical_ok = bool(
@@ -323,6 +353,7 @@ def _documentation_page_diagnostics(
     )
     record = {
         "documentation_identity_match": identity_match,
+        **identity_field_checks,
         "documentation_context_match": content_checks["documentation_context_match"],
         "technical_content_match": content_checks["technical_content_match"],
         "canonical_check_status": canonical_status,
