@@ -19,6 +19,7 @@ from .official_identity import (
     _GENERIC_NAMES,
     _homepage_identity,
     _homepage_matches_expected_product,
+    _homepage_product_match_diagnostics,
     _homepage_redirect_is_safe,
     _DISCOVERY_INTENTS,
     MAX_SEARCH_QUERIES,
@@ -162,7 +163,20 @@ def _homepage_check_diagnostics(
         canonical_name=canonical_name,
         expected_name=expected_name,
     ):
-        return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_brand_name_mismatch"}
+        return {
+            "homepage_check_status": "failed",
+            "homepage_rejection_reason": "homepage_brand_name_mismatch",
+            "homepage_identity_diagnostics": {
+                "brand_metadata_present": True,
+                "brand_metadata_conflict": False,
+                "brand_name_generic": False,
+                **_homepage_product_match_diagnostics(
+                    page,
+                    canonical_name=canonical_name,
+                    expected_name=expected_name,
+                ),
+            },
+        }
     if not page.title:
         return {"homepage_check_status": "failed", "homepage_rejection_reason": "homepage_title_missing"}
     if not _contains_name(page.title, canonical_name):
