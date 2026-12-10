@@ -342,10 +342,26 @@ def _candidate_home_urls(
             continue
 
         labels = host.split(".")
-        if len(labels) > 2 and labels[0] in _FUNCTIONAL_SUBDOMAINS:
+        first_label = labels[0]
+        if (
+            (len(labels) > 2 and first_label in _FUNCTIONAL_SUBDOMAINS)
+            or _DOC_HINT_PATTERN.search(first_label)
+        ):
+            continue
+
+        # Documentation-result URLs must never be promoted to homepage
+        # candidates, even when their host is not a conventional docs subdomain.
+        parsed_path = parsed.path.casefold()
+        if _DOC_HINT_PATTERN.search(parsed_path):
             continue
 
         title = source.title.casefold()
+        if re.search(
+            r"\\b(?:developer documentation|api reference|oauth (?:guide|documentation|docs)|"
+            r"authentication guide|access token documentation|developer docs)\\b",
+            title,
+        ):
+            continue
         if any(marker in title for marker in (
             "postman collection", "postman api network", "app exchange",
             "appexchange", "marketplace listing", "integration directory",
