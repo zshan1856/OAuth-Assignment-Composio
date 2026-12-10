@@ -31,24 +31,32 @@ class _StaticSearch:
 
 
 class _DiagnosticFetcher:
-    """Record only bounded, sanitized fetch metadata; never retain page bodies."""
+    """Record bounded fetch metadata only; never retain response bodies."""
 
-    def __init__(self, fetcher: Callable[..., Any]) -> None:
+    def __init__(self, fetcher: Callable[..., Any], candidate_urls: list[str]) -> None:
         self.fetcher = fetcher
+        self.candidate_hosts = {urlsplit(item).hostname or "" for item in candidate_urls}
         self.records: list[dict[str, Any]] = []
+        self.active_candidate: str | None = None
+        self.homepages_seen: set[str] = set()
 
     async def __call__(self, url: str, *, budget: Any) -> Any:
         requested_host = urlsplit(url).hostname or "unknown"
-        stage = "homepage" if not any(
-            item["candidate_domain"] == requested_host and item["stage"] == "homepage"
-            for item in self.records
-        ) else "documentation"
+        if requested_host in self.candidate_hosts and requested_host not in self.homepages_seen:
+            self.active_candidate = requested_host
+            self.homepages_seen.add(requested_host)
+            stage = "homepage"
+        else:
+            stage = "documentation"
+        candidate_domain = self.active_candidate or requested_host
+
         try:
             response = await self.fetcher(url, budget=budget)
         except Exception as exc:
             self.records.append({
-                "candidate_domain": requested_host,
+                "candidate_domain": candidate_domain,
                 "stage": stage,
+                "requested_domain": requested_host,
                 "fetch_status": "failed",
                 "error_type": type(exc).__name__,
             })
@@ -56,22 +64,22 @@ class _DiagnosticFetcher:
 
         final_host = urlsplit(getattr(response, "final_url", "")).hostname
         record = {
-            "candidate_domain": requested_host,
+            "candidate_domain": candidate_domain,
             "stage": stage,
+            "requested_domain": requested_host,
             "fetch_status": "completed",
             "http_status": getattr(response, "status_code", None),
             "content_type": _safe_content_type(getattr(response, "headers", {})),
             "final_domain": final_host,
+            "html_success": _is_html_success(response),
         }
         if stage == "homepage":
             record["redirect_safe"] = _homepage_redirect_is_safe(response)
-            record["html_success"] = _is_html_success(response)
         else:
             record["redirect_safe"] = (
                 isinstance(final_host, str)
                 and final_host.casefold() == requested_host.casefold()
             )
-            record["html_success"] = _is_html_success(response)
         self.records.append(record)
         return response
 
@@ -82,18 +90,16 @@ def _safe_content_type(headers: Any) -> str | None:
     value = headers.get("content-type")
     if not isinstance(value, str):
         return None
-    # Content type is metadata only; strip parameters and cap output.
     return value.split(";", 1)[0].strip().casefold()[:80]
 
 
 def _candidate_diagnostics(
-    sources: tuple[SearchSource, ...],
+    candidate_urls: list[str],
     fetch_records: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Summarize eligible candidate hosts without exposing paths or page content."""
-    candidates = _candidate_home_urls(sources)
+    """Summarize candidate verification without paths, query strings, or content."""
     diagnostics: list[dict[str, Any]] = []
-    for candidate_url in candidates:
+    for candidate_url in candidate_urls:
         host = urlsplit(candidate_url).hostname or "unknown"
         records = [item for item in fetch_records if item["candidate_domain"] == host]
         homepage = next((item for item in records if item["stage"] == "homepage"), None)
@@ -115,8 +121,6 @@ def _candidate_diagnostics(
         ):
             reason = "linked_documentation_fetch_or_redirect_rejected"
         else:
-            # A fetched HTML documentation page can still fail the strict
-            # brand/canonical/technical-content checks. Do not guess which.
             reason = "documentation_identity_or_technical_content_not_verified"
 
         diagnostics.append({
@@ -124,7 +128,7 @@ def _candidate_diagnostics(
             "homepage": homepage,
             "documentation_fetch_count": len(docs),
             "documentation": docs,
-            "rejection_reason": None if reason is None else reason,
+            "rejection_reason": reason,
         })
     return diagnostics
 
@@ -143,9 +147,12 @@ async def run_identity_smoke(
     if not isinstance(sources, tuple):
         raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
 
+    candidate_urls = _candidate_home_urls(sources)
     result: dict[str, Any] = {
         "search_status": "succeeded",
         "candidate_source_count": len(sources),
+        "eligible_homepage_candidate_count": len(candidate_urls),
+        "excluded_candidate_source_count": max(0, len(sources) - len(candidate_urls)),
         "resolution_status": "needs_review",
         "resolution_reason": "no_search_sources",
         "identity": None,
@@ -156,17 +163,14 @@ async def run_identity_smoke(
     if not sources:
         return result
 
-    diagnostic_fetcher = _DiagnosticFetcher(fetcher)
+    diagnostic_fetcher = _DiagnosticFetcher(fetcher, candidate_urls)
     verifier = OfficialIdentityVerifier(
         searcher=_StaticSearch(sources),
         fetcher=diagnostic_fetcher,
     )
     identity = await verifier({"submitted_input": application_name.strip()})
     result["candidate_diagnostics"] = _candidate_diagnostics(
-        sources, diagnostic_fetcher.records
-    )
-    result["excluded_candidate_source_count"] = max(
-        0, len(sources) - len(result["candidate_diagnostics"])
+        candidate_urls, diagnostic_fetcher.records
     )
     if identity is None:
         result["resolution_reason"] = "no_unique_official_identity_passed_checks"
