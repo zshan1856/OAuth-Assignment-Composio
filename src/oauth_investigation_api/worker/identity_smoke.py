@@ -309,6 +309,11 @@ def _documentation_page_diagnostics(
             "jsonld_name_present": False,
             "jsonld_identity_match": False,
             "documentation_identity_match": False,
+            "first_party_link_verified": first_party_link_verified,
+            "documentation_identity_accepted": first_party_link_verified,
+            "documentation_identity_match_mode": (
+                "first_party_link" if first_party_link_verified else "no_match"
+            ),
             "documentation_context_match": False,
             "technical_content_match": False,
             "canonical_check_status": "not_checked",
