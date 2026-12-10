@@ -34,7 +34,14 @@ class _StaticSearch:
     def __init__(self, sources: tuple[SearchSource, ...]) -> None:
         self.sources = sources
 
-    async def search(self, _application_name: str) -> tuple[SearchSource, ...]:
+    async def search(
+        self,
+        _application_name: str,
+        *,
+        search_intent: str | None = None,
+    ) -> tuple[SearchSource, ...]:
+        # The smoke test reuses one completed discovery batch for all
+        # verifier intents; it must not issue additional live searches.
         return self.sources
 
 
@@ -266,7 +273,13 @@ async def run_identity_smoke(
     if not isinstance(sources, tuple):
         raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
 
-    candidate_urls = _candidate_home_urls(sources)
+    submitted = application_name.strip()
+    parsed_input = classify_application_input(submitted)
+    expected_name = None if parsed_input.kind == "url" else submitted
+
+    candidate_urls = _candidate_home_urls(
+        sources, expected_name=expected_name
+    )
     result: dict[str, Any] = {
         "search_status": "succeeded",
         "candidate_source_count": len(sources),
@@ -282,9 +295,6 @@ async def run_identity_smoke(
     if not sources:
         return result
 
-    submitted = application_name.strip()
-    parsed_input = classify_application_input(submitted)
-    expected_name = None if parsed_input.kind == "url" else submitted
     diagnostic_fetcher = _DiagnosticFetcher(fetcher, candidate_urls, expected_name)
     verifier = OfficialIdentityVerifier(
         searcher=_StaticSearch(sources),

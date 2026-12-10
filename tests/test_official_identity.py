@@ -31,9 +31,11 @@ class FakeSearcher:
     def __init__(self, sources):
         self.sources = tuple(sources)
         self.queries = []
+        self.intents = []
 
-    async def search(self, application_name):
+    async def search(self, application_name, *, search_intent=""):
         self.queries.append(application_name)
+        self.intents.append(search_intent)
         return self.sources
 
 
@@ -178,9 +180,101 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
             result.evidence[0]["content_hash"],
             hashlib.sha256(HOME.encode("utf-8")).hexdigest(),
         )
-        self.assertEqual(searcher.queries, ["Verified App"])
+        self.assertEqual(searcher.queries, ["Verified App"] * 3)
+        self.assertEqual(len(set(searcher.intents)), 3)
         self.assertEqual(len(fetcher.urls), 2)
         self.assertIs(fetcher.budgets[0], fetcher.budgets[1])
+
+    async def test_officially_linked_parent_company_developer_docs_are_allowed(self):
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="/developers/overview"',
+        ).replace(
+            "</body>",
+            '<a href="https://developers.facebook.com/docs/whatsapp/cloud-api">Cloud API developer documentation</a></body>',
+        )
+        parent_docs = """<!doctype html><html><head>
+        <title>Verified App OAuth API Reference</title>
+        <meta property="og:site_name" content="Facebook for Developers">
+        <meta name="description" content="Developer API documentation">
+        </head><body><h1>Verified App API Reference</h1>
+        <p>Use a bearer token in the authorization header. Configure access tokens and scopes.</p>
+        </body></html>"""
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App official website"),
+            SearchSource("https://developers.facebook.com/docs/whatsapp/cloud-api", "Verified App Cloud API"),
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", homepage),
+            "https://developers.facebook.com/docs/whatsapp/cloud-api": html_response(
+                "https://developers.facebook.com/docs/whatsapp/cloud-api", parent_docs
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.developer_url,
+            "https://developers.facebook.com/docs/whatsapp/cloud-api",
+        )
+
+    async def test_product_label_can_match_verified_brand_only_with_product_specific_homepage_signal(self):
+        homepage = HOME.replace(
+            "<title>Verified App</title>",
+            "<title>Verified App Business Platform</title>",
+        ).replace(
+            '<meta property="og:site_name" content="Verified App">',
+            '<meta property="og:site_name" content="Verified App">',
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App Business Platform"),
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", homepage),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App Business Platform"})
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Verified App")
+
+    async def test_product_label_is_not_accepted_from_body_mention_alone(self):
+        homepage = HOME.replace(
+            "<title>Verified App</title>",
+            "<title>Verified App</title>",
+        ).replace(
+            "</body>",
+            "<p>Verified App Business Platform is one of our products.</p></body>",
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App Business Platform"),
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", homepage),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App Business Platform"})
+        self.assertIsNone(result)
+
+    async def test_functional_subdomains_and_marketplace_results_are_not_homepage_candidates(self):
+        from oauth_investigation_api.worker.official_identity import _candidate_home_urls
+
+        sources = [
+            SearchSource("https://faq.verified-app.example/", "Verified App FAQ"),
+            SearchSource("https://external-docs.example/oauth", "Verified App OAuth API docs"),
+            SearchSource("https://www.postman.com/verified-app", "Verified App Postman collection"),
+            SearchSource("https://appexchange.salesforce.com/appxListingDetail?listingId=1", "Verified App AppExchange"),
+            SearchSource("https://verified-app.example/", "Verified App official website"),
+        ]
+        self.assertEqual(
+            _candidate_home_urls(sources, expected_name="Verified App"),
+            ["https://verified-app.example/"],
+        )
 
     async def test_user_submitted_url_without_search_corroboration_is_not_enough(self):
         searcher = FakeSearcher([])
@@ -492,6 +586,45 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.developer_url, "https://docs.verified-app.dev/oauth")
 
+    async def test_cross_host_docs_migration_to_parent_company_domain_requires_reciprocal_link(self):
+        homepage = HOME.replace(
+            'href="/developers/oauth"',
+            'href="https://legacy-docs.example/oauth"',
+        )
+        migrated_docs = """<!doctype html><html><head>
+        <title>Verified App OAuth API Reference</title>
+        <meta property="og:site_name" content="Facebook for Developers">
+        <link rel="canonical" href="https://developers.facebook.com/docs/verified-app/oauth">
+        </head><body><h1>Verified App OAuth API Reference</h1>
+        <p>Exchange the authorization code for an access token at the token endpoint.</p>
+        <a href="https://verified-app.example/">Verified App</a>
+        </body></html>"""
+        redirected_docs = WorkerFetchResult(
+            requested_url="https://legacy-docs.example/oauth",
+            final_url="https://developers.facebook.com/docs/verified-app/oauth",
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=migrated_docs.encode("utf-8"),
+            redirects_followed=1,
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App official website"),
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", homepage
+            ),
+            "https://legacy-docs.example/oauth": redirected_docs,
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({"submitted_input": "Verified App"})
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.developer_url,
+            "https://developers.facebook.com/docs/verified-app/oauth",
+        )
+
     async def test_cross_domain_documentation_redirect_without_destination_canonical_is_rejected(self):
         homepage = HOME.replace(
             'href="/developers/oauth"',
@@ -655,7 +788,8 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         result = await verifier({"submitted_input": "https://verified-app.example/"})
         self.assertIsNotNone(result)
         self.assertEqual(result.canonical_name, "Verified App")
-        self.assertEqual(searcher.queries, ["verified-app.example"])
+        self.assertEqual(searcher.queries, ["verified-app.example"] * 3)
+        self.assertEqual(len(set(searcher.intents)), 3)
 
 
 if __name__ == "__main__":
