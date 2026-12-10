@@ -22,7 +22,7 @@ async def create_investigation(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     authorization: str | None = Header(None, alias="Authorization"),
 ):
-    """Validate, preflight explicit HTTPS URLs, then atomically enqueue a run."""
+    """Validate and preflight the required homepage, then atomically enqueue a run."""
     if not idempotency_key.strip():
         raise ApiError(
             status_code=VALIDATION_ERROR.status_code,
@@ -32,23 +32,20 @@ async def create_investigation(
         )
 
     bearer = workspace_bearer(request)
-    classification = body.application_input_classification
-    if classification.kind == "url":
-        # Only explicitly supplied HTTPS URLs reach DNS. Names such as
-        # "example.com" remain names and are resolved by the worker stage.
-        from urllib.parse import urlsplit
+    classification = body.official_website_url_classification
+    from urllib.parse import urlsplit
 
-        hostname = urlsplit(classification.normalized_url).hostname
-        try:
-            await preflight_public_hostname(hostname)
-        except Api1DnsPreflightError:
-            # Never disclose resolver reasons, answers, or network details.
-            raise ApiError(
-                status_code=VALIDATION_ERROR.status_code,
-                code=VALIDATION_ERROR.code,
-                message=VALIDATION_ERROR.message,
-                retryable=False,
-            ) from None
+    hostname = urlsplit(classification.normalized_url).hostname
+    try:
+        await preflight_public_hostname(hostname)
+    except Api1DnsPreflightError:
+        # Never disclose resolver reasons, answers, or network details.
+        raise ApiError(
+            status_code=VALIDATION_ERROR.status_code,
+            code=VALIDATION_ERROR.code,
+            message=VALIDATION_ERROR.message,
+            retryable=False,
+        ) from None
 
     settings = request.app.state.settings
     if not settings.database_url:
