@@ -320,23 +320,23 @@ async def run_identity_smoke(
         intent_domains: list[str] = []
         intent_seen: set[str] = set()
         for source in batch[:MAX_SEARCH_SOURCES]:
-                if not isinstance(source, SearchSource):
+            if not isinstance(source, SearchSource):
+                continue
+            try:
+                normalized = classify_application_input(source.url).normalized_url
+                host = urlsplit(normalized or "").hostname
+                if not normalized or not host:
                     continue
-                try:
-                    normalized = classify_application_input(source.url).normalized_url
-                    host = urlsplit(normalized or "").hostname
-                    if not normalized or not host:
-                        continue
-                    host = normalize_dns_hostname(host)
-                except (TypeError, ValueError):
-                    continue
-                if host not in intent_seen:
-                    intent_seen.add(host)
-                    intent_domains.append(host)
-                if normalized in seen_sources:
-                    continue
-                seen_sources.add(normalized)
-                discovered.append(SearchSource(normalized, source.title))
+                host = normalize_dns_hostname(host)
+            except (TypeError, ValueError):
+                continue
+            if host not in intent_seen:
+                intent_seen.add(host)
+                intent_domains.append(host)
+            if normalized in seen_sources:
+                continue
+            seen_sources.add(normalized)
+            discovered.append(SearchSource(normalized, source.title))
         discovery_diagnostics.append({
             "search_intent": intent,
             "status": "succeeded",
