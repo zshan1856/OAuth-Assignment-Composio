@@ -17,6 +17,7 @@ from .lease import WorkerLeaseRepository
 from .lifecycle import run_worker_lifecycle
 from .openai_structured_composer import OpenAIStructuredComposer
 from .openai_specialized_agent import OpenAISpecializedAgentClient
+from .official_identity import OfficialIdentityVerifier
 from .orchestrator import (
     InvestigationOrchestrator,
     StageHandler,
@@ -128,10 +129,14 @@ async def _run_production(settings: WorkerSettings) -> int:
     # clients are configured. Stage 4 validates its extraction model separately.
     guide_composer = OpenAIStructuredComposer.from_environment()
     specialized_agent_client = OpenAISpecializedAgentClient.from_environment()
+    # Search discovery is optional and fail-closed. Without OPENAI_API_KEY,
+    # Stage 1 keeps its existing human-review path.
+    identity_verifier = OfficialIdentityVerifier.from_environment()
     consumer = build_production_consumer(
         settings,
         guide_composer=guide_composer,
         specialized_agent_client=specialized_agent_client,
+        identity_verifier=identity_verifier,
     )
     await run_worker_lifecycle(consumer.run, shutdown_event)
     return 0
