@@ -32,7 +32,7 @@ from .safe_http import (
 )
 
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
-DEFAULT_SEARCH_MODEL = "gpt-6.2-astra"
+DEFAULT_SEARCH_MODEL = "gpt-6-luna"
 SEARCH_TIMEOUT_SECONDS = 20.0
 MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_SEARCH_SOURCES = 12
