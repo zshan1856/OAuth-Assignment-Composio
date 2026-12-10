@@ -29,6 +29,7 @@ from .official_identity import (
     _developer_documentation_diagnostics,
     _documentation_links_back_to_application,
     _first_party_documentation_link_verified,
+    _first_party_documentation_link_diagnostics,
     _is_developer_documentation,
     _is_developer_portal,
     _DISCOVERY_INTENTS,
@@ -141,12 +142,26 @@ class _DiagnosticFetcher:
             record["redirect_requires_reciprocal_verification"] = not same_host
             canonical_name = self.canonical_names.get(candidate_domain)
             canonical_domain = self.canonical_domains.get(candidate_domain)
-            first_party_link_verified = bool(
-                canonical_domain and any(
-                    _first_party_documentation_link_verified(link, url, canonical_domain)
-                    for link in self.first_party_documentation_links.get(candidate_domain, ())
-                )
-            )
+            provenance_checks = {
+                "first_party_source_url_valid": False,
+                "first_party_source_domain_match": False,
+                "first_party_target_url_valid": False,
+                "first_party_requested_url_match": False,
+                "first_party_documentation_hint_match": False,
+            }
+            if canonical_domain:
+                for link in self.first_party_documentation_links.get(candidate_domain, ()):
+                    candidate_checks = _first_party_documentation_link_diagnostics(
+                        link, url, canonical_domain
+                    )
+                    if all(candidate_checks.values()):
+                        provenance_checks = candidate_checks
+                        break
+                    # Preserve the most informative failed check set without
+                    # exposing the source URL, target URL, or anchor text.
+                    if any(candidate_checks.values()):
+                        provenance_checks = candidate_checks
+            first_party_link_verified = all(provenance_checks.values())
             record.update(_documentation_page_diagnostics(
                 response,
                 canonical_name=canonical_name,
@@ -154,6 +169,7 @@ class _DiagnosticFetcher:
                 requested_url=url,
                 first_party_link_verified=first_party_link_verified,
             ))
+            record.update(provenance_checks)
         self.records.append(record)
         return response
 
