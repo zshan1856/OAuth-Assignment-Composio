@@ -273,8 +273,12 @@ async def run_identity_smoke(
     if not isinstance(sources, tuple):
         raise OpenAIWebSearchError("Search adapter returned an invalid source collection.")
 
+    submitted = application_name.strip()
+    parsed_input = classify_application_input(submitted)
+    expected_name = None if parsed_input.kind == "url" else submitted
+
     candidate_urls = _candidate_home_urls(
-        sources, expected_name=application_name.strip() if expected_name else None
+        sources, expected_name=expected_name
     )
     result: dict[str, Any] = {
         "search_status": "succeeded",
@@ -291,9 +295,6 @@ async def run_identity_smoke(
     if not sources:
         return result
 
-    submitted = application_name.strip()
-    parsed_input = classify_application_input(submitted)
-    expected_name = None if parsed_input.kind == "url" else submitted
     diagnostic_fetcher = _DiagnosticFetcher(fetcher, candidate_urls, expected_name)
     verifier = OfficialIdentityVerifier(
         searcher=_StaticSearch(sources),
