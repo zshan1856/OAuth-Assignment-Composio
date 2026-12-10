@@ -27,7 +27,7 @@ The response retains the frozen fields: `investigation_id`, `application_id`, `r
 
 For a newly created investigation, `application_id` is explicitly JSON null. It is not omitted, represented by an empty string, or populated with a guessed/provisional UUID.
 
-The investigation stores the exact `application_name` in `submitted_input`. The normalized HTTPS homepage URL is stored in `submitted_url`. The exact user-submitted homepage string is retained in `scenario_input.submission_metadata.official_website_url_original`; optional scenario text remains in `scenario_input.scenario_description`. This preserves URL provenance without adding a database column. The normalized `submitted_url` is the fetch target; the original URL is never substituted as a trust decision.
+The investigation stores the exact `application_name` in `submitted_input`. The normalized HTTPS homepage URL is stored in `submitted_url`. The exact user-submitted homepage string is retained in `scenario_input.submission_metadata.official_website_url_original`; optional scenario text is mapped to the existing Guide scenario `description` key in `scenario_input`. This preserves URL provenance without adding a database column. The normalized `submitted_url` is the fetch target; the original URL is never substituted as a trust decision.
 
 ## Approved input, URL normalization and SSRF policy
 
