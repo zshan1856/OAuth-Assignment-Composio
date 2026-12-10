@@ -267,6 +267,8 @@ def _documentation_page_diagnostics(
             "application_name_identity_match": False,
             "jsonld_name_present": False,
             "jsonld_identity_match": False,
+            "heading_present": False,
+            "heading_identity_match": False,
             "documentation_identity_match": False,
             "documentation_context_match": False,
             "technical_content_match": False,
@@ -310,6 +312,8 @@ def _documentation_page_diagnostics(
             "application_name_identity_match": False,
             "jsonld_name_present": bool(page.jsonld_names),
             "jsonld_identity_match": False,
+            "heading_present": bool(page.headings),
+            "heading_identity_match": False,
         }
     )
     content_checks = _developer_documentation_diagnostics(page, final_url)
