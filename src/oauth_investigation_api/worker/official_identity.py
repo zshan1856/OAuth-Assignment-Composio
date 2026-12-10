@@ -822,6 +822,48 @@ def _is_html_success(result: Any) -> bool:
     return isinstance(content_type, str) and "text/html" in content_type.casefold()
 
 
+def _homepage_product_match_diagnostics(
+    page: _PageMetadata,
+    *,
+    canonical_name: str,
+    expected_name: str,
+) -> dict[str, Any]:
+    """Explain deterministic product/brand matching without exposing page text."""
+    normalized_brand = _normalize_name(canonical_name)
+    normalized_expected = _normalize_name(expected_name)
+    exact_brand_match = normalized_brand == normalized_expected
+    brand_name_is_specific = len(normalized_brand) >= 3
+    brand_matches_submitted_name = _contains_name(expected_name, canonical_name)
+    title_match = _contains_name(page.title, expected_name)
+    description_match = bool(
+        page.description and _contains_name(page.description, expected_name)
+    )
+    headings_match = any(
+        _contains_name(heading, expected_name) for heading in page.headings
+    )
+    parent_brand_match = (
+        not exact_brand_match
+        and brand_name_is_specific
+        and brand_matches_submitted_name
+        and (title_match or description_match or headings_match)
+    )
+    return {
+        "brand_name_is_specific": brand_name_is_specific,
+        "brand_matches_submitted_name": brand_matches_submitted_name,
+        "exact_brand_name_match": exact_brand_match,
+        "product_phrase_in_title": title_match,
+        "product_phrase_in_description": description_match,
+        "product_phrase_in_headings": headings_match,
+        "parent_brand_product_signal_match": parent_brand_match,
+        "product_identity_match": exact_brand_match or parent_brand_match,
+        "product_identity_match_mode": (
+            "exact_brand_match" if exact_brand_match
+            else "parent_brand_with_product_signal" if parent_brand_match
+            else "no_match"
+        ),
+    }
+
+
 def _homepage_matches_expected_product(
     page: _PageMetadata,
     *,
@@ -831,22 +873,16 @@ def _homepage_matches_expected_product(
     """Support a product label beneath its verified brand without fuzzy matching.
 
     The declared brand must be an exact token/phrase inside the submitted product
-    name, and the complete submitted product name must appear in high-signal
-    homepage identity fields (title, description, or headings). Body-only
-    mentions and unrelated corporate-parent names are not enough.
+    name, and the complete submitted product name must appear in a high-signal
+    homepage field (title, description, or headings). Exact brand matches retain
+    their existing behaviour. Body-only mentions and unrelated parent brands
+    remain insufficient.
     """
-    if _normalize_name(canonical_name) == _normalize_name(expected_name):
-        return True
-    if len(_normalize_name(canonical_name)) < 3:
-        return False
-    if not _contains_name(expected_name, canonical_name):
-        return False
-    product_signals = " ".join((
-        page.title,
-        page.description or "",
-        *page.headings,
-    ))
-    return _contains_name(product_signals, expected_name)
+    return _homepage_product_match_diagnostics(
+        page,
+        canonical_name=canonical_name,
+        expected_name=expected_name,
+    )["product_identity_match"]
 
 
 def _homepage_identity(
