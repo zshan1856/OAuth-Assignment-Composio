@@ -188,7 +188,10 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
     async def test_officially_linked_parent_company_developer_docs_are_allowed(self):
         homepage = HOME.replace(
             'href="/developers/oauth"',
-            'href="https://developers.facebook.com/docs/whatsapp/cloud-api"',
+            'href="/developers/overview"',
+        ).replace(
+            "</body>",
+            '<a href="https://developers.facebook.com/docs/whatsapp/cloud-api">Cloud API developer documentation</a></body>',
         )
         parent_docs = """<!doctype html><html><head>
         <title>Verified App OAuth API Reference</title>
