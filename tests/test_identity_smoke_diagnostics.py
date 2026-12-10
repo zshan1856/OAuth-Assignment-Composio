@@ -224,6 +224,35 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             "documentation_application_identity_mismatch",
         )
 
+    async def test_documentation_identity_matches_connective_word_variation(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_matches,
+            _parse_html,
+        )
+        page = _parse_html(b"""<html><head>
+<title>WhatsApp Business Platform | Developers</title>
+<meta property="og:site_name" content="WhatsApp Business Platform">
+</head><body><h1>WhatsApp Business Platform API</h1></body></html>""")
+        self.assertIsNotNone(page)
+        self.assertTrue(_developer_page_matches(page, "WhatsApp for Business"))
+
+    async def test_documentation_identity_match_remains_ordered_and_product_specific(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_page_matches,
+            _parse_html,
+        )
+        wrong_order = _parse_html(b"""<html><head>
+<title>Business WhatsApp Platform Developers</title>
+</head></html>""")
+        unrelated_product = _parse_html(b"""<html><head>
+<title>WhatsApp Consumer Developers</title>
+<meta property="og:site_name" content="WhatsApp Consumer">
+</head></html>""")
+        self.assertIsNotNone(wrong_order)
+        self.assertIsNotNone(unrelated_product)
+        self.assertFalse(_developer_page_matches(wrong_order, "WhatsApp for Business"))
+        self.assertFalse(_developer_page_matches(unrelated_product, "WhatsApp for Business"))
+
     async def test_reciprocal_link_is_reported_even_when_technical_check_fails(self):
         homepage = HOME.replace(
             "https://docs.diagnostic-app.example/oauth",
