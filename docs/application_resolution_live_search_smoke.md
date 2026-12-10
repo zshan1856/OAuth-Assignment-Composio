@@ -38,7 +38,7 @@ The command:
 1. Makes exactly one live Responses API web-search request.
 2. Parses the returned source URLs.
 3. Reuses those sources for the existing deterministic homepage and linked developer-documentation checks (no second search request).
-4. Prints a small JSON result: search success/failure, source count, verified identity or human-review fallback.
+4. Prints sanitized candidate-level fetch outcomes, precise homepage rejection reason codes, developer-link counts, and verified identity or human-review fallback.
 5. Exits without connecting to PostgreSQL, claiming a queue item, or writing any database row.
 
 Do not pass the API key as a command-line argument or commit it to the repository. Do not add it to WeWeb. For this local smoke test, use a temporary environment variable and remove it from the shell when finished.
@@ -46,6 +46,14 @@ Do not pass the API key as a command-line argument or commit it to the repositor
 ## Failure visibility
 
 The adapter now raises a sanitized `OpenAIWebSearchError` for non-200 HTTP responses, network/timeouts, oversized responses, malformed JSON and unexpected Responses payload shape. It does not log request headers, API keys or response bodies. The Application Resolution stage catches verifier failures at its trust boundary and continues to the existing review path.
+
+## Sanitized homepage diagnostics
+
+The smoke command reports a bounded reason code for the first failed homepage check: HTTP 429/403/5xx and other HTTP/content-type failures; missing, conflicting, generic or mismatched brand metadata; missing or mismatched page title; invalid canonical URL or host mismatch; disallowed homepage redirect; missing developer links; or developer-link destinations rejected by the existing URL policy.
+
+For pages that pass identity checks, diagnostics include only recognized and eligible developer-link counts. They never emit raw titles, brand metadata, anchor text, page paths, query strings, response bodies, headers or exception messages. Rate limits are reported as availability outcomes; the command does not retry automatically or relax identity checks.
+
+A cross-host documentation redirect is reported as verified only when its final host matches the documentation destination of the identity that actually passed all checks. Another candidate's successful identity cannot make an unrelated redirect appear verified.
 
 ## Validation
 
@@ -73,6 +81,8 @@ This reciprocal check is deliberately contextual: it does not create a global re
 - No schema, migration, database function, public API, event type, event field, stage or guide JSON contract changes.
 - No OpenAI SDK or new search provider dependency.
 - No live API call in CI.
+- Precise homepage diagnostics for rate limits, brand mismatch/conflicts and missing developer links.
+- Sanitized diagnostic output without fetched page content or sensitive URL components.
 - No shared Supabase, Railway, WeWeb or production secret changes.
 - No production worker activation or deployment: the worker remains idle unless `WORKER_ENABLE_INVESTIGATION_PIPELINE=1` is explicitly set. This PR does not change that default.
 - No merge.
