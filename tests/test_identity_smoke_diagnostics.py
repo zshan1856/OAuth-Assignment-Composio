@@ -224,6 +224,79 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             "documentation_application_identity_mismatch",
         )
 
+    async def test_first_party_link_can_establish_docs_relationship_without_product_metadata(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _developer_urls,
+            _first_party_documentation_link_verified,
+            _parse_html,
+        )
+        homepage = _parse_html(b"""<!doctype html><html><head>
+<title>Diagnostic App</title>
+<meta property="og:site_name" content="Diagnostic App">
+</head><body><a href="https://docs.vendor.example/reference">API reference</a></body></html>""")
+        self.assertIsNotNone(homepage)
+        links = _developer_urls(
+            "https://diagnostic-app.example/", homepage, "diagnostic-app.example"
+        )
+        self.assertEqual(len(links), 1)
+        self.assertTrue(_first_party_documentation_link_verified(
+            links[0], "https://docs.vendor.example/reference", "diagnostic-app.example"
+        ))
+        self.assertFalse(_first_party_documentation_link_verified(
+            links[0], "https://attacker.example/reference", "diagnostic-app.example"
+        ))
+        homepage_html = HOME.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://docs.vendor.example/reference",
+        )
+        generic_docs = """<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Vendor Developer Portal">
+</head><body><h1>API reference</h1>
+<p>OAuth access token endpoint and redirect URI configuration.</p></body></html>"""
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage_html)
+            if url == "https://docs.vendor.example/reference":
+                return response(url, generic_docs)
+            raise AssertionError("Unexpected URL")
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        self.assertEqual(result["resolution_status"], "verified")
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertFalse(doc["documentation_identity_match"])
+        self.assertTrue(doc["first_party_link_verified"])
+        self.assertTrue(doc["documentation_identity_accepted"])
+        self.assertEqual(doc["documentation_identity_match_mode"], "first_party_link")
+        self.assertTrue(doc["documentation_context_match"])
+        self.assertTrue(doc["technical_content_match"])
+
+    async def test_first_party_link_does_not_bypass_technical_or_canonical_checks(self):
+        homepage_html = HOME.replace(
+            "https://docs.diagnostic-app.example/oauth",
+            "https://docs.vendor.example/reference",
+        )
+        bad_docs = """<!doctype html><html><head>
+<title>Developer Documentation</title>
+<meta property="og:site_name" content="Vendor Developer Portal">
+<link rel="canonical" href="https://attacker.example/reference">
+</head><body><h1>API reference</h1><p>Welcome to our portal.</p></body></html>"""
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage_html)
+            if url == "https://docs.vendor.example/reference":
+                return response(url, bad_docs)
+            raise AssertionError("Unexpected URL")
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=Searcher(), fetcher=fetcher
+        )
+        self.assertEqual(result["resolution_status"], "needs_review")
+        doc = result["candidate_diagnostics"][0]["documentation"][0]
+        self.assertTrue(doc["first_party_link_verified"])
+        self.assertFalse(doc["technical_content_match"])
+        self.assertEqual(doc["canonical_check_status"], "failed")
+
     async def test_documentation_identity_matches_connective_word_variation(self):
         from oauth_investigation_api.worker.official_identity import (
             _developer_page_matches,
