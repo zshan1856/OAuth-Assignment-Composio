@@ -242,12 +242,18 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(checks["declared_brand_name_normalized"], "whatsapp for business")
         self.assertEqual(checks["declared_brand_source"], "og:site_name")
-        self.assertFalse(checks["brand_matches_submitted_name"])
+        self.assertTrue(checks["brand_matches_submitted_name"])
         self.assertEqual(
             checks["brand_name_match_reason"],
-            "declared_brand_not_contained_in_submitted_name",
+            "brand_name_matches_submitted_name",
         )
         self.assertTrue(checks["product_phrase_in_headings"])
+        self.assertTrue(checks["parent_brand_product_signal_match"])
+        self.assertTrue(checks["product_identity_match"])
+        self.assertEqual(
+            checks["product_identity_match_mode"],
+            "parent_brand_with_product_signal",
+        )
         self.assertEqual(
             checks["product_phrase_match_reason"],
             "product_phrase_found_in_high_signal_field",
