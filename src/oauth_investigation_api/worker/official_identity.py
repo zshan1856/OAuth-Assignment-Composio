@@ -1172,10 +1172,17 @@ def _contains_brand_name(candidate: str, expected: str) -> bool:
 
 
 def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
+    """Match the verified homepage brand within documentation identity metadata.
+
+    Reuse the exact, ordered token matcher from homepage product verification.
+    This permits connective-word variation (for example, "WhatsApp for
+    Business" versus "WhatsApp Business Platform") without fuzzy matching,
+    token reordering, or accepting unrelated product names.
+    """
     candidates = [page.title, page.site_name, page.application_name, *page.jsonld_names]
     return any(
         isinstance(candidate, str)
-        and _contains_name(candidate, canonical_name)
+        and _contains_brand_name(canonical_name, candidate)
         for candidate in candidates
         if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
     )
