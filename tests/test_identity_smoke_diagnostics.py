@@ -55,8 +55,8 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate["homepage"]["stage"], "homepage")
         self.assertEqual(candidate["documentation_fetch_count"], 1)
         self.assertEqual(candidate["documentation"][0]["stage"], "documentation")
-        self.assertEqual(candidate["rejection_reason"],
-                         "documentation_identity_or_technical_content_not_verified")
+        self.assertEqual(candidate["verification_status"], "verified")
+        self.assertIsNone(candidate["rejection_reason"])
         self.assertNotIn("/oauth", str(candidate))
         self.assertNotIn("Diagnostic App OAuth", str(candidate))
 
