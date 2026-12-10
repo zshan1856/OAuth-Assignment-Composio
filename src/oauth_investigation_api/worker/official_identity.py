@@ -1171,6 +1171,36 @@ def _contains_brand_name(candidate: str, expected: str) -> bool:
     return any(expected_tokens[index:index + width] == candidate_tokens for index in range(len(expected_tokens) - width + 1))
 
 
+def _developer_page_identity_diagnostics(
+    page: _PageMetadata, canonical_name: str
+) -> dict[str, bool]:
+    """Break down documentation identity matching by sanitized metadata field."""
+    def matches(value: str | None) -> bool:
+        return bool(
+            isinstance(value, str)
+            and value.strip()
+            and _normalize_name(value) not in _GENERIC_NAMES
+            and _contains_brand_name(canonical_name, value)
+        )
+
+    title_present = bool(page.title.strip())
+    site_name_present = bool(page.site_name and page.site_name.strip())
+    application_name_present = bool(
+        page.application_name and page.application_name.strip()
+    )
+    jsonld_name_present = bool(page.jsonld_names)
+    return {
+        "title_present": title_present,
+        "title_identity_match": matches(page.title),
+        "site_name_present": site_name_present,
+        "site_name_identity_match": matches(page.site_name),
+        "application_name_present": application_name_present,
+        "application_name_identity_match": matches(page.application_name),
+        "jsonld_name_present": jsonld_name_present,
+        "jsonld_identity_match": any(matches(name) for name in page.jsonld_names),
+    }
+
+
 def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
     """Match the verified homepage brand within documentation identity metadata.
 
