@@ -34,7 +34,11 @@ def response(url: str, body: str, status: int = 200) -> WorkerFetchResult:
 
 
 class Searcher:
-    async def search(self, _name: str):
+    def __init__(self):
+        self.intents = []
+
+    async def search(self, _name: str, *, search_intent: str | None = None):
+        self.intents.append(search_intent)
         return (SearchSource("https://diagnostic-app.example/", "Diagnostic App"),)
 
 
@@ -47,8 +51,20 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 return response(url, DOCS)
             raise AssertionError("Unexpected URL")
 
-        result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
+        searcher = Searcher()
+        result = await run_identity_smoke("Diagnostic App", searcher=searcher, fetcher=fetcher)
         self.assertEqual(result["resolution_status"], "verified")
+        self.assertEqual(len(searcher.intents), 3)
+        self.assertEqual(len(set(searcher.intents)), 3)
+        self.assertEqual(result["successful_search_count"], 3)
+        self.assertEqual(result["failed_search_count"], 0)
+        self.assertEqual(len(result["discovery_diagnostics"]), 3)
+        self.assertEqual(
+            result["discovery_diagnostics"][0]["candidate_domains"],
+            ["diagnostic-app.example"],
+        )
+        self.assertNotIn("https://", str(result["discovery_diagnostics"]))
+        self.assertNotIn("/oauth", str(result["discovery_diagnostics"]))
         self.assertEqual(result["database_writes"], 0)
         self.assertEqual(result["queue_claims"], 0)
         candidate = result["candidate_diagnostics"][0]
@@ -60,6 +76,40 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(candidate["rejection_reason"])
         self.assertNotIn("/oauth", str(candidate))
         self.assertNotIn("Diagnostic App OAuth", str(candidate))
+
+    async def test_focused_search_failure_is_isolated_and_reported_without_urls(self):
+        class PartiallyFailingSearcher(Searcher):
+            async def search(self, name: str, *, search_intent: str | None = None):
+                self.intents.append(search_intent)
+                if search_intent and "OAuth" in search_intent:
+                    raise OSError("sensitive provider response and URL must not leak")
+                return (SearchSource("https://diagnostic-app.example/", "Diagnostic App"),)
+
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, HOME)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, DOCS)
+            raise AssertionError("Unexpected URL")
+
+        searcher = PartiallyFailingSearcher()
+        result = await run_identity_smoke(
+            "Diagnostic App", searcher=searcher, fetcher=fetcher
+        )
+        self.assertEqual(len(searcher.intents), 3)
+        self.assertEqual(result["search_status"], "partial")
+        self.assertEqual(result["successful_search_count"], 2)
+        self.assertEqual(result["failed_search_count"], 1)
+        failed = [
+            item for item in result["discovery_diagnostics"]
+            if item["status"] == "failed"
+        ]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["error_type"], "OSError")
+        self.assertNotIn("sensitive", str(result))
+        self.assertNotIn("https://", str(result["discovery_diagnostics"]))
+        self.assertEqual(result["database_writes"], 0)
+        self.assertEqual(result["queue_claims"], 0)
 
     async def test_cross_host_documentation_migration_reports_reciprocal_verification(self):
         homepage = HOME.replace(
