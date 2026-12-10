@@ -95,7 +95,7 @@ class Api1Repository:
             }
         }
         if body.scenario_description is not None:
-            scenario_input["scenario_description"] = body.scenario_description
+            scenario_input["description"] = body.scenario_description
 
         # A single connection context owns the transaction. Any failure in the
         # investigation, run, or event write rolls all three back.
