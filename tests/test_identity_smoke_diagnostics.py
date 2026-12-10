@@ -193,6 +193,75 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         result = await run_identity_smoke("Diagnostic App", searcher=Searcher(), fetcher=fetcher)
         self.assertEqual(result["candidate_diagnostics"][0]["rejection_reason"], "homepage_brand_name_mismatch")
 
+    async def test_product_mismatch_reports_each_high_signal_product_field(self):
+        homepage = """<!doctype html><html><head>
+<title>WhatsApp</title>
+<meta property="og:site_name" content="WhatsApp">
+<meta name="description" content="Business messaging tools">
+<link rel="canonical" href="https://diagnostic-app.example/">
+</head><body>
+<h1>Connect with customers</h1>
+<a href="https://docs.diagnostic-app.example/oauth">Developer documentation</a>
+</body></html>"""
+        async def fetcher(url, *, budget):
+            return response(url, homepage)
+        result = await run_identity_smoke(
+            "WhatsApp Business Platform", searcher=Searcher(), fetcher=fetcher
+        )
+        candidate = result["candidate_diagnostics"][0]
+        self.assertEqual(candidate["rejection_reason"], "homepage_brand_name_mismatch")
+        checks = candidate["homepage"]["homepage_identity_diagnostics"]
+        self.assertTrue(checks["brand_metadata_present"])
+        self.assertFalse(checks["brand_metadata_conflict"])
+        self.assertTrue(checks["brand_matches_submitted_name"])
+        self.assertFalse(checks["exact_brand_name_match"])
+        self.assertFalse(checks["product_phrase_in_title"])
+        self.assertFalse(checks["product_phrase_in_description"])
+        self.assertFalse(checks["product_phrase_in_headings"])
+        self.assertFalse(checks["parent_brand_product_signal_match"])
+        self.assertEqual(checks["product_identity_match_mode"], "no_match")
+        self.assertNotIn("WhatsApp", str(checks))
+
+    async def test_parent_brand_with_product_phrase_in_description_is_diagnosed_as_match(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _homepage_product_match_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html("""<!doctype html><html><head>
+<title>WhatsApp</title>
+<meta property="og:site_name" content="WhatsApp">
+<meta name="description" content="WhatsApp Business Platform helps businesses connect">
+</head><body></body></html>""".encode())
+        self.assertIsNotNone(page)
+        checks = _homepage_product_match_diagnostics(
+            page,
+            canonical_name="WhatsApp",
+            expected_name="WhatsApp Business Platform",
+        )
+        self.assertTrue(checks["brand_matches_submitted_name"])
+        self.assertTrue(checks["product_phrase_in_description"])
+        self.assertTrue(checks["parent_brand_product_signal_match"])
+        self.assertTrue(checks["product_identity_match"])
+        self.assertEqual(
+            checks["product_identity_match_mode"],
+            "parent_brand_with_product_signal",
+        )
+
+    async def test_exact_brand_match_keeps_existing_match_semantics(self):
+        from oauth_investigation_api.worker.official_identity import (
+            _homepage_product_match_diagnostics,
+            _parse_html,
+        )
+        page = _parse_html(b'<html><head><title>Diagnostic App</title></head></html>')
+        checks = _homepage_product_match_diagnostics(
+            page,
+            canonical_name="Diagnostic App",
+            expected_name="Diagnostic App",
+        )
+        self.assertTrue(checks["exact_brand_name_match"])
+        self.assertTrue(checks["product_identity_match"])
+        self.assertEqual(checks["product_identity_match_mode"], "exact_brand_match")
+
     async def test_homepage_diagnostics_distinguish_conflicting_brand_metadata(self):
         conflict = HOME.replace(
             '<meta property="og:site_name" content="Diagnostic App">',
