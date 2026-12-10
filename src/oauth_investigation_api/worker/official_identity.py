@@ -110,6 +110,7 @@ class SearchSource:
 class _PageMetadata:
     title: str
     site_name: str | None
+    site_name_source: str | None
     application_name: str | None
     description: str | None
     canonical_url: str | None
@@ -210,11 +211,8 @@ class _MetadataParser(HTMLParser):
             names.extend(_jsonld_product_names(value))
 
         title = " ".join(" ".join(self.title_parts).split())
-        site_name = (
-            self.meta.get("og:site_name")
-            or self.meta.get("application-name")
-            or self.meta.get("twitter:site")
-        )
+        site_name_source = next((key for key in ("og:site_name", "application-name", "twitter:site") if self.meta.get(key)), None)
+        site_name = self.meta.get(site_name_source) if site_name_source else None
         application_name = self.meta.get("application-name")
         description = self.meta.get("description") or self.meta.get("og:description")
         links = []
@@ -225,6 +223,7 @@ class _MetadataParser(HTMLParser):
         return _PageMetadata(
             title=title[:300],
             site_name=site_name[:200] if site_name else None,
+            site_name_source=site_name_source,
             application_name=application_name[:200] if application_name else None,
             description=description[:500] if description else None,
             canonical_url=self.canonical_url,
@@ -833,6 +832,14 @@ def _homepage_product_match_diagnostics(
     normalized_expected = _normalize_name(expected_name)
     exact_brand_match = normalized_brand == normalized_expected
     brand_name_is_specific = len(normalized_brand) >= 3
+    if page.site_name and _normalize_name(page.site_name) == normalized_brand:
+        brand_source = page.site_name_source or "site_name"
+    elif page.application_name and _normalize_name(page.application_name) == normalized_brand:
+        brand_source = "application-name"
+    elif any(_normalize_name(name) == normalized_brand for name in page.jsonld_names):
+        brand_source = "jsonld"
+    else:
+        brand_source = "unknown"
     brand_matches_submitted_name = _contains_name(expected_name, canonical_name)
     title_match = _contains_name(page.title, expected_name)
     description_match = bool(
@@ -848,12 +855,23 @@ def _homepage_product_match_diagnostics(
         and (title_match or description_match or headings_match)
     )
     return {
+        "declared_brand_name_normalized": normalized_brand[:200],
+        "declared_brand_source": brand_source,
         "brand_name_is_specific": brand_name_is_specific,
         "brand_matches_submitted_name": brand_matches_submitted_name,
+        "brand_name_match_reason": (
+            "brand_name_matches_submitted_name" if brand_matches_submitted_name
+            else "declared_brand_not_contained_in_submitted_name"
+        ),
         "exact_brand_name_match": exact_brand_match,
         "product_phrase_in_title": title_match,
         "product_phrase_in_description": description_match,
         "product_phrase_in_headings": headings_match,
+        "product_phrase_match_reason": (
+            "product_phrase_found_in_high_signal_field"
+            if (title_match or description_match or headings_match)
+            else "product_phrase_missing_from_title_description_and_headings"
+        ),
         "parent_brand_product_signal_match": parent_brand_match,
         "product_identity_match": exact_brand_match or parent_brand_match,
         "product_identity_match_mode": (
