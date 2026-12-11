@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import unittest
 
-from oauth_investigation_api.worker.identity_smoke import run_identity_smoke
+from oauth_investigation_api.worker.identity_smoke import (
+    _candidate_diagnostics,
+    run_identity_smoke,
+)
 from oauth_investigation_api.worker.official_identity import SearchSource
 from oauth_investigation_api.worker.safe_http import WorkerFetchResult
 
@@ -101,6 +104,48 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("https://diagnostic-app.example/", fetched)
         self.assertEqual(result["database_writes"], 0)
         self.assertEqual(result["queue_claims"], 0)
+
+    def test_verifier_acceptance_basis_is_separate_from_reconstructed_provenance(self):
+        accepted_url = "https://developers.example/community"
+        fingerprint = __import__("hashlib").sha256(
+            accepted_url.encode("utf-8")
+        ).hexdigest()
+        record = {
+            "candidate_domain": "diagnostic-app.example",
+            "stage": "documentation",
+            "final_url_fingerprint": fingerprint,
+            "fetch_status": "completed",
+            "html_success": True,
+            "redirect_safe": True,
+            "first_party_link_verified": False,
+            "documentation_identity_match": False,
+            "documentation_rejection_reason": "documentation_application_identity_mismatch",
+        }
+
+        diagnostics = _candidate_diagnostics(
+            ["https://diagnostic-app.example/"],
+            [record],
+            "diagnostic-app.example",
+            accepted_url,
+            "first_party_linked_technical_documentation",
+        )
+
+        candidate = diagnostics[0]
+        accepted = candidate["documentation"][0]
+        self.assertEqual(candidate["verification_status"], "verified")
+        self.assertIsNone(candidate["rejection_reason"])
+        self.assertTrue(accepted["accepted_by_verifier"])
+        self.assertEqual(
+            accepted["acceptance_basis"],
+            "first_party_linked_technical_documentation",
+        )
+        self.assertFalse(accepted["diagnostic_provenance_match"])
+        self.assertFalse(accepted["diagnostic_identity_match"])
+        # Preserve the independent diagnostic finding; do not disguise it.
+        self.assertEqual(
+            accepted["documentation_rejection_reason"],
+            "documentation_application_identity_mismatch",
+        )
 
     async def test_focused_search_failure_is_isolated_and_reported_without_urls(self):
         class PartiallyFailingSearcher(Searcher):
