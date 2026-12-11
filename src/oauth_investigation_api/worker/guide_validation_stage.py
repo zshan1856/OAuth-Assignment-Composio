@@ -180,13 +180,19 @@ def validate_guide_semantics(
             or sorted(actual["supporting_claim_keys"]) != expected_claim_keys
         ):
             raise GuideValidationError("guide_source_record_mismatch")
-        if not expected_claim_keys:
+        # Stage 3 sources document Composio's managed-auth directory response,
+        # not the provider's OAuth requirements. They are represented by the
+        # managed_auth section and intentionally do not receive Stage 4
+        # provider-documentation claims. B5 applies to Stage 2 documentation
+        # sources, which may otherwise be presented as support for provider
+        # setup instructions.
+        if expected.stage_name == "documentation_discovery" and not expected_claim_keys:
             _add_finding(
                 findings,
                 "source_without_validated_claim_support",
                 "high",
                 "sources/" + key,
-                "This discovered source has no validated evidence claim; it cannot be presented as supporting the OAuth guide.",
+                "This discovered provider-documentation source has no validated evidence claim; it cannot be presented as supporting the OAuth guide.",
             )
     for key, expected in expected_claims.items():
         actual = claim_by_key[key]
