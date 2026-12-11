@@ -465,6 +465,7 @@ def _candidate_diagnostics(
     fetch_records: list[dict[str, Any]],
     verified_domain: str | None = None,
     verified_documentation_url: str | None = None,
+    verifier_acceptance_basis: str | None = None,
 ) -> list[dict[str, Any]]:
     """Summarize attempts and identify the exact documentation page accepted by the verifier."""
     accepted_fingerprint = (
@@ -509,7 +510,16 @@ def _candidate_diagnostics(
             item["accepted_for_identity"] = item is accepted_doc
             item["accepted_by_verifier"] = item is accepted_doc
             if item is accepted_doc:
-                item["acceptance_basis"] = "exact_documentation_url_selected_by_deterministic_verifier"
+                item["acceptance_basis"] = (
+                    verifier_acceptance_basis
+                    or "exact_documentation_url_selected_by_deterministic_verifier"
+                )
+                item["diagnostic_provenance_match"] = (
+                    item.get("first_party_link_verified") is True
+                )
+                item["diagnostic_identity_match"] = (
+                    item.get("documentation_identity_match") is True
+                )
 
         diagnostics.append({
             "candidate_domain": host,
@@ -662,11 +672,21 @@ async def run_identity_smoke(
     identity = await verifier({"submitted_input": application_name.strip()})
     verified_domain = urlsplit(identity.website_url).hostname if identity else None
     verified_docs_host = urlsplit(identity.developer_url).hostname if identity else None
+    documentation_evidence = next((
+        item for item in (identity.evidence if identity else ())
+        if item.get("evidence_type") == "official_developer_documentation"
+    ), None)
+    verifier_acceptance_basis = (
+        documentation_evidence.get("relationship")
+        if documentation_evidence else None
+    )
+    result["documentation_acceptance_basis"] = verifier_acceptance_basis
     result["candidate_diagnostics"] = _candidate_diagnostics(
         candidate_urls,
         diagnostic_fetcher.records,
         verified_domain,
         identity.developer_url if identity else None,
+        verifier_acceptance_basis,
     )
     if identity is None:
         result["resolution_reason"] = "no_unique_official_identity_passed_checks"
