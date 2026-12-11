@@ -814,7 +814,7 @@ class ExplicitHomepageCandidateTests(unittest.IsolatedAsyncioTestCase):
         })
 
         self.assertIsNotNone(identity)
-        self.assertEqual(identity.canonical_domain, "verified-app.example")
+        self.assertEqual(identity.website_url, "https://verified-app.example/")
         self.assertEqual(fetcher.urls[0], "https://verified-app.example/")
         self.assertEqual(searcher.queries, ["Verified App", "Verified App", "Verified App"])
 
