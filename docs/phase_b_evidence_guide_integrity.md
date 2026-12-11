@@ -1,6 +1,6 @@
 # Phase B — Evidence & Guide Integrity
 
-Status: implementation complete; automated validation passed on `phase-b-evidence-guide-integrity`. Pull request #77 remains draft and unmerged pending final review.
+Status: implementation complete; automated validation passed on `phase-b-evidence-guide-integrity`. Pull request #77 remains open and unmerged pending final review.
 
 Base commit: `640a6596116b19f705f6c1dc8d01a2e30f01f7bf`.
 
@@ -36,6 +36,6 @@ The earlier local test-collection limitation caused by the unavailable `psycopg=
 
 ## Operational status and remaining gates
 
-The Phase B changes remain in draft PR #77 and have not been merged or deployed. No production database writes, worker enablement, Guide publication, or historical Notion investigation reruns were performed as part of this phase.
+The Phase B changes remain in open PR #77 and have not been merged or deployed. No production database writes, worker enablement, Guide publication, or historical Notion investigation reruns were performed as part of this phase.
 
 Before merge, complete the final PR review and obtain explicit merge authorization. Deployment and production operations require their own explicit authorization.
