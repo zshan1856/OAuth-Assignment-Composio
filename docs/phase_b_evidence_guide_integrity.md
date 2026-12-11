@@ -1,6 +1,6 @@
 # Phase B — Evidence & Guide Integrity
 
-Status: implementation in progress on `phase-b-evidence-guide-integrity`.
+Status: implementation complete; automated validation passed on `phase-b-evidence-guide-integrity`. Pull request #77 remains draft and unmerged pending final review.
 
 Base commit: `640a6596116b19f705f6c1dc8d01a2e30f01f7bf`.
 
@@ -18,10 +18,24 @@ It does not change database schema, migrations, Guide JSON v1.0, the nine-stage 
 - B4: Stage 7 adds a deterministic pre-assembly check that material OAuth instructions and blockers cite valid claims from the trusted snapshot. Unsupported material assertions fail composition rather than being emitted as a completed draft.
 - B5: Stage 8 emits a high-severity finding when a Stage 2 provider-documentation source has no validated evidence-claim support. Stage 3 Composio managed-auth directory sources remain in the reconciled source set but are evaluated through the managed-auth mapping, not provider-documentation claims; they are not silently dropped.
 - B6: Regression tests are added for rejection categories, atomic claims, long-page excerpt sampling, unsupported composer flows/blockers, and unsupported source records.
-- B7: Pending targeted tests, full Python suite, PostgreSQL 17 CI, review, and PR preparation.
+- B7: PostgreSQL 17 CI validation passed; final PR review and readiness transition remain separate from implementation validation.
 
 ## Validation status
 
-Python syntax compilation has passed for the modified source and test files.
+GitHub Actions Run #771 completed successfully against commit `98c7fe2e1e618ddd55ccbf825f051a314b53a9a1`.
 
-The local runtime cannot currently collect the Python tests because `psycopg==3.3.9` is absent. Installing project dependencies is blocked because this environment cannot resolve the package index. This is an environment limitation, not a test pass or a project test failure. Full validation remains pending.
+- Python contract and idempotency suite: 568 tests passed; 5 skipped; no failures.
+- PostgreSQL 17.11 migration, schema/security, runtime smoke, and integration validation passed.
+- API and worker Docker builds passed.
+- Worker idle startup/shutdown, concurrent worker/API checks, RLS and cross-workspace capability tests, and rollback assertions passed.
+- The Stage 8 synthetic pipeline regression and both provider-documentation/Composio managed-auth source-support regression tests passed.
+
+Run: https://github.com/zshan1856/OAuth-Assignment-Composio/actions/runs/48870037268
+
+The earlier local test-collection limitation caused by the unavailable `psycopg==3.3.9` package is superseded for CI validation by the successful PostgreSQL 17 workflow above; it was not represented as a local test pass.
+
+## Operational status and remaining gates
+
+The Phase B changes remain in draft PR #77 and have not been merged or deployed. No production database writes, worker enablement, Guide publication, or historical Notion investigation reruns were performed as part of this phase.
+
+Before merge, complete the final PR review and obtain explicit merge authorization. Deployment and production operations require their own explicit authorization.
