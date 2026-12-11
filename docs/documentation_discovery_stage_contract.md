@@ -29,7 +29,7 @@ Current bounds:
 - Existing 60-second maximum shared fetch budget.
 - Existing 15-second per-request timeout, 10 MiB response limit and redirect limit enforced by the transport.
 - HTML parsing is limited to the first 2 MiB of a response.
-- Stored visible-text excerpt is limited to 4,000 characters per page.
+- Stored visible-text excerpt is limited to 4,000 characters per page. When a page exceeds that limit, the excerpt selector prioritizes OAuth setup, provider configuration, application registration and approval/verification sentences across the parsed page, then fills remaining capacity with earlier context. Selected text is restored to original page order.
 
 Only HTTPS links whose hostname exactly matches the verified developer-documentation hostname are followed. The transport enforces the same-host allowlist before following each redirect, so an off-host destination is rejected before any request is made to it. Relative links are resolved against the final response URL after same-host redirects. Off-host links, non-HTTPS links, user-info URLs and unsafe URL schemes are excluded. This conservative rule avoids treating an unverified third-party link as an official source. A separately hosted source can be supported later only if its official relationship is established by an approved evidence path.
 

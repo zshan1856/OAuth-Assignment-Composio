@@ -180,6 +180,20 @@ def validate_guide_semantics(
             or sorted(actual["supporting_claim_keys"]) != expected_claim_keys
         ):
             raise GuideValidationError("guide_source_record_mismatch")
+        # Stage 3 sources document Composio's managed-auth directory response,
+        # not the provider's OAuth requirements. They are represented by the
+        # managed_auth section and intentionally do not receive Stage 4
+        # provider-documentation claims. B5 applies to Stage 2 documentation
+        # sources, which may otherwise be presented as support for provider
+        # setup instructions.
+        if expected.stage_name == "documentation_discovery" and not expected_claim_keys:
+            _add_finding(
+                findings,
+                "source_without_validated_claim_support",
+                "high",
+                "sources/" + key,
+                "This discovered provider-documentation source has no validated evidence claim; it cannot be presented as supporting the OAuth guide.",
+            )
     for key, expected in expected_claims.items():
         actual = claim_by_key[key]
         expected_sources_for_claim = sorted(str(ref.source_id) for ref in expected.source_refs)
@@ -318,11 +332,10 @@ def validate_guide_semantics(
         [item for item in oauth["credentials_required"] if item["required"]],
         "oauth_configuration/credentials_required", "high", "unsupported_required_credential",
     )
-    if guide["approval"]["status"] != "unknown":
-        require_claim_support(
-            guide["approval"]["requirements"],
-            "approval/requirements", "high", "unsupported_approval_requirement",
-        )
+    require_claim_support(
+        guide["approval"]["requirements"],
+        "approval/requirements", "high", "unsupported_approval_requirement",
+    )
     for index, step in enumerate(guide["setup_steps"]):
         if step["action_type"] in {
             "oauth_configuration", "redirect_uri_configuration",

@@ -36,9 +36,9 @@ Inaccessible, failed, partially retrieved, non-official or excerpt-less records 
 
 ### Stored excerpt limitation
 
-Documentation Discovery currently stores at most 4,000 characters of visible text from the beginning of each page. Evidence Extraction consumes that persisted excerpt; it does not re-fetch the page or expand the Stage 2 discovery boundary.
+Documentation Discovery stores at most 4,000 characters of visible text per page. If a page exceeds the limit, Stage 2 selects relevant OAuth setup, provider configuration, application registration and approval/verification sentences across the parsed page, then restores selected sentences to source order. Evidence Extraction consumes only that persisted excerpt; it does not re-fetch the page or expand the Stage 2 discovery boundary.
 
-An excerpt whose stored length reaches 4,000 characters is marked excerpt_truncated=true. The stage discloses that content after the stored excerpt may not have been examined. Absence from an excerpt is never treated as proof that a provider does not require a setting.
+Stage 2 records excerpt_truncated=true when the parsed page text exceeds the storage limit, even when sentence selection leaves unused capacity. Evidence Extraction preserves that truncation flag. The stage discloses that content outside the selected excerpt may not have been examined. Absence from an excerpt is never treated as proof that a provider does not require a setting.
 
 ## 3. Structured AI output and deterministic validation
 
@@ -55,9 +55,10 @@ Every accepted claim must:
 - For a `verified` claim, its claim text must equal (apart from whitespace normalization) at least one cited `direct` quotation. The validator deliberately requires exact extractive equality rather than accepting paraphrases or a short substring that could omit a negation or qualification.
 - For a `conflicting` claim, its claim text must equal (apart from whitespace normalization) each cited contradiction quotation. The conflict group must still satisfy the multi-claim and distinct-source rules below.
 - Use a valid evidence status, evidence level, confidence and verification combination.
+- Express one atomic provider requirement or fact per claim; independent requirements must be separate claims. Multi-sentence claims are rejected deterministically.
 - Avoid duplicate claim keys unless they represent claims in the same validated contradiction group.
 
-The application rejects claims with unknown source IDs, inaccessible sources, quotations not found in the source excerpt, verified/conflicting claim text that is not exactly equal to its supporting quotation, invalid field combinations or malformed conflict groups. Rejected claims are not persisted; the output includes a limitation noting that deterministic validation excluded them. Inferred claims remain explicitly labelled as inference and are never promoted to verified by quotation presence alone.
+The application rejects claims with unknown source IDs, inaccessible sources, quotations not found in the source excerpt, verified/conflicting claim text that is not exactly equal to its supporting quotation, non-atomic multi-sentence claims, invalid field combinations or malformed conflict groups. Rejected claims are not persisted; the existing Stage 4 output includes a `rejected_claims` diagnostic array with the proposed claim index, safe claim key when valid, and deterministic rejection category, plus a summary limitation. Inferred claims remain explicitly labelled as inference and are never promoted to verified by quotation presence alone.
 
 ### Evidence status mapping
 

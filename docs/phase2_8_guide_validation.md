@@ -12,7 +12,7 @@ Validate the unpublished Stage 7 guide draft deterministically against the froze
 - The Stage 7 output must be completed and use `guide_composition.output.v1`.
 - The Stage 7 input snapshot fingerprint is recomputed from the current lease-fenced Stage 1–6 snapshot. A changed snapshot blocks validation.
 - The guide's `metadata.investigation_run_id`, source count, claim count and guide version are checked against the current run and guide content.
-- Source keys, URLs, domains, authority, supporting claim keys and claim provenance are reconciled with persisted normalized records.
+- Source keys, URLs, domains, authority, supporting claim keys and claim provenance are reconciled with persisted normalized records. A Stage 2 provider-documentation source with no validated evidence claim receives a high-severity `source_without_validated_claim_support` finding and prevents a valid publication outcome. Stage 3 Composio managed-auth directory sources remain in the reconciled source set but are evaluated through the managed-auth mapping, not provider-documentation claims.
 - Claim source keys, evidence level, confidence, verification state and claim-to-test references must match the persisted records.
 - Every claim-key reference throughout the guide must resolve.
 - Executed test references must resolve to persisted test rows; planned/running tests cannot be represented as executed or passed. The guide test summary must reconcile with all persisted test rows.

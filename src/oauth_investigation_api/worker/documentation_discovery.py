@@ -88,6 +88,7 @@ class _Page:
     title: str
     canonical_url: str | None
     body_text: str
+    body_truncated: bool
     links: tuple[tuple[str, str], ...]
 
 
@@ -164,14 +165,88 @@ class _DocumentationParser(HTMLParser):
             self._anchor_text.append(data)
 
     def result(self) -> _Page:
+        full_text = " ".join(" ".join(self.body_parts).split())
         return _Page(
             title=" ".join(" ".join(self.title_parts).split())[:300],
             canonical_url=self.canonical_url,
-            body_text=" ".join(" ".join(self.body_parts).split())[:MAX_EXCERPT_CHARS],
+            body_text=_select_bounded_excerpt(full_text),
+            body_truncated=len(full_text) > MAX_EXCERPT_CHARS,
             # Bound parser memory while filtering relevance before the 24-link
             # selection limit, so navigation links do not crowd out OAuth links.
             links=tuple(self.links[:MAX_PARSED_ANCHORS]),
         )
+
+
+
+
+def _select_bounded_excerpt(body_text: str) -> str:
+    """Select a bounded excerpt that samples relevant requirements across a page.
+
+    The source record still stores at most MAX_EXCERPT_CHARS. When the page is
+    longer, OAuth/configuration/registration/approval sentences are preferred
+    over an unconditional prefix-only slice. Selected sentences retain source
+    order so quotations remain traceable to the original page text.
+    """
+    normalized = " ".join(body_text.split())
+    if len(normalized) <= MAX_EXCERPT_CHARS:
+        return normalized
+
+    segments = [
+        match.group(0).strip()
+        for match in re.finditer(r"[^.!?]+(?:[.!?]+|$)", normalized)
+        if match.group(0).strip()
+    ]
+    if not segments:
+        return normalized[:MAX_EXCERPT_CHARS]
+
+    category_weights = {
+        "oauth_setup": 6,
+        "provider_configuration": 6,
+        "application_registration": 5,
+        "approval_and_verification": 4,
+        "api_reference": 2,
+        "developer_overview": 1,
+    }
+    scored: list[tuple[int, int, str]] = []
+    for index, segment in enumerate(segments):
+        score = sum(
+            weight for category, pattern in _CATEGORY_RULES
+            if pattern.search(segment)
+            for weight in [category_weights[category]]
+        )
+        if re.search(
+            r"\b(?:must|required|shall|only|cannot|should not|is required)\b",
+            segment,
+            re.IGNORECASE,
+        ):
+            score += 2
+        scored.append((score, index, segment))
+
+    relevant = [item for item in scored if item[0] > 0]
+    if not relevant:
+        return normalized[:MAX_EXCERPT_CHARS]
+
+    selected: dict[int, str] = {}
+    used = 0
+    # Rank by relevance, then original order for deterministic tie-breaking.
+    for _score, index, segment in sorted(relevant, key=lambda item: (-item[0], item[1])):
+        cost = len(segment) + (1 if selected else 0)
+        if used + cost <= MAX_EXCERPT_CHARS:
+            selected[index] = segment
+            used += cost
+
+    # Fill remaining capacity with the earliest context sentences.
+    for index, segment in enumerate(segments):
+        if index in selected:
+            continue
+        cost = len(segment) + (1 if selected else 0)
+        if used + cost <= MAX_EXCERPT_CHARS:
+            selected[index] = segment
+            used += cost
+
+    if not selected:
+        return normalized[:MAX_EXCERPT_CHARS]
+    return " ".join(selected[index] for index in sorted(selected))
 
 
 def _parse_documentation(body: bytes) -> _Page | None:
@@ -667,6 +742,7 @@ class DocumentationDiscoveryStage:
                     "content_type": item.content_type,
                     "retrieved_at": item.retrieved_at,
                     "content_hash": item.content_hash,
+                    "excerpt_truncated": bool(item.page and item.page.body_truncated),
                     "discovery_method": item.discovery_method,
                 }
                 for item in sources
@@ -845,6 +921,8 @@ class DocumentationDiscoveryStage:
                     "document_category": source.category,
                     "relevance": source.relevance,
                     "content_type": source.content_type,
+                    "excerpt_truncated": bool(source.page and source.page.body_truncated),
+                    "excerpt_strategy": "relevance_sampled" if source.page and source.page.body_truncated else "full_page_text",
                     "extraction_status": (
                         "completed" if source.retrieval_status == "retrieved"
                         else "partial" if source.retrieval_status == "partially_retrieved"

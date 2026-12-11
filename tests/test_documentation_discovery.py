@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from oauth_investigation_api.worker.documentation_discovery import (
     MAX_DISCOVERED_LINKS,
+    MAX_EXCERPT_CHARS,
     MAX_PARSED_ANCHORS,
     MAX_SOURCE_PAGES,
     DocumentationDiscoveryStage,
@@ -13,6 +14,7 @@ from oauth_investigation_api.worker.documentation_discovery import (
     _discover_links,
     _normalise_candidate_url,
     _parse_documentation,
+    _select_bounded_excerpt,
     remap_discovery_source_ids,
 )
 from oauth_investigation_api.worker.lease import WorkerLease
@@ -78,6 +80,34 @@ class DocumentationDiscoveryParsingTests(unittest.TestCase):
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0].url, "https://developers.example.test/reference/v2/oauth/setup")
         self.assertEqual(links[0].category, "oauth_setup")
+
+    def test_parser_marks_truncated_page_even_when_selected_excerpt_is_shorter_than_limit(self):
+        intro = "This page describes the product interface and account dashboard. " * 100
+        body = (
+            "<html><body>"
+            + intro
+            + "The provider requires the authorization code flow."
+            + "</body></html>"
+        ).encode()
+        page = _parse_documentation(body)
+        self.assertIsNotNone(page)
+        self.assertTrue(page.body_truncated)
+        self.assertLess(len(page.body_text), MAX_EXCERPT_CHARS)
+        self.assertIn("authorization code flow", page.body_text)
+
+    def test_bounded_excerpt_samples_oauth_requirements_beyond_page_prefix(self):
+        intro = "This page describes the product interface and account dashboard in general terms. " * 100
+        body = (
+            intro
+            + "The provider requires the authorization code flow. "
+            + "Register the exact redirect URI in the developer console. "
+            + "The client secret must be kept confidential."
+        )
+        excerpt = _select_bounded_excerpt(body)
+        self.assertLessEqual(len(excerpt), MAX_EXCERPT_CHARS)
+        self.assertIn("authorization code flow", excerpt)
+        self.assertIn("redirect URI", excerpt)
+        self.assertIn("client secret", excerpt)
 
     def test_document_categories_are_deterministic(self):
         self.assertEqual(_category_for("https://docs.example/oauth/setup"), "oauth_setup")

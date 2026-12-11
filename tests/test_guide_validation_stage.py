@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from uuid import uuid4
 
 from oauth_investigation_api.worker.guide_composition import compose_guide
 from oauth_investigation_api.worker.guide_validation_stage import (
@@ -118,6 +119,107 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["validation_status"], "needs_review")
         self.assertEqual(result["findings"][0]["code"], "conflicting_evidence_claim")
+
+    async def test_source_without_validated_claim_support_requires_review(self):
+        extra = self.snapshot.sources[0].model_copy(update={
+            "id": uuid4(),
+            "source_url": "https://example.com/approval",
+            "canonical_url": "https://example.com/approval",
+            "title": "Approval guidance",
+            "content_hash": "b" * 64,
+            "content_excerpt": "Approval guidance is available for review.",
+            "metadata": {"document_category": "approval_and_verification"},
+        })
+        updated_stages = []
+        for stage in self.snapshot.stages:
+            if stage.stage_name == "documentation_discovery":
+                output = dict(stage.output_json)
+                output["sources"] = [
+                    *output["sources"],
+                    {
+                        "source_id": str(extra.id),
+                        "url": extra.source_url,
+                        "canonical_url": extra.canonical_url,
+                        "title": extra.title,
+                        "authority": "official",
+                        "retrieval_status": "retrieved",
+                        "content_hash": extra.content_hash,
+                    },
+                ]
+                updated_stages.append(stage.model_copy(update={"output_json": output}))
+            else:
+                updated_stages.append(stage)
+        expanded_snapshot = self.snapshot.model_copy(update={
+            "sources": [*self.snapshot.sources, extra],
+            "stages": updated_stages,
+        })
+
+        async def composer(_context, _schema):
+            return draft()
+
+        stage7 = await compose_guide(expanded_snapshot, composer)
+        result = validate_guide_semantics(
+            stage7["guide_json"],
+            expected_run_id=expanded_snapshot.run_id,
+            snapshot=expanded_snapshot,
+        )
+        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertTrue(any(
+            finding["code"] == "source_without_validated_claim_support"
+            for finding in result["findings"]
+        ))
+
+    async def test_managed_auth_lookup_source_is_not_treated_as_provider_documentation(self):
+        managed_stage = next(
+            item for item in self.snapshot.stages
+            if item.stage_name == "managed_oauth_lookup"
+        )
+        managed_source = self.snapshot.sources[0].model_copy(update={
+            "id": uuid4(),
+            "stage_run_id": managed_stage.stage_run_id,
+            "stage_name": "managed_oauth_lookup",
+            "source_url": "https://managed-auth.example/directory/example-app",
+            "canonical_url": "https://managed-auth.example/directory/example-app",
+            "title": "Composio managed-auth directory record",
+            "content_hash": "c" * 64,
+            "content_excerpt": "Managed OAuth directory metadata.",
+            "metadata": {"document_category": "managed_auth_directory"},
+        })
+        updated_stages = []
+        for stage in self.snapshot.stages:
+            if stage.stage_name == "managed_oauth_lookup":
+                output = dict(stage.output_json)
+                output["sources"] = [{
+                    "source_id": str(managed_source.id),
+                    "url": managed_source.source_url,
+                    "title": managed_source.title,
+                    "authority": managed_source.source_authority,
+                    "retrieval_status": managed_source.retrieval_status,
+                    "content_hash": managed_source.content_hash,
+                }]
+                updated_stages.append(stage.model_copy(update={"output_json": output}))
+            else:
+                updated_stages.append(stage)
+        expanded_snapshot = self.snapshot.model_copy(update={
+            "sources": [*self.snapshot.sources, managed_source],
+            "stages": updated_stages,
+        })
+
+        async def composer(_context, _schema):
+            return draft()
+
+        stage7 = await compose_guide(expanded_snapshot, composer)
+        result = validate_guide_semantics(
+            stage7["guide_json"],
+            expected_run_id=expanded_snapshot.run_id,
+            snapshot=expanded_snapshot,
+        )
+        self.assertEqual(result["validation_status"], "valid")
+        self.assertFalse(any(
+            finding["code"] == "source_without_validated_claim_support"
+            and finding["path"] == "sources/" + str(managed_source.id)
+            for finding in result["findings"]
+        ))
 
     def test_unsupported_redirect_rule_requires_review(self):
         guide = dict(self.stage7["guide_json"])
