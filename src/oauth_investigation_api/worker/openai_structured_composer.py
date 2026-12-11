@@ -54,6 +54,11 @@ def _strict_schema_node(node: Any) -> Any:
 
     result: dict[str, Any] = {}
     for key, value in node.items():
+        if key == "description" and "$ref" in node:
+            # OpenAI Structured Outputs rejects these sibling annotations on
+            # reference nodes. Keep them in the canonical schema; omit them
+            # only from this provider-specific transport projection.
+            continue
         if key == "format" and value not in _SUPPORTED_OPENAI_FORMATS:
             if value == "uri":
                 # Structured Outputs does not support JSON Schema's "uri"
