@@ -153,7 +153,38 @@ class OpenAIStructuredComposerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OpenAIStructuredGenerationError) as caught:
             await composer({"context": "safe"}, guide_composer_json_schema())
         self.assertEqual(caught.exception.code, "provider_rate_limited")
+        self.assertEqual(caught.exception.http_status, 429)
+        self.assertEqual(caught.exception.details, {"model": "test-model"})
         self.assertNotIn("secret-bearing", str(caught.exception))
+        self.assertNotIn("secret-bearing", str(caught.exception.details))
+
+    async def test_provider_rejection_captures_only_allowlisted_error_metadata(self):
+        async def request(*args):
+            return 400, {
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": "unsupported_value",
+                    "param": "text.format.schema",
+                    "message": "sensitive provider response text",
+                }
+            }
+
+        composer = OpenAIStructuredComposer(
+            api_key="test-secret", model="test-model", request=request
+        )
+        with self.assertRaises(OpenAIStructuredGenerationError) as caught:
+            await composer({"context": "safe"}, guide_composer_json_schema())
+
+        self.assertEqual(caught.exception.code, "provider_request_rejected")
+        self.assertEqual(caught.exception.http_status, 400)
+        self.assertEqual(caught.exception.details, {
+            "model": "test-model",
+            "provider_error_type": "invalid_request_error",
+            "provider_error_code": "unsupported_value",
+            "provider_error_param": "text.format.schema",
+        })
+        self.assertNotIn("sensitive", str(caught.exception.details))
+        self.assertNotIn("sensitive", str(caught.exception))
 
     async def test_incomplete_response_is_rejected(self):
         async def request(*args):
