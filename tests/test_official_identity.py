@@ -792,5 +792,32 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(set(searcher.intents)), 3)
 
 
+
+
+class ExplicitHomepageCandidateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verifies_supplied_homepage_even_when_search_omits_it(self):
+        searcher = FakeSearcher([])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response(
+                "https://verified-app.example/", HOME
+            ),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        identity = await verifier({
+            "submitted_input": "Verified App",
+            "submitted_url": "https://unrelated-search.example/",
+            "verification_homepage_url": "https://verified-app.example/",
+        })
+
+        self.assertIsNotNone(identity)
+        self.assertEqual(identity.canonical_domain, "verified-app.example")
+        self.assertEqual(fetcher.urls[0], "https://verified-app.example/")
+        self.assertEqual(searcher.queries, ["Verified App", "Verified App", "Verified App"])
+
+
 if __name__ == "__main__":
     unittest.main()
