@@ -634,6 +634,21 @@ class OfficialIdentityVerifier:
         if not sources:
             return None
         candidate_urls = _candidate_home_urls(sources, expected_name=expected_name or search_name)
+        # The user's explicitly supplied official homepage is a candidate to
+        # verify, not proof. Seed it ahead of search discoveries so a search
+        # omission cannot silently discard the primary input.
+        supplied_homepage = context.get("verification_homepage_url")
+        if isinstance(supplied_homepage, str) and supplied_homepage.strip():
+            try:
+                supplied_classification = classify_application_input(supplied_homepage)
+                if supplied_classification.kind == "url" and supplied_classification.normalized_url:
+                    supplied_candidate = _candidate_home_urls(
+                        (SearchSource(supplied_classification.normalized_url, "User-supplied homepage candidate"),),
+                        expected_name=expected_name or search_name,
+                    )
+                    candidate_urls = list(dict.fromkeys([*supplied_candidate, *candidate_urls]))
+            except (TypeError, ValueError):
+                pass
         if not candidate_urls:
             return None
 
