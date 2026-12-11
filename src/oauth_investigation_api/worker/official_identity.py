@@ -631,8 +631,6 @@ class OfficialIdentityVerifier:
             if len(discovered) >= MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES:
                 break
         sources = tuple(discovered)
-        if not sources:
-            return None
         candidate_urls = _candidate_home_urls(sources, expected_name=expected_name or search_name)
         # The user's explicitly supplied official homepage is a candidate to
         # verify, not proof. Seed it ahead of search discoveries so a search
