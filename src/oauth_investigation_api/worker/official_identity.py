@@ -107,9 +107,19 @@ class SearchSource:
 
 
 @dataclass(frozen=True)
+class FirstPartyDocumentationLink:
+    """A documentation URL published by a successfully verified homepage."""
+
+    url: str
+    source_url: str
+    anchor_text: str
+
+
+@dataclass(frozen=True)
 class _PageMetadata:
     title: str
     site_name: str | None
+    site_name_source: str | None
     application_name: str | None
     description: str | None
     canonical_url: str | None
@@ -210,11 +220,8 @@ class _MetadataParser(HTMLParser):
             names.extend(_jsonld_product_names(value))
 
         title = " ".join(" ".join(self.title_parts).split())
-        site_name = (
-            self.meta.get("og:site_name")
-            or self.meta.get("application-name")
-            or self.meta.get("twitter:site")
-        )
+        site_name_source = next((key for key in ("og:site_name", "application-name", "twitter:site") if self.meta.get(key)), None)
+        site_name = self.meta.get(site_name_source) if site_name_source else None
         application_name = self.meta.get("application-name")
         description = self.meta.get("description") or self.meta.get("og:description")
         links = []
@@ -225,6 +232,7 @@ class _MetadataParser(HTMLParser):
         return _PageMetadata(
             title=title[:300],
             site_name=site_name[:200] if site_name else None,
+            site_name_source=site_name_source,
             application_name=application_name[:200] if application_name else None,
             description=description[:500] if description else None,
             canonical_url=self.canonical_url,
@@ -659,14 +667,19 @@ class OfficialIdentityVerifier:
             canonical_name, canonical_domain, website_url = identity
 
             documentation_hint_hosts = _documentation_hint_hosts(sources)
-            docs_urls = _developer_urls(
+            docs_links = _developer_urls(
                 homepage.final_url,
                 page,
                 canonical_domain,
                 preferred_hosts=documentation_hint_hosts,
             )
             verified_docs = None
-            for docs_url in docs_urls:
+            verified_docs_relationship = "independent_documentation_identity"
+            for docs_link in docs_links:
+                docs_url = docs_link.url
+                first_party_link_verified = _first_party_documentation_link_verified(
+                    docs_link, docs_url, canonical_domain
+                )
                 try:
                     docs = await self.fetcher(docs_url, budget=budget)
                 except (WorkerFetchError, ValueError, OSError):
@@ -691,7 +704,8 @@ class OfficialIdentityVerifier:
                     if _is_developer_portal(docs_page) else ()
                 )
                 if _is_developer_portal(docs_page):
-                    for nested_url in candidates:
+                    for nested_link in candidates:
+                        nested_url = nested_link.url
                         try:
                             nested = await self.fetcher(nested_url, budget=budget)
                         except (WorkerFetchError, ValueError, OSError):
@@ -717,6 +731,7 @@ class OfficialIdentityVerifier:
                             and _is_developer_documentation(nested_page, nested.final_url)
                         ):
                             verified_docs = (nested, nested_page)
+                            verified_docs_relationship = "independent_documentation_identity"
                             break
                 elif (
                     _docs_canonical_is_safe(
@@ -724,10 +739,20 @@ class OfficialIdentityVerifier:
                         docs.final_url,
                         urlsplit(docs.final_url).hostname or "",
                     )
-                    and _developer_page_matches(docs_page, canonical_name)
+                    and (
+                        _developer_page_matches(docs_page, canonical_name)
+                        or (
+                            first_party_link_verified
+                            and not _developer_page_has_conflicting_identity(
+                                docs_page, canonical_name
+                            )
+                        )
+                    )
                     and _is_developer_documentation(docs_page, docs.final_url)
                 ):
                     verified_docs = (docs, docs_page)
+                    if not _developer_page_matches(docs_page, canonical_name):
+                        verified_docs_relationship = "first_party_link"
 
                 if verified_docs is not None:
                     break
@@ -742,6 +767,7 @@ class OfficialIdentityVerifier:
                 homepage_page=page,
                 docs=docs,
                 docs_page=docs_page,
+                documentation_relationship=verified_docs_relationship,
             )
             verified[canonical_domain] = VerifiedApplicationIdentity(
                 canonical_name=canonical_name,
@@ -822,6 +848,67 @@ def _is_html_success(result: Any) -> bool:
     return isinstance(content_type, str) and "text/html" in content_type.casefold()
 
 
+def _homepage_product_match_diagnostics(
+    page: _PageMetadata,
+    *,
+    canonical_name: str,
+    expected_name: str,
+) -> dict[str, Any]:
+    """Explain deterministic product/brand matching without exposing page text."""
+    normalized_brand = _normalize_name(canonical_name)
+    normalized_expected = _normalize_name(expected_name)
+    exact_brand_match = normalized_brand == normalized_expected
+    brand_name_is_specific = len(normalized_brand) >= 3
+    if page.site_name and _normalize_name(page.site_name) == normalized_brand:
+        brand_source = page.site_name_source or "site_name"
+    elif page.application_name and _normalize_name(page.application_name) == normalized_brand:
+        brand_source = "application-name"
+    elif any(_normalize_name(name) == normalized_brand for name in page.jsonld_names):
+        brand_source = "jsonld"
+    else:
+        brand_source = "unknown"
+    brand_matches_submitted_name = _contains_brand_name(canonical_name, expected_name)
+    title_match = _contains_name(page.title, expected_name)
+    description_match = bool(
+        page.description and _contains_name(page.description, expected_name)
+    )
+    headings_match = any(
+        _contains_name(heading, expected_name) for heading in page.headings
+    )
+    parent_brand_match = (
+        not exact_brand_match
+        and brand_name_is_specific
+        and brand_matches_submitted_name
+        and (title_match or description_match or headings_match)
+    )
+    return {
+        "declared_brand_name_normalized": normalized_brand[:200],
+        "declared_brand_source": brand_source,
+        "brand_name_is_specific": brand_name_is_specific,
+        "brand_matches_submitted_name": brand_matches_submitted_name,
+        "brand_name_match_reason": (
+            "brand_name_matches_submitted_name" if brand_matches_submitted_name
+            else "declared_brand_not_contained_in_submitted_name"
+        ),
+        "exact_brand_name_match": exact_brand_match,
+        "product_phrase_in_title": title_match,
+        "product_phrase_in_description": description_match,
+        "product_phrase_in_headings": headings_match,
+        "product_phrase_match_reason": (
+            "product_phrase_found_in_high_signal_field"
+            if (title_match or description_match or headings_match)
+            else "product_phrase_missing_from_title_description_and_headings"
+        ),
+        "parent_brand_product_signal_match": parent_brand_match,
+        "product_identity_match": exact_brand_match or parent_brand_match,
+        "product_identity_match_mode": (
+            "exact_brand_match" if exact_brand_match
+            else "parent_brand_with_product_signal" if parent_brand_match
+            else "no_match"
+        ),
+    }
+
+
 def _homepage_matches_expected_product(
     page: _PageMetadata,
     *,
@@ -831,22 +918,16 @@ def _homepage_matches_expected_product(
     """Support a product label beneath its verified brand without fuzzy matching.
 
     The declared brand must be an exact token/phrase inside the submitted product
-    name, and the complete submitted product name must appear in high-signal
-    homepage identity fields (title, description, or headings). Body-only
-    mentions and unrelated corporate-parent names are not enough.
+    name, and the complete submitted product name must appear in a high-signal
+    homepage field (title, description, or headings). Exact brand matches retain
+    their existing behaviour. Body-only mentions and unrelated parent brands
+    remain insufficient.
     """
-    if _normalize_name(canonical_name) == _normalize_name(expected_name):
-        return True
-    if len(_normalize_name(canonical_name)) < 3:
-        return False
-    if not _contains_name(expected_name, canonical_name):
-        return False
-    product_signals = " ".join((
-        page.title,
-        page.description or "",
-        *page.headings,
-    ))
-    return _contains_name(product_signals, expected_name)
+    return _homepage_product_match_diagnostics(
+        page,
+        canonical_name=canonical_name,
+        expected_name=expected_name,
+    )["product_identity_match"]
 
 
 def _homepage_identity(
@@ -949,38 +1030,96 @@ def _developer_urls(
     canonical_domain: str,
     *,
     preferred_hosts: frozenset[str] = frozenset(),
-) -> tuple[str, ...]:
-    """Return documentation/portal links published by an already verified page.
+) -> tuple[FirstPartyDocumentationLink, ...]:
+    """Return documentation links with provenance from a verified homepage.
 
-    External hosts are allowed only when explicitly linked by that verified
-    first-party page. Shared-hosting and directory destinations remain blocked.
+    Search-derived hosts may reorder links but never add or authorize URLs.
+    Each returned item retains the exact publishing homepage and anchor text.
     """
-    found: list[str] = []
+    found: list[FirstPartyDocumentationLink] = []
     seen: set[str] = set()
-    for href, _text in page.developer_links:
+    for href, anchor_text in page.developer_links:
         try:
             target = classify_application_input(urljoin(homepage_url, href))
             if target.kind != "url" or not target.normalized_url:
                 continue
-            host = urlsplit(target.normalized_url).hostname or ""
-            host = normalize_dns_hostname(host)
-            if _is_shared_hosting_host(host):
-                continue
-            if target.normalized_url in seen:
+            host = normalize_dns_hostname(urlsplit(target.normalized_url).hostname or "")
+            if _is_shared_hosting_host(host) or target.normalized_url in seen:
                 continue
             seen.add(target.normalized_url)
-            found.append(target.normalized_url)
+            found.append(FirstPartyDocumentationLink(
+                url=target.normalized_url,
+                source_url=homepage_url,
+                anchor_text=anchor_text[:300],
+            ))
         except ValueError:
             continue
-    # Search-derived hosts only reorder first-party links. They never add URLs.
-    original_order = {url: index for index, url in enumerate(found)}
+    original_order = {item.url: index for index, item in enumerate(found)}
     found.sort(
-        key=lambda url: (
-            0 if normalize_dns_hostname(urlsplit(url).hostname or "") in preferred_hosts else 1,
-            original_order[url],
+        key=lambda item: (
+            0 if normalize_dns_hostname(urlsplit(item.url).hostname or "") in preferred_hosts else 1,
+            original_order[item.url],
         )
     )
     return tuple(found[:MAX_DEVELOPER_LINKS])
+
+
+def _first_party_documentation_link_diagnostics(
+    link: FirstPartyDocumentationLink,
+    requested_url: str,
+    canonical_domain: str,
+) -> dict[str, bool]:
+    """Explain exact homepage-link provenance using sanitised boolean checks."""
+    checks = {
+        "first_party_source_url_valid": False,
+        "first_party_source_domain_match": False,
+        "first_party_target_url_valid": False,
+        "first_party_requested_url_match": False,
+        "first_party_documentation_hint_match": False,
+    }
+    try:
+        source = classify_application_input(link.source_url)
+        target = classify_application_input(link.url)
+        requested = classify_application_input(requested_url)
+        if source.kind != "url" or not source.normalized_url:
+            return checks
+        if target.kind != "url" or not target.normalized_url:
+            return checks
+        if requested.kind != "url" or not requested.normalized_url:
+            return checks
+
+        checks["first_party_source_url_valid"] = True
+        source_host = normalize_dns_hostname(urlsplit(source.normalized_url).hostname or "")
+        checks["first_party_source_domain_match"] = _same_domain_or_subdomain(
+            source_host, canonical_domain
+        )
+        checks["first_party_target_url_valid"] = True
+        checks["first_party_requested_url_match"] = (
+            target.normalized_url == requested.normalized_url
+        )
+
+        # The hostname is meaningful provenance too: official docs commonly
+        # live on a developer/API subdomain while using generic anchor text.
+        target_parts = urlsplit(target.normalized_url)
+        hint = f"{target_parts.hostname or ''} {target_parts.path} {link.anchor_text}"
+        checks["first_party_documentation_hint_match"] = bool(
+            _DOC_HINT_PATTERN.search(hint.casefold())
+        )
+        return checks
+    except (TypeError, ValueError):
+        return checks
+
+
+def _first_party_documentation_link_verified(
+    link: FirstPartyDocumentationLink,
+    requested_url: str,
+    canonical_domain: str,
+) -> bool:
+    """Verify exact URL provenance from the already verified application homepage."""
+    checks = _first_party_documentation_link_diagnostics(
+        link, requested_url, canonical_domain
+    )
+    return all(checks.values())
 
 
 def _docs_redirect_is_safe(
@@ -1052,26 +1191,15 @@ def _is_developer_portal(page: _PageMetadata) -> bool:
     return bool(re.search(r"developer (?:hub|portal)", text))
 
 
-def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
-    """Require a documentation destination and concrete protocol/API material.
-
-    Product and marketing destinations are never documentation evidence, even
-    when their copy mentions APIs or integrations. Generic words such as
-    "API", "request", or "integration" are insufficient without a concrete
-    authentication, endpoint, token, scope, webhook, or HTTP example signal.
-    """
+def _developer_documentation_diagnostics(page: _PageMetadata, url: str) -> dict[str, bool]:
+    """Expose independent, sanitized documentation-context and technical checks."""
     parsed = urlsplit(url)
     path = parsed.path.casefold()
-    # Reject common product/marketing content paths before considering copy.
-    # This prevents pages such as /features/agentic-platform from qualifying
-    # merely because their marketing text mentions APIs or integrations.
-    if re.search(
+    marketing_path_rejected = bool(re.search(
         r"/(?:features?|products?|solutions?|pricing|customers?|case-studies|"
         r"blog|news|about)(?:/|$)",
         path,
-    ):
-        return False
-
+    ))
     structural = " ".join((
         path,
         page.title,
@@ -1082,19 +1210,27 @@ def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
     has_documentation_context = bool(re.search(
         r"developer|documentation|\bdocs?\b|\bapi\b|oauth|authentication|reference|sdk",
         structural,
-    ))
-    # Require at least one concrete technical artifact. A generic mention of
-    # "API" or "integration" is deliberately not sufficient.
+    )) and not marketing_path_rejected
     technical_artifacts = re.findall(
         r"oauth|authorization code|token endpoint|access token|refresh token|"
         r"redirect uri|redirect url|\bscope\b|client id|client secret|"
-        r"bearer token|webhook|api reference|"
+        r"bearer token|webhook|"
         r"\b(?:get|post|put|patch|delete)\s+/(?:[a-z0-9_{}.-]+/?)+|"
         r"authorization header|content-type: application/json|"
         r"curl\s+",
         content,
     )
-    return has_documentation_context and bool(technical_artifacts)
+    return {
+        "marketing_path_rejected": marketing_path_rejected,
+        "documentation_context_match": has_documentation_context,
+        "technical_content_match": bool(technical_artifacts),
+    }
+
+
+def _is_developer_documentation(page: _PageMetadata, url: str) -> bool:
+    """Require the same documentation-context and technical-content checks."""
+    checks = _developer_documentation_diagnostics(page, url)
+    return checks["documentation_context_match"] and checks["technical_content_match"]
 
 def _contains_name(candidate: str, expected: str) -> bool:
     candidate_normalized = _normalize_name(candidate)
@@ -1109,13 +1245,121 @@ def _contains_name(candidate: str, expected: str) -> bool:
     )
 
 
+def _contains_brand_name(candidate: str, expected: str) -> bool:
+    """Match exact brand tokens while ignoring the connective 'for'."""
+    ignored_connectives = {"for"}
+    candidate_tokens = [token for token in _normalize_name(candidate).split() if token not in ignored_connectives]
+    expected_tokens = [token for token in _normalize_name(expected).split() if token not in ignored_connectives]
+    if not candidate_tokens or len(candidate_tokens) > len(expected_tokens):
+        return False
+    width = len(candidate_tokens)
+    return any(expected_tokens[index:index + width] == candidate_tokens for index in range(len(expected_tokens) - width + 1))
+
+
+def _developer_page_identity_diagnostics(
+    page: _PageMetadata, canonical_name: str
+) -> dict[str, bool]:
+    """Break down documentation identity matching by sanitized metadata field."""
+    def matches(value: str | None) -> bool:
+        return bool(
+            isinstance(value, str)
+            and value.strip()
+            and _normalize_name(value) not in _GENERIC_NAMES
+            and _contains_brand_name(canonical_name, value)
+        )
+
+    title_present = bool(page.title.strip())
+    site_name_present = bool(page.site_name and page.site_name.strip())
+    application_name_present = bool(
+        page.application_name and page.application_name.strip()
+    )
+    jsonld_name_present = bool(page.jsonld_names)
+    return {
+        "title_present": title_present,
+        "title_identity_match": matches(page.title),
+        "site_name_present": site_name_present,
+        "site_name_identity_match": matches(page.site_name),
+        "application_name_present": application_name_present,
+        "application_name_identity_match": matches(page.application_name),
+        "jsonld_name_present": jsonld_name_present,
+        "jsonld_identity_match": any(matches(name) for name in page.jsonld_names),
+        "heading_present": bool(page.headings),
+        "heading_identity_match": any(matches(heading) for heading in page.headings),
+    }
+
+
 def _developer_page_matches(page: _PageMetadata, canonical_name: str) -> bool:
-    candidates = [page.title, page.site_name, page.application_name, *page.jsonld_names]
-    return any(
+    """Match the verified homepage brand within documentation identity metadata.
+
+    Reuse the exact, ordered token matcher from homepage product verification.
+    This permits connective-word variation (for example, "WhatsApp for
+    Business" versus "WhatsApp Business Platform") without fuzzy matching,
+    token reordering, or accepting unrelated product names.
+    """
+    metadata_candidates = [
+        page.title, page.site_name, page.application_name, *page.jsonld_names
+    ]
+    metadata_match = any(
         isinstance(candidate, str)
-        and _contains_name(candidate, canonical_name)
-        for candidate in candidates
+        and _contains_brand_name(canonical_name, candidate)
+        for candidate in metadata_candidates
         if candidate and _normalize_name(candidate) not in _GENERIC_NAMES
+    )
+    # Some first-party docs portals identify the product in their visible
+    # page headings while exposing only generic portal metadata. Restrict this
+    # fallback to parsed h1-h3 headings; body-only mentions remain insufficient.
+    heading_match = any(
+        _contains_brand_name(canonical_name, heading)
+        for heading in page.headings
+        if heading and _normalize_name(heading) not in _GENERIC_NAMES
+    )
+    return metadata_match or heading_match
+
+
+def _developer_page_has_conflicting_identity(
+    page: _PageMetadata, canonical_name: str
+) -> bool:
+    """Reject explicit, contradictory product identity on linked documentation.
+
+    A first-party homepage link can establish the relationship for generic
+    vendor portals, but it must not override an explicit application identity
+    declaration for a different product.
+    """
+    def is_match(value: str | None) -> bool:
+        return bool(
+            isinstance(value, str)
+            and value.strip()
+            and _contains_brand_name(canonical_name, value)
+        )
+
+    # Structured application identity is an explicit declaration, not generic
+    # portal branding. A mismatch here must fail closed.
+    if page.application_name and not is_match(page.application_name):
+        return True
+    if any(not is_match(name) for name in page.jsonld_names):
+        return True
+
+    # Also reject a consistent different product label in both title and
+    # site-name metadata, while allowing generic titles and vendor portal names.
+    def product_label(value: str | None) -> str:
+        if not isinstance(value, str):
+            return ""
+        descriptors = {
+            "developer", "developers", "documentation", "docs", "doc",
+            "api", "reference", "guide", "portal", "oauth", "authentication",
+        }
+        return " ".join(
+            token for token in _normalize_name(value).split()
+            if token not in descriptors
+        )
+
+    title_label = product_label(page.title)
+    site_label = product_label(page.site_name)
+    return bool(
+        title_label
+        and site_label
+        and title_label == site_label
+        and not _contains_brand_name(canonical_name, title_label)
     )
 
 
@@ -1127,6 +1371,7 @@ def _evidence_records(
     homepage_page: _PageMetadata,
     docs: Any,
     docs_page: _PageMetadata,
+    documentation_relationship: str = "independent_documentation_identity",
 ) -> list[dict[str, Any]]:
     retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     return [
@@ -1174,12 +1419,22 @@ def _evidence_records(
             "verification_status": "verified",
             "supports": "canonical_domain",
             "observed_value": canonical_domain,
-            "relationship": "officially_linked_developer_documentation",
+            "relationship": (
+                "first_party_linked_technical_documentation"
+                if documentation_relationship == "first_party_link"
+                else "officially_linked_developer_documentation"
+            ),
             "retrieved_at": retrieved_at,
             "content_hash": sha256(docs.body).hexdigest(),
             "notes": (
                 "This technical developer/API page was linked directly from the fetched, verified "
-                "application homepage and independently identifies the same application."
+                "application homepage. Its documentation context and technical content were "
+                "independently verified; product identity was established by the first-party link."
+                if documentation_relationship == "first_party_link"
+                else (
+                    "This technical developer/API page was linked directly from the fetched, verified "
+                    "application homepage and independently identifies the same application."
+                )
             ),
         },
     ]
