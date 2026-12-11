@@ -265,5 +265,38 @@ class OpenAIStructuredComposerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.code, "provider_output_invalid")
 
 
+    def test_ref_sibling_descriptions_are_omitted_only_from_provider_projection(self):
+        source_schema = guide_composer_json_schema()
+        strict_schema = build_openai_strict_schema(source_schema)
+
+        expected_descriptions = {
+            "overview": "Composer-authored overview section",
+            "estimates": "Composer-authored estimates section",
+            "oauth_configuration": "Composer-authored oauth_configuration section",
+            "approval": "Composer-authored approval section",
+            "agent_vs_human": "Composer-authored agent_vs_human section",
+        }
+        for field, description in expected_descriptions.items():
+            self.assertEqual(
+                source_schema["properties"][field]["description"], description
+            )
+            self.assertNotIn("description", strict_schema["properties"][field])
+
+        ref_nodes = []
+
+        def inspect(node):
+            if isinstance(node, list):
+                for item in node:
+                    inspect(item)
+            elif isinstance(node, dict):
+                if "$ref" in node:
+                    ref_nodes.append(node)
+                    self.assertNotIn("description", node)
+                for value in node.values():
+                    inspect(value)
+
+        inspect(strict_schema)
+        self.assertEqual(len(ref_nodes), 24)
+
 if __name__ == "__main__":
     unittest.main()
