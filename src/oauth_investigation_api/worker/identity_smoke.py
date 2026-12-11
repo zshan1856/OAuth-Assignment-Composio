@@ -17,6 +17,7 @@ from .official_identity import (
     _candidate_home_urls,
     _contains_name,
     _developer_urls,
+    _documentation_hint_hosts,
     _GENERIC_NAMES,
     _homepage_identity,
     _homepage_matches_expected_product,
@@ -70,9 +71,11 @@ class _DiagnosticFetcher:
         candidate_urls: list[str],
         expected_name: str | None,
         homepage_url_overrides: dict[str, str] | None = None,
+        preferred_documentation_hosts: frozenset[str] = frozenset(),
     ) -> None:
         self.fetcher = fetcher
         self.homepage_url_overrides = homepage_url_overrides or {}
+        self.preferred_documentation_hosts = preferred_documentation_hosts
         self.candidate_urls = set(candidate_urls)
         self.candidate_hosts = {urlsplit(item).hostname or "" for item in candidate_urls}
         self.expected_name = expected_name
@@ -140,7 +143,10 @@ class _DiagnosticFetcher:
                     self.canonical_names[candidate_domain] = canonical_name
                     self.canonical_domains[candidate_domain] = canonical_domain
                     self.first_party_documentation_links[candidate_domain] = _developer_urls(
-                        response.final_url, page, canonical_domain
+                        response.final_url,
+                        page,
+                        canonical_domain,
+                        preferred_hosts=self.preferred_documentation_hosts,
                     )
         else:
             same_host = (
@@ -663,7 +669,11 @@ async def run_identity_smoke(
         return result
 
     diagnostic_fetcher = _DiagnosticFetcher(
-        fetcher, candidate_urls, expected_name, homepage_override
+        fetcher,
+        candidate_urls,
+        expected_name,
+        homepage_override,
+        _documentation_hint_hosts(sources),
     )
     verifier = OfficialIdentityVerifier(
         searcher=_StaticSearch(sources),
