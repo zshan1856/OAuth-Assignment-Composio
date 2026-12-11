@@ -22,7 +22,7 @@ It does not change database schema, migrations, Guide JSON v1.0, the nine-stage 
 
 ## Validation status
 
-GitHub Actions Run #771 completed successfully against commit `98c7fe2e1e618ddd55ccbf825f051a314b53a9a1`.
+GitHub Actions Run #771 completed successfully against commit `98c7fe2e1e618ddd55ccbf825f051a314b53a9a1`. Follow-up Run #776 also completed successfully against the current PR head `7ef514f457adda117b6b44d5f010863e580e1b74`, including the added atomic-claim abbreviation, version/URL, and multi-sentence regression tests.
 
 - Python contract and idempotency suite: 568 tests passed; 5 skipped; no failures.
 - PostgreSQL 17.11 migration, schema/security, runtime smoke, and integration validation passed.
@@ -30,7 +30,7 @@ GitHub Actions Run #771 completed successfully against commit `98c7fe2e1e618ddd5
 - Worker idle startup/shutdown, concurrent worker/API checks, RLS and cross-workspace capability tests, and rollback assertions passed.
 - The Stage 8 synthetic pipeline regression and both provider-documentation/Composio managed-auth source-support regression tests passed.
 
-Run: https://github.com/zshan1856/OAuth-Assignment-Composio/actions/runs/48870037268
+Runs: https://github.com/zshan1856/OAuth-Assignment-Composio/actions/runs/48870037268 (initial Phase B validation); https://github.com/zshan1856/OAuth-Assignment-Composio/actions/runs/48887705224 (current PR-head follow-up validation).
 
 The earlier local test-collection limitation caused by the unavailable `psycopg==3.3.9` package is superseded for CI validation by the successful PostgreSQL 17 workflow above; it was not represented as a local test pass.
 
