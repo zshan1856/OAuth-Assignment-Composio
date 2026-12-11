@@ -88,6 +88,34 @@ def _utc_now() -> datetime:
 def _timestamp(value: datetime) -> str:
     return value.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
+def _sanitize_fetch_observation(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Persist fetch diagnostics without URL paths, queries, or fragments."""
+    if not isinstance(value, dict):
+        return None
+
+    def host_only(raw: Any) -> str | None:
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        try:
+            return (urlsplit(raw).hostname or "").casefold() or None
+        except ValueError:
+            return None
+
+    sanitized: dict[str, Any] = {}
+    requested_host = host_only(value.get("requested_url"))
+    final_host = host_only(value.get("final_url"))
+    if requested_host:
+        sanitized["requested_host"] = requested_host
+    if final_host:
+        sanitized["final_host"] = final_host
+    for key in ("http_status", "content_type", "reachable", "verification_status"):
+        if key in value:
+            item = value[key]
+            if item is None or isinstance(item, (str, int, float, bool)):
+                sanitized[key] = item
+    return sanitized
+
+
 
 def _json_object(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
@@ -499,6 +527,7 @@ class ApplicationResolutionStage:
         agent_assessment: dict[str, Any] | None = None,
         identity_diagnostics: dict[str, Any] | None = None,
     ) -> ResolutionExecution:
+        persisted_fetch_observation = _sanitize_fetch_observation(fetch_observation)
         started = time.monotonic()
         with self.repository.fenced_transaction(lease) as connection:
             run = connection.execute(
@@ -810,7 +839,7 @@ class ApplicationResolutionStage:
                     "resolution_reason": resolution_reason,
                     "review_id": None,
                     "agent_assessment": agent_assessment or {"status": "not_configured"},
-                    "fetch_observation": fetch_observation,
+                    "fetch_observation": persisted_fetch_observation,
                     "identity_diagnostics": identity_diagnostics or {},
                 }
                 completed_at = _utc_now()
@@ -945,7 +974,7 @@ class ApplicationResolutionStage:
                 ),
                 "resolution_reason": resolution_reason,
                 "review_id": str(review_id),
-                "fetch_observation": fetch_observation,
+                "fetch_observation": persisted_fetch_observation,
                 "identity_diagnostics": identity_diagnostics or {},
             }
             connection.execute(
