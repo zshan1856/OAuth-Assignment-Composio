@@ -82,7 +82,7 @@ def official_evidence(domain="example.com"):
 
 
 def completed_later_stage_handlers():
-    """Test-only placeholders for Stages 7–8; Stage 9 remains the canonical approval gate."""
+    """Test-only placeholders for Stages 7–8; Stage 9 rejects missing persisted validation output."""
     handlers = {}
     for stage_name in STAGE_ORDER[6:8]:
         async def completed(_lease, _stage_name=stage_name):
@@ -294,8 +294,8 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.completed_stages, STAGE_ORDER[:8])
         self.assertEqual(result.halted_stage, "guide_publication")
         self.assertEqual(
-            result.stage_result.detail,
-            {"reason": "explicit_user_approval_required"},
+            result.stage_result.detail.reason,
+            "publication_upstream_stage_missing",
         )
 
         with admin_connection() as connection:
