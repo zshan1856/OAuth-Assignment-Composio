@@ -42,8 +42,8 @@ def build_production_consumer(
     """Build the real queue consumer, refusing incomplete stage registries.
 
     Stages 1–6 are registered by the canonical builder. Supplying the agreed
-    guide composer registers Stages 7–8 and enables the canonical Stage 9
-    publication handler. Construction does not claim a queue item.
+    guide composer registers Stages 7–8. Stage 9 is always a non-overridable
+    approval gate and cannot publish. Construction does not claim a queue item.
     """
     repository = WorkerLeaseRepository(
         settings.database_url,
@@ -65,7 +65,6 @@ def build_production_consumer(
         evidence_client=evidence_client,
         browser_executor_factory=browser_executor_factory,
         guide_composer=guide_composer,
-        guide_publication_enabled=guide_composer is not None,
         specialized_agent_client=specialized_agent_client,
     )
     orchestrator.assert_ready()
