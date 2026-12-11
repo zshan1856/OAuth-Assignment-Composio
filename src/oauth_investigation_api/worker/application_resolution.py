@@ -263,14 +263,28 @@ class ApplicationResolutionStage:
             review_response.get("resolution_summary")
             if isinstance(review_response, dict) else None
         )
-        fetch_target = submitted_url
-        if not fetch_target and isinstance(review_summary, str):
-            try:
-                review_classification = classify_application_input(review_summary)
-                if review_classification.kind == "url":
-                    fetch_target = review_classification.normalized_url
-            except ValueError:
-                fetch_target = None
+        submitted_choices = (
+            review_response.get("submitted_inputs", {})
+            if isinstance(review_response, dict) else {}
+        )
+        is_none_of_these = (
+            isinstance(submitted_choices, dict)
+            and submitted_choices.get("application_choice") == "none_of_these"
+        )
+        # A review-supplied homepage is a new untrusted candidate. It takes
+        # precedence over the original homepage for this verification attempt;
+        # the original submission remains unchanged in the stage input.
+        if is_none_of_these:
+            fetch_target = None
+            if isinstance(review_summary, str):
+                try:
+                    review_classification = classify_application_input(review_summary)
+                    if review_classification.kind == "url":
+                        fetch_target = review_classification.normalized_url
+                except ValueError:
+                    fetch_target = None
+        else:
+            fetch_target = submitted_url
         agent_assessment: dict[str, Any] = {
             "status": "not_configured",
             "limitations": ["application_resolver_agent_not_configured"],
@@ -350,6 +364,7 @@ class ApplicationResolutionStage:
             "fetch_result": fetch_result,
             "fetch_budget": fetch_budget,
             "review_response": review_response,
+            "verification_homepage_url": fetch_target,
         }
         verified_identity = None
         if self.identity_verifier is not None:
