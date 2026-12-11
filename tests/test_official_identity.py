@@ -838,40 +838,6 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["resolution_status"], "verified")
         self.assertNotIn("sensitive partial failure", str(captured))
 
-    async def test_reports_partial_search_failure_while_preserving_verified_identity(self):
-        class PartiallyFailingSearcher:
-            def __init__(self):
-                self.calls = 0
-
-            async def search(self, application_name, *, search_intent=""):
-                self.calls += 1
-                if self.calls == 2:
-                    raise OpenAIWebSearchError("sensitive partial failure")
-                return (SearchSource("https://verified-app.example/", "Verified App"),)
-
-        captured = {}
-        fetcher = FakeFetcher({
-            "https://verified-app.example/": html_response("https://verified-app.example/", HOME),
-            "https://verified-app.example/developers/oauth": html_response(
-                "https://verified-app.example/developers/oauth", DOCS
-            ),
-        })
-        verifier = OfficialIdentityVerifier(
-            searcher=PartiallyFailingSearcher(),
-            fetcher=fetcher,
-        )
-        result = await verifier({
-            "submitted_input": "Verified App",
-            "diagnostics_callback": captured.update,
-        })
-
-        self.assertIsNotNone(result)
-        self.assertEqual(captured["search_status"], "partial")
-        self.assertEqual(captured["successful_search_count"], 2)
-        self.assertEqual(captured["failed_search_count"], 1)
-        self.assertEqual(captured["resolution_status"], "verified")
-        self.assertNotIn("sensitive partial failure", str(captured))
-
     async def test_distinguishes_total_search_failure_from_empty_search_results(self):
         class FailingSearcher:
             async def search(self, application_name, *, search_intent=""):
