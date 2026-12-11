@@ -62,3 +62,8 @@ This is a Stage 7 draft only. It does not call the Stage 9 publication function 
 8. Stage 7 persistence writes the existing stage-run `output_json` under the current lease and appends a matching `stage.completed` event; the existing event projection owns status and timestamps. No worker grants or schema migrations are added. Upstream review/blocked states are rejected before generation.
 9. The OpenAI adapter sends strict structured output requests, enforces bounded request/response handling, sanitizes provider failures, and is tested without live API calls.
 10. No guide version is published.
+
+
+## Phase B evidence-support guard
+
+The composer prompt explicitly requires evidence claim keys for supported OAuth flows, material OAuth instructions and blockers. A deterministic pre-assembly guard independently verifies that every supported flow, redirect rule, required/optional scope, required credential, approval requirement, blocker, and sensitive setup action has at least one evidence claim key belonging to the trusted Stage 1–6 claim snapshot. Missing or unknown claim references fail Stage 7 with the stable error `composer_material_support_missing`; they are not silently converted into unsupported provider facts.

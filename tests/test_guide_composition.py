@@ -230,6 +230,56 @@ def draft() -> dict:
 
 
 class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_supported_flow_without_validated_claim_support_is_rejected(self):
+        async def composer(_context, _schema):
+            value = draft()
+            value["oauth_configuration"]["supported_flows"] = [{
+                "flow": "authorization_code",
+                "supported": True,
+                "description": "Use the authorization code flow.",
+                "conditions": [],
+                "evidence_claim_keys": [],
+            }]
+            return value
+
+        with self.assertRaises(GuideCompositionError) as raised:
+            await compose_guide(snapshot(), composer)
+        self.assertEqual(str(raised.exception), "composer_material_support_missing")
+
+    async def test_approval_requirement_is_rejected_even_when_status_is_unknown(self):
+        async def composer(_context, _schema):
+            value = draft()
+            value["approval"]["requirements"] = [{
+                "requirement": "Provider review is required.",
+                "description": "Submit the application for provider review.",
+                "evidence_claim_keys": [],
+            }]
+            return value
+
+        with self.assertRaises(GuideCompositionError) as raised:
+            await compose_guide(snapshot(), composer)
+        self.assertEqual(str(raised.exception), "composer_material_support_missing")
+
+    async def test_blocker_without_validated_claim_support_is_rejected(self):
+        async def composer(_context, _schema):
+            value = draft()
+            value["blockers"] = [{
+                "blocker_key": "provider_approval",
+                "title": "Provider approval",
+                "description": "Provider approval is required.",
+                "severity": "high",
+                "likelihood": "high",
+                "affected_stage": "approval",
+                "resolution": "Submit the provider application.",
+                "responsible_party": "developer",
+                "evidence_claim_keys": [],
+            }]
+            return value
+
+        with self.assertRaises(GuideCompositionError) as raised:
+            await compose_guide(snapshot(), composer)
+        self.assertEqual(str(raised.exception), "composer_material_support_missing")
+
     def test_source_document_categories_map_to_frozen_guide_enum(self):
         allowed = set(
             load_guide_schema()["properties"]["sources"]["items"]["properties"]["source_type"]["enum"]

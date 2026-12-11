@@ -166,6 +166,27 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(claims, [])
         self.assertEqual(coverage["oauth_flow"]["status"], "missing")
 
+    def test_rejection_diagnostics_identify_the_reason_and_proposed_index(self):
+        src = source()
+        invalid_source = claim(src)
+        invalid_source["source_evidence"][0]["source_id"] = str(uuid4())
+        non_atomic = claim(
+            src,
+            text="Use the OAuth 2.0 authorization code flow. Register the callback URL https://app.example.com/callback.",
+            quote="Use the OAuth 2.0 authorization code flow. Register the callback URL https://app.example.com/callback.",
+        )
+        diagnostics = []
+        claims, _, _ = _validate_model_output(
+            {"claims": [invalid_source, non_atomic], "limitations": []},
+            [src],
+            diagnostics,
+        )
+        self.assertEqual(claims, [])
+        self.assertEqual(
+            [(item["proposed_claim_index"], item["category"]) for item in diagnostics],
+            [(0, "source_reference_invalid"), (1, "claim_not_atomic")],
+        )
+
     def test_quote_mismatch_is_rejected_and_category_remains_missing(self):
         src = source()
         proposed = claim(src, quote="The provider supports every OAuth flow.")

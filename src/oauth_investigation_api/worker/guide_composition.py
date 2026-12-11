@@ -436,6 +436,7 @@ def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
         "instructions": [
             "Use only the supplied evidence and scenario.",
             "Do not invent OAuth endpoints, scopes, redirect URI rules, approval requirements, or provider policies.",
+            "Only include a supported OAuth flow, material OAuth instruction, or blocker when it cites one or more supplied evidence claim keys; otherwise omit it or leave the relevant status unknown.",
             "Distinguish confirmed facts, inferences, unknowns, and human actions.",
             "Do not claim a planned test was executed.",
             "Do not include secrets or credentials.",
@@ -446,6 +447,56 @@ def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
     if len(encoded) > MAX_COMPOSER_CONTEXT_BYTES:
         raise GuideCompositionError("composer_context_too_large")
     return context
+
+
+
+
+def _validate_composer_material_support(
+    draft: dict[str, Any], snapshot: GuideCompositionInput
+) -> None:
+    """Fail closed when generated material OAuth instructions lack claim support."""
+    valid_claim_keys = {
+        claim.claim_key or str(claim.id) for claim in snapshot.claims
+    }
+
+    def require(entries: Any, *, predicate=lambda _item: True) -> None:
+        if not isinstance(entries, list):
+            return
+        for item in entries:
+            if not isinstance(item, dict) or not predicate(item):
+                continue
+            keys = item.get("evidence_claim_keys")
+            if (
+                not isinstance(keys, list)
+                or not keys
+                or any(not isinstance(key, str) or key not in valid_claim_keys for key in keys)
+            ):
+                raise GuideCompositionError("composer_material_support_missing")
+
+    oauth = draft.get("oauth_configuration")
+    if isinstance(oauth, dict):
+        require(oauth.get("supported_flows"), predicate=lambda item: item.get("supported") is True)
+        require(oauth.get("redirect_uri_requirements"))
+        require(oauth.get("required_scopes"))
+        require(oauth.get("optional_scopes"))
+        require(oauth.get("credentials_required"), predicate=lambda item: item.get("required") is True)
+
+    approval = draft.get("approval")
+    if isinstance(approval, dict):
+        require(approval.get("requirements"))
+
+    require(draft.get("blockers"))
+    sensitive_actions = {
+        "oauth_configuration",
+        "redirect_uri_configuration",
+        "scope_configuration",
+        "credential_generation",
+        "approval_submission",
+    }
+    require(
+        draft.get("setup_steps"),
+        predicate=lambda item: item.get("action_type") in sensitive_actions,
+    )
 
 
 async def compose_guide(
@@ -481,6 +532,7 @@ async def compose_guide(
         raise GuideCompositionError("composer_output_invalid") from None
     if len(draft_bytes) > MAX_COMPOSER_OUTPUT_BYTES:
         raise GuideCompositionError("composer_output_too_large")
+    _validate_composer_material_support(draft, snapshot)
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
         draft = _merge_mandatory_limitations(draft, snapshot)
