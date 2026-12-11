@@ -28,9 +28,11 @@ Publish only the exact Stage 7 guide draft that Stage 8 validated as `valid`. St
 
 ## Lifecycle and orchestration
 
+**Publication policy:** automatic after deterministic Stage 8 validation. Human review remains available earlier in the investigation when identity or evidence cannot be resolved; it is not a second publication authorization step.
+
 - Uses only existing `stage.started`, `stage.completed` and `stage.failed` event types and the existing append routine.
-- Stage 9 is registered by the canonical orchestrator only when `guide_publication_enabled=True`. The default registry remains fail-closed.
-- A direct Stage 9 invocation with missing or ineligible Stage 7/8 records returns blocked without calling the publication function.
+- Stage 9 is registered by the canonical orchestrator as a non-overridable deterministic publisher. It runs automatically after Stage 8 returns `completed`; it does not require a separate user approval or environment-wide publication flag.
+- The Stage 9 publisher itself fails closed: missing, incomplete, blocked, failed, stale, or hash-mismatched Stage 7/8 records return blocked/failed without creating a guide version.
 - No database schema, table, column, function, grant, RLS policy, API route or event type is added.
 - No live Supabase write, production migration, Railway deployment, provider OAuth action or external API request is performed.
 
