@@ -391,6 +391,14 @@ async def _read_openai_http_response(response: Any) -> dict[str, Any]:
     return value
 
 
+def _has_multiple_sentences(value: str) -> bool:
+    """Detect sentence boundaries without treating common e.g./i.e. as boundaries."""
+    # Normalize these abbreviations only for the boundary check. Stored claim
+    # text and exact-quotation validation remain untouched.
+    boundary_text = re.sub(r"\b(?:e\.g|i\.e)\.(?=\s)", "", value, flags=re.IGNORECASE)
+    return bool(re.search(r"[.!?]\s+[A-Z0-9]", boundary_text.strip()))
+
+
 def _validate_model_output(
     raw: dict[str, Any],
     sources: list[EvidenceSource],
@@ -499,7 +507,7 @@ def _validate_model_output(
         # Keep one independently verifiable proposition per claim. This is a
         # conservative sentence-boundary check; semantic atomization is also
         # required in the extraction prompt and remains subject to evidence review.
-        if re.search(r"[.!?]\s+[A-Z0-9]", claim_text.strip()):
+        if _has_multiple_sentences(claim_text):
             reject(index, item, "claim_not_atomic")
             continue
 
