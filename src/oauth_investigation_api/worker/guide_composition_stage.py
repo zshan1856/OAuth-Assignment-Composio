@@ -170,6 +170,8 @@ class GuideCompositionStage:
                 "failed",
                 code,
                 retryable,
+                http_status=exc.http_status,
+                error_details=exc.details,
             )
             return GuideCompositionExecution("failed", reason=code)
         except GuideCompositionError as exc:
@@ -458,6 +460,9 @@ class GuideCompositionStage:
         status: str,
         code: str,
         retryable: bool,
+        *,
+        http_status: int | None = None,
+        error_details: dict[str, str] | None = None,
     ) -> None:
         if status not in {"blocked", "failed"}:
             raise ValueError("Invalid Stage 7 terminal status.")
@@ -488,9 +493,9 @@ class GuideCompositionStage:
                 "message": "Guide composition could not be completed.",
                 "retryable": bool(retryable),
                 "retry_after_seconds": None,
-                "http_status": None,
+                "http_status": http_status,
                 "failed_component": STAGE_NAME,
-                "details": {},
+                "details": error_details or {},
             }
         event_type = "stage.blocked" if status == "blocked" else "stage.failed"
         payload = {
