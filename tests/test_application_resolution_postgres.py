@@ -79,9 +79,9 @@ def official_evidence(domain="example.com"):
 
 
 def completed_later_stage_handlers():
-    """Test-only placeholders for Stages 7–9; Stages 3–6 stay canonical."""
+    """Test-only placeholders for Stages 7–8; Stage 9 remains the canonical approval gate."""
     handlers = {}
-    for stage_name in STAGE_ORDER[6:]:
+    for stage_name in STAGE_ORDER[6:8]:
         async def completed(_lease, _stage_name=stage_name):
             return StageExecutionResult(status="completed", detail=_stage_name)
         handlers[stage_name] = completed
@@ -269,8 +269,13 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await orchestrator.run(lease)
-        self.assertEqual(result.status, "completed")
-        self.assertEqual(result.completed_stages, STAGE_ORDER)
+        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.completed_stages, STAGE_ORDER[:8])
+        self.assertEqual(result.halted_stage, "guide_publication")
+        self.assertEqual(
+            result.stage_result.detail,
+            {"reason": "explicit_user_approval_required"},
+        )
 
         with admin_connection() as connection:
             linked = connection.execute(
@@ -450,7 +455,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
 
 
-    async def test_synthetic_nine_stage_pipeline_persists_and_publishes_end_to_end(self):
+    async def test_synthetic_pipeline_validates_guide_and_blocks_publication_without_approval(self):
         app_id = uuid4()
         app_suffix = uuid4().hex[:8]
         app_name = f"Example App {app_suffix}"
@@ -587,7 +592,6 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "browser_execution": "browser_execution.output.v1",
             "guide_composition": "guide_composition.output.v1",
             "guide_validation": "guide_validation.output.v1",
-            "guide_publication": "guide_publication.output.v1",
         }
         with admin_connection() as connection:
             run = connection.execute(
@@ -630,20 +634,20 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             run[0],
-            "completed",
+            "partial",
             msg=f"stage_rows={[(row[0], row[1]) for row in stage_rows]}; events={[(row[0], row[1]) for row in events[-5:]]}",
         )
         self.assertIsNotNone(run[1])
         self.assertIsNone(run[2])
         self.assertIsNone(run[3])
-        self.assertEqual({row[0] for row in stage_rows}, set(STAGE_ORDER))
-        self.assertEqual(len(stage_rows), len(STAGE_ORDER))
+        self.assertEqual({row[0] for row in stage_rows}, set(STAGE_ORDER[:8]))
+        self.assertEqual(len(stage_rows), 8)
         for stage_name, status, output in stage_rows:
             self.assertEqual(status, "completed", stage_name)
             self.assertEqual(output["contract_version"], expected_contracts[stage_name], stage_name)
 
         event_types = [row[0] for row in events]
-        for stage_name in STAGE_ORDER:
+        for stage_name in STAGE_ORDER[:8]:
             self.assertGreaterEqual(
                 sum(
                     1 for event_type, payload in events
@@ -658,23 +662,23 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 1,
             )
-        self.assertEqual(event_types[-1], "investigation.completed")
-        self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER))
+        self.assertEqual(event_types[-1], "investigation.partial")
+        self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER[:8]))
+        self.assertEqual(events[-1][1]["stage_name"], "guide_publication")
+        self.assertEqual(events[-1][1]["reason_code"], "explicit_user_approval_required")
         self.assertTrue(any(row[0] == "completed" for row in test_rows))
         self.assertIn("test.completed", event_types)
 
-        self.assertEqual(len(published), 1)
-        self.assertEqual(published[0][0], 1)
-        self.assertEqual(published[0][1], run_id)
-        guide_json = published[0][2]
-        self.assertEqual(len(guide_json), 18)
-        self.assertEqual(guide_json["application"]["id"], str(app_id))
-        self.assertEqual(guide_json["metadata"]["guide_version"], 1)
-        self.assertEqual(guide_json["metadata"]["investigation_run_id"], str(run_id))
-        self.assertEqual(len(guide_json["evidence_summary"]), 1)
-        self.assertGreaterEqual(guide_json["testing"]["summary"]["passed"], 1)
-        self.assertNotIn("must-not-be-persisted", json.dumps(guide_json))
-        self.assertTrue(published[0][3])
+        # Stage 8 has validated a complete Guide draft, but Stage 9 must not
+        # publish it until a separate investigation-scoped approval exists.
+        self.assertEqual(published, [])
+        validation_rows = [
+            output for name, status, output in stage_rows
+            if name == "guide_validation" and status == "completed"
+        ]
+        self.assertEqual(len(validation_rows), 1)
+        self.assertEqual(validation_rows[0]["validation_status"], "valid")
+        self.assertNotIn("must-not-be-persisted", json.dumps(validation_rows[0]))
 
 
 if __name__ == "__main__":
