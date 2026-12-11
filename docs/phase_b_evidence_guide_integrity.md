@@ -16,7 +16,7 @@ It does not change database schema, migrations, Guide JSON v1.0, the nine-stage 
 - B2: Stage 4 prompt requires one atomic provider fact per claim; deterministic sentence-boundary validation rejects multi-sentence claims. Exact extractive quote validation remains unchanged.
 - B3: Stage 2 selects relevant OAuth/configuration/registration/approval sentences across long parsed pages within the existing 4,000-character excerpt bound. It persists an explicit truncation flag in existing JSONB metadata and Stage 2 output; Stage 4 validates and preserves that flag.
 - B4: Stage 7 adds a deterministic pre-assembly check that material OAuth instructions and blockers cite valid claims from the trusted snapshot. Unsupported material assertions fail composition rather than being emitted as a completed draft.
-- B5: Stage 8 emits a high-severity finding for any discovered source with no validated evidence-claim support. Source-set reconciliation remains exact; internal discovery records are not silently dropped.
+- B5: Stage 8 emits a high-severity finding when a Stage 2 provider-documentation source has no validated evidence-claim support. Stage 3 Composio managed-auth directory sources remain in the reconciled source set but are evaluated through the managed-auth mapping, not provider-documentation claims; they are not silently dropped.
 - B6: Regression tests are added for rejection categories, atomic claims, long-page excerpt sampling, unsupported composer flows/blockers, and unsupported source records.
 - B7: Pending targeted tests, full Python suite, PostgreSQL 17 CI, review, and PR preparation.
 
