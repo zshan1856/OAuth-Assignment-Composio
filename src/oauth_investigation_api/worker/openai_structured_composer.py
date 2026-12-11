@@ -329,7 +329,7 @@ class OpenAIStructuredComposer:
             else:
                 code = "provider_request_rejected"
             raise OpenAIStructuredGenerationError(
-                "provider_request_rejected",
+                code,
                 http_status=status,
                 details=_provider_error_details(body, self.model),
             )
