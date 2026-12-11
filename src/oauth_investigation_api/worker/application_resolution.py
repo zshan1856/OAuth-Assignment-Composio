@@ -358,6 +358,7 @@ class ApplicationResolutionStage:
                     "verification_status": "not_verified",
                 }
 
+        identity_diagnostics: dict[str, Any] = {}
         verifier_context = {
             **snapshot,
             "fetch_observation": fetch_observation,
@@ -365,6 +366,8 @@ class ApplicationResolutionStage:
             "fetch_budget": fetch_budget,
             "review_response": review_response,
             "verification_homepage_url": fetch_target,
+            "diagnostics_callback": lambda value: identity_diagnostics.update(value)
+            if isinstance(value, dict) else None,
         }
         verified_identity = None
         if self.identity_verifier is not None:
@@ -385,6 +388,7 @@ class ApplicationResolutionStage:
             fetch_observation,
             verified_identity,
             agent_assessment,
+            identity_diagnostics,
         )
 
     def _read_snapshot(self, lease: WorkerLease) -> dict[str, Any]:
@@ -493,6 +497,7 @@ class ApplicationResolutionStage:
         fetch_observation: dict[str, Any] | None,
         verified_identity: VerifiedApplicationIdentity | None,
         agent_assessment: dict[str, Any] | None = None,
+        identity_diagnostics: dict[str, Any] | None = None,
     ) -> ResolutionExecution:
         started = time.monotonic()
         with self.repository.fenced_transaction(lease) as connection:
@@ -805,6 +810,8 @@ class ApplicationResolutionStage:
                     "resolution_reason": resolution_reason,
                     "review_id": None,
                     "agent_assessment": agent_assessment or {"status": "not_configured"},
+                    "fetch_observation": fetch_observation,
+                    "identity_diagnostics": identity_diagnostics or {},
                 }
                 completed_at = _utc_now()
                 connection.execute(
@@ -938,6 +945,8 @@ class ApplicationResolutionStage:
                 ),
                 "resolution_reason": resolution_reason,
                 "review_id": str(review_id),
+                "fetch_observation": fetch_observation,
+                "identity_diagnostics": identity_diagnostics or {},
             }
             connection.execute(
                 """
