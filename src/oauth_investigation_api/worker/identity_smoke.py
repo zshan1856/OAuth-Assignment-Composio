@@ -69,8 +69,10 @@ class _DiagnosticFetcher:
         fetcher: Callable[..., Any],
         candidate_urls: list[str],
         expected_name: str | None,
+        homepage_url_overrides: dict[str, str] | None = None,
     ) -> None:
         self.fetcher = fetcher
+        self.homepage_url_overrides = homepage_url_overrides or {}
         self.candidate_urls = set(candidate_urls)
         self.candidate_hosts = {urlsplit(item).hostname or "" for item in candidate_urls}
         self.expected_name = expected_name
@@ -96,14 +98,15 @@ class _DiagnosticFetcher:
             stage = "documentation"
         candidate_domain = self.active_candidate or requested_host
 
+        fetch_url = self.homepage_url_overrides.get(url, url) if is_candidate_homepage else url
         try:
-            response = await self.fetcher(url, budget=budget)
+            response = await self.fetcher(fetch_url, budget=budget)
         except Exception as exc:
             self.records.append({
                 "candidate_domain": candidate_domain,
                 "stage": stage,
                 "requested_domain": requested_host,
-                "requested_url_fingerprint": sha256(url.encode("utf-8")).hexdigest(),
+                "requested_url_fingerprint": sha256(fetch_url.encode("utf-8")).hexdigest(),
                 "final_url_fingerprint": None,
                 "fetch_status": "failed",
                 "error_type": type(exc).__name__,
@@ -481,7 +484,6 @@ def _candidate_diagnostics(
             and item.get("fetch_status") == "completed"
             and item.get("html_success")
             and item.get("redirect_safe")
-            and item.get("documentation_rejection_reason") is None
         ), None)
 
         if homepage is None:
@@ -505,6 +507,9 @@ def _candidate_diagnostics(
 
         for item in docs:
             item["accepted_for_identity"] = item is accepted_doc
+            item["accepted_by_verifier"] = item is accepted_doc
+            if item is accepted_doc:
+                item["acceptance_basis"] = "exact_documentation_url_selected_by_deterministic_verifier"
 
         diagnostics.append({
             "candidate_domain": host,
@@ -521,21 +526,38 @@ def _candidate_diagnostics(
 async def run_identity_smoke(
     application_name: str,
     *,
+    official_website_url: str | None = None,
+    scenario_description: str | None = None,
     searcher: Any,
     fetcher: Callable[..., Any] = fetch_https_url,
 ) -> dict[str, Any]:
-    """Run one search and deterministic verification without database writes."""
+    """Run the frozen name + official homepage smoke contract without DB writes."""
     if not isinstance(application_name, str) or not application_name.strip():
-        raise ValueError("Application name or website must be non-empty.")
+        raise ValueError("Application name must be non-empty.")
+    if official_website_url is not None and (
+        not isinstance(official_website_url, str) or not official_website_url.strip()
+    ):
+        raise ValueError("Official website URL must be non-empty when supplied.")
+    if scenario_description is not None and not isinstance(scenario_description, str):
+        raise ValueError("Scenario description must be text when supplied.")
 
     submitted = application_name.strip()
-    parsed_input = classify_application_input(submitted)
-    search_name = (
-        urlsplit(parsed_input.normalized_url or "").hostname or ""
-        if parsed_input.kind == "url"
-        else submitted
-    )
-    expected_name = None if parsed_input.kind == "url" else submitted
+    expected_name = submitted
+    homepage_override: dict[str, str] = {}
+    if official_website_url:
+        parsed_homepage = classify_application_input(official_website_url.strip())
+        if parsed_homepage.kind != "url" or not parsed_homepage.normalized_url:
+            raise ValueError("Official website URL must be a valid HTTPS URL.")
+        normalized_homepage = parsed_homepage.normalized_url
+        homepage_host = normalize_dns_hostname(urlsplit(normalized_homepage).hostname or "")
+        if not homepage_host:
+            raise ValueError("Official website URL must include a valid hostname.")
+        homepage_candidate = f"https://{homepage_host}/"
+        homepage_override[homepage_candidate] = normalized_homepage
+        search_name = submitted
+    else:
+        # Backward-compatible function mode for existing unit fixtures only.
+        search_name = submitted
 
     # Exercise the same three focused searches as the production verifier.
     # Keep per-intent diagnostics host-only: no result paths, query strings,
@@ -595,7 +617,14 @@ async def run_identity_smoke(
             "new_unique_source_count": len(seen_sources) - unique_before,
             "candidate_domains": intent_domains[:MAX_SEARCH_SOURCES],
         })
-    sources = tuple(discovered[:MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES])
+    sources_list = list(discovered[:MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES])
+    if official_website_url:
+        # The submitted homepage is a candidate seed, never proof. It is fetched
+        # and checked by the same deterministic homepage and documentation rules.
+        supplied_source = SearchSource(normalized_homepage, submitted)
+        if all(item.url != supplied_source.url for item in sources_list):
+            sources_list.insert(0, supplied_source)
+    sources = tuple(sources_list)
     candidate_urls = _candidate_home_urls(
         sources, expected_name=expected_name or search_name
     )
@@ -623,7 +652,9 @@ async def run_identity_smoke(
     if not sources:
         return result
 
-    diagnostic_fetcher = _DiagnosticFetcher(fetcher, candidate_urls, expected_name)
+    diagnostic_fetcher = _DiagnosticFetcher(
+        fetcher, candidate_urls, expected_name, homepage_override
+    )
     verifier = OfficialIdentityVerifier(
         searcher=_StaticSearch(sources),
         fetcher=diagnostic_fetcher,
@@ -664,8 +695,17 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     parser.add_argument(
-        "application",
-        help="Application name or HTTPS website to investigate (for example: Slack)",
+        "application_name",
+        help="Application or platform name (for example: WhatsApp Business Platform)",
+    )
+    parser.add_argument(
+        "official_website_url",
+        help="Official HTTPS homepage URL published by the application owner",
+    )
+    parser.add_argument(
+        "--scenario-description",
+        default=None,
+        help="Optional integration scenario context; never used as identity proof",
     )
     args = parser.parse_args(argv)
 
@@ -678,7 +718,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        result = asyncio.run(run_identity_smoke(args.application, searcher=searcher))
+        result = asyncio.run(run_identity_smoke(
+            args.application_name,
+            official_website_url=args.official_website_url,
+            scenario_description=args.scenario_description,
+            searcher=searcher,
+        ))
     except OpenAIWebSearchError as exc:
         print(json.dumps({
             "search_status": "failed",
