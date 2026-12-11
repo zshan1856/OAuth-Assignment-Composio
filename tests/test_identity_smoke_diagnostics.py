@@ -105,6 +105,55 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["database_writes"], 0)
         self.assertEqual(result["queue_claims"], 0)
 
+    async def test_diagnostic_uses_same_search_hint_link_priority_as_verifier(self):
+        homepage = HOME.replace(
+            '<body><a href="https://docs.diagnostic-app.example/oauth">',
+            '<body>'
+            '<a href="https://api.diagnostic-app.example/legacy">Developer documentation</a>'
+            '<a href="https://api2.diagnostic-app.example/legacy">Developer documentation</a>'
+            '<a href="https://api3.diagnostic-app.example/legacy">Developer documentation</a>'
+            '<a href="https://docs.diagnostic-app.example/oauth">',
+        )
+
+        class SearcherWithDocumentationHint(Searcher):
+            async def search(self, _name, *, search_intent=None):
+                self.intents.append(search_intent)
+                return (
+                    SearchSource("https://diagnostic-app.example/", "Diagnostic App"),
+                    SearchSource(
+                        "https://docs.diagnostic-app.example/oauth",
+                        "Diagnostic App API reference documentation",
+                    ),
+                )
+
+        async def fetcher(url, *, budget):
+            if url == "https://diagnostic-app.example/":
+                return response(url, homepage)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, DOCS)
+            if url.startswith("https://api"):
+                return response(url, DOCS)
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        result = await run_identity_smoke(
+            "Diagnostic App",
+            searcher=SearcherWithDocumentationHint(),
+            fetcher=fetcher,
+        )
+        candidate = result["candidate_diagnostics"][0]
+        accepted = next(
+            item for item in candidate["documentation"]
+            if item["accepted_by_verifier"]
+        )
+        self.assertEqual(result["resolution_status"], "verified")
+        self.assertTrue(accepted["first_party_link_verified"])
+        self.assertTrue(accepted["diagnostic_provenance_match"])
+        self.assertTrue(accepted["documentation_identity_match"])
+        self.assertEqual(
+            accepted["documentation_rejection_reason"],
+            None,
+        )
+
     def test_verifier_acceptance_basis_is_separate_from_reconstructed_provenance(self):
         accepted_url = "https://developers.example/community"
         fingerprint = __import__("hashlib").sha256(
