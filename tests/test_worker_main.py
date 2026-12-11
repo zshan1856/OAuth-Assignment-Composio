@@ -5,8 +5,9 @@ import unittest
 from oauth_investigation_api.worker.config import WorkerSettings
 from oauth_investigation_api.worker.consumer import WorkerQueueConsumer
 from oauth_investigation_api.worker.main import build_production_consumer
+from oauth_investigation_api.worker.guide_publication_stage import GuidePublicationStage
 from oauth_investigation_api.worker.orchestrator import (
-    GuidePublicationApprovalGate,
+    GuidePublicationHandler,
     PipelineNotReadyError,
     STAGE_ORDER,
     StageExecutionResult,
@@ -58,14 +59,9 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
             guide_composer=composer,
         )
         self.assertEqual(orchestrator.missing_stages, ())
-        gate = orchestrator._handlers["guide_publication"]
-        self.assertIsInstance(gate, GuidePublicationApprovalGate)
-        result = asyncio.run(gate(object()))
-        self.assertEqual(result.status, "blocked")
-        self.assertEqual(
-            result.detail,
-            {"reason": "explicit_user_approval_required"},
-        )
+        publisher = orchestrator._handlers["guide_publication"]
+        self.assertIsInstance(publisher, GuidePublicationHandler)
+        self.assertIsInstance(publisher._stage, GuidePublicationStage)
 
         consumer = build_production_consumer(settings(), guide_composer=composer)
         self.assertIsInstance(consumer, WorkerQueueConsumer)
