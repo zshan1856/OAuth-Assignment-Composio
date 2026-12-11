@@ -122,9 +122,17 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             "documentation_rejection_reason": "documentation_application_identity_mismatch",
         }
 
+        homepage = {
+            "candidate_domain": "diagnostic-app.example",
+            "stage": "homepage",
+            "fetch_status": "completed",
+            "html_success": True,
+            "redirect_safe": True,
+            "homepage_rejection_reason": None,
+        }
         diagnostics = _candidate_diagnostics(
             ["https://diagnostic-app.example/"],
-            [record],
+            [homepage, record],
             "diagnostic-app.example",
             accepted_url,
             "first_party_linked_technical_documentation",
