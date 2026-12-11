@@ -771,6 +771,96 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         result = await verifier({"submitted_input": "Verified App"})
         self.assertIsNone(result)
 
+    async def test_reports_sanitized_search_and_candidate_diagnostics(self):
+        searcher = FakeSearcher([
+            SearchSource("https://verified-app.example/", "Verified App official website")
+        ])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", HOME),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        captured = {}
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "diagnostics_callback": captured.update,
+        })
+
+        self.assertIsNotNone(result)
+        self.assertEqual(captured["diagnostic_version"], "identity.v1")
+        self.assertEqual(captured["search_status"], "succeeded")
+        self.assertEqual(captured["successful_search_count"], 3)
+        self.assertEqual(captured["failed_search_count"], 0)
+        self.assertEqual(captured["resolution_status"], "verified")
+        self.assertEqual(
+            captured["resolution_reason"],
+            "official_homepage_and_linked_developer_docs_verified",
+        )
+        self.assertEqual(captured["candidate_diagnostics"][0]["verification_status"], "verified")
+        self.assertIsNone(captured["candidate_diagnostics"][0]["rejection_reason"])
+        self.assertNotIn("body", str(captured).lower())
+        self.assertNotIn("api_key", str(captured).lower())
+
+    async def test_reports_partial_search_failure_while_preserving_verified_identity(self):
+        class PartiallyFailingSearcher:
+            def __init__(self):
+                self.calls = 0
+
+            async def search(self, application_name, *, search_intent=""):
+                self.calls += 1
+                if self.calls == 2:
+                    raise OpenAIWebSearchError("sensitive partial failure")
+                return (SearchSource("https://verified-app.example/", "Verified App"),)
+
+        captured = {}
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", HOME),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        verifier = OfficialIdentityVerifier(
+            searcher=PartiallyFailingSearcher(),
+            fetcher=fetcher,
+        )
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "diagnostics_callback": captured.update,
+        })
+
+        self.assertIsNotNone(result)
+        self.assertEqual(captured["search_status"], "partial")
+        self.assertEqual(captured["successful_search_count"], 2)
+        self.assertEqual(captured["failed_search_count"], 1)
+        self.assertEqual(captured["resolution_status"], "verified")
+        self.assertNotIn("sensitive partial failure", str(captured))
+
+    async def test_distinguishes_total_search_failure_from_empty_search_results(self):
+        class FailingSearcher:
+            async def search(self, application_name, *, search_intent=""):
+                raise OpenAIWebSearchError("sensitive provider response must not be persisted")
+
+        captured = {}
+        verifier = OfficialIdentityVerifier(
+            searcher=FailingSearcher(),
+            fetcher=FakeFetcher({}),
+        )
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "diagnostics_callback": captured.update,
+        })
+
+        self.assertIsNone(result)
+        self.assertEqual(captured["search_status"], "failed")
+        self.assertEqual(captured["successful_search_count"], 0)
+        self.assertEqual(captured["failed_search_count"], 3)
+        self.assertEqual(captured["resolution_reason"], "no_eligible_homepage_candidates")
+        self.assertNotIn("sensitive provider response", str(captured))
+
+
     async def test_url_input_is_searched_by_host_and_page_brand_is_used(self):
         searcher = FakeSearcher([
             SearchSource("https://verified-app.example/", "Verified App")

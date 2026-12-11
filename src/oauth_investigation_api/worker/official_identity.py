@@ -608,17 +608,48 @@ class OfficialIdentityVerifier:
         # out the provider's own product site or technical documentation.
         # Each call is bounded; failures are isolated so one unavailable search
         # does not discard useful results from the other intents.
+        diagnostics: dict[str, Any] = {
+            "diagnostic_version": "identity.v1",
+            "search_status": "not_run",
+            "successful_search_count": 0,
+            "failed_search_count": 0,
+            "discovery_diagnostics": [],
+            "candidate_source_count": 0,
+            "eligible_homepage_candidate_count": 0,
+            "candidate_diagnostics": [],
+            "resolution_status": "needs_review",
+            "resolution_reason": "no_search_sources",
+        }
+        report = context.get("diagnostics_callback")
+        def publish_diagnostics() -> None:
+            if callable(report):
+                report(dict(diagnostics))
         discovered: list[SearchSource] = []
         seen_sources: set[str] = set()
         for intent in _DISCOVERY_INTENTS[:MAX_SEARCH_QUERIES]:
             try:
                 batch = await self.searcher.search(search_name, search_intent=intent)
-            except Exception:
+            except Exception as exc:
+                diagnostics["failed_search_count"] += 1
+                diagnostics["discovery_diagnostics"].append({
+                    "search_intent": intent,
+                    "status": "failed",
+                    "error_type": type(exc).__name__,
+                    "source_count": 0,
+                    "new_unique_source_count": 0,
+                    "candidate_domains": [],
+                })
                 continue
+            diagnostics["successful_search_count"] += 1
+            unique_before = len(seen_sources)
+            intent_domains: list[str] = []
             for source in batch:
                 if not isinstance(source, SearchSource):
                     continue
                 try:
+                    source_host = urlsplit(source.url).hostname
+                    if source_host:
+                        intent_domains.append(source_host.casefold())
                     normalized = classify_application_input(source.url).normalized_url
                 except (TypeError, ValueError):
                     continue
@@ -628,9 +659,21 @@ class OfficialIdentityVerifier:
                 discovered.append(SearchSource(normalized, source.title))
                 if len(discovered) >= MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES:
                     break
+            diagnostics["discovery_diagnostics"].append({
+                "search_intent": intent,
+                "status": "succeeded",
+                "source_count": len(batch) if isinstance(batch, (tuple, list)) else 0,
+                "new_unique_source_count": len(seen_sources) - unique_before,
+                "candidate_domains": list(dict.fromkeys(intent_domains))[:MAX_SEARCH_SOURCES],
+            })
             if len(discovered) >= MAX_SEARCH_SOURCES * MAX_SEARCH_QUERIES:
                 break
+        diagnostics["search_status"] = (
+            "failed" if diagnostics["successful_search_count"] == 0 else
+            "partial" if diagnostics["failed_search_count"] else "succeeded"
+        )
         sources = tuple(discovered)
+        diagnostics["candidate_source_count"] = len(sources)
         candidate_urls = _candidate_home_urls(sources, expected_name=expected_name or search_name)
         # The user's explicitly supplied official homepage is a candidate to
         # verify, not proof. Seed it ahead of search discoveries so a search
@@ -647,7 +690,12 @@ class OfficialIdentityVerifier:
                     candidate_urls = list(dict.fromkeys([*supplied_candidate, *candidate_urls]))
             except (TypeError, ValueError):
                 pass
+        # Count after seeding the submitted homepage so this reflects the
+        # candidates that will actually be evaluated.
+        diagnostics["eligible_homepage_candidate_count"] = len(candidate_urls)
         if not candidate_urls:
+            diagnostics["resolution_reason"] = "no_eligible_homepage_candidates"
+            publish_diagnostics()
             return None
 
         budget = context.get("fetch_budget")
@@ -657,18 +705,41 @@ class OfficialIdentityVerifier:
         verified: dict[str, VerifiedApplicationIdentity] = {}
 
         for homepage_url in candidate_urls:
+            candidate_diag: dict[str, Any] = {
+                "candidate_domain": urlsplit(homepage_url).hostname or "unknown",
+                "verification_status": "needs_review",
+                "rejection_reason": "homepage_fetch_failed",
+                "documentation_fetch_count": 0,
+                "documentation_rejection_reasons": [],
+            }
+
+            def record_documentation_rejection(reason: str) -> None:
+                reasons = candidate_diag["documentation_rejection_reasons"]
+                if reason not in reasons:
+                    reasons.append(reason)
             try:
                 homepage = initial_fetch if (
                     initial_fetch is not None
                     and _can_reuse_as_homepage(initial_fetch, homepage_url)
                 ) else await self.fetcher(homepage_url, budget=budget)
-            except (WorkerFetchError, ValueError, OSError):
+            except (WorkerFetchError, ValueError, OSError) as exc:
+                candidate_diag["rejection_reason"] = "homepage_fetch_error"
+                candidate_diag["fetch_error_type"] = type(exc).__name__
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
                 continue
-            if not _is_html_success(homepage) or not _homepage_redirect_is_safe(homepage):
+            if not _is_html_success(homepage):
+                candidate_diag["rejection_reason"] = "homepage_fetch_or_content_type_failed"
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
+                continue
+            if not _homepage_redirect_is_safe(homepage):
+                candidate_diag["rejection_reason"] = "homepage_redirect_rejected"
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
                 continue
 
             page = _parse_html(homepage.body)
             if page is None:
+                candidate_diag["rejection_reason"] = "homepage_html_parse_failed"
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
                 continue
             identity = _homepage_identity(
                 homepage,
@@ -676,8 +747,12 @@ class OfficialIdentityVerifier:
                 expected_name=expected_name,
             )
             if identity is None:
+                candidate_diag["rejection_reason"] = "homepage_identity_checks_failed"
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
                 continue
             canonical_name, canonical_domain, website_url = identity
+            candidate_diag["canonical_domain"] = canonical_domain
+            candidate_diag["rejection_reason"] = "linked_documentation_not_verified"
 
             documentation_hint_hosts = _documentation_hint_hosts(sources)
             docs_links = _developer_urls(
@@ -693,20 +768,27 @@ class OfficialIdentityVerifier:
                 first_party_link_verified = _first_party_documentation_link_verified(
                     docs_link, docs_url, canonical_domain
                 )
+                candidate_diag["documentation_fetch_count"] += 1
                 try:
                     docs = await self.fetcher(docs_url, budget=budget)
                 except (WorkerFetchError, ValueError, OSError):
+                    record_documentation_rejection("documentation_fetch_error")
                     continue
                 if not _is_html_success(docs):
+                    record_documentation_rejection("documentation_fetch_or_content_type_failed")
                     continue
                 docs_page = _parse_html(docs.body)
-                if docs_page is None or not _docs_redirect_is_safe(
+                if docs_page is None:
+                    record_documentation_rejection("documentation_html_parse_failed")
+                    continue
+                if not _docs_redirect_is_safe(
                     docs_url,
                     docs.final_url,
                     page=docs_page,
                     canonical_name=canonical_name,
                     canonical_domain=canonical_domain,
                 ):
+                    record_documentation_rejection("documentation_redirect_or_identity_rejected")
                     continue
 
                 # A provider's developer hub may be a navigation page rather
@@ -717,25 +799,34 @@ class OfficialIdentityVerifier:
                     if _is_developer_portal(docs_page) else ()
                 )
                 if _is_developer_portal(docs_page):
+                    if not candidates:
+                        record_documentation_rejection("developer_portal_has_no_documentation_links")
                     for nested_link in candidates:
                         nested_url = nested_link.url
+                        candidate_diag["documentation_fetch_count"] += 1
                         try:
                             nested = await self.fetcher(nested_url, budget=budget)
                         except (WorkerFetchError, ValueError, OSError):
+                            record_documentation_rejection("nested_documentation_fetch_error")
                             continue
                         if not _is_html_success(nested):
+                            record_documentation_rejection("nested_documentation_fetch_or_content_type_failed")
                             continue
                         nested_page = _parse_html(nested.body)
-                        if (
-                            nested_page is not None
-                            and _docs_redirect_is_safe(
-                                nested_url,
-                                nested.final_url,
-                                page=nested_page,
-                                canonical_name=canonical_name,
-                                canonical_domain=canonical_domain,
-                            )
-                            and _docs_canonical_is_safe(
+                        if nested_page is None:
+                            record_documentation_rejection("nested_documentation_html_parse_failed")
+                            continue
+                        if not _docs_redirect_is_safe(
+                            nested_url,
+                            nested.final_url,
+                            page=nested_page,
+                            canonical_name=canonical_name,
+                            canonical_domain=canonical_domain,
+                        ):
+                            record_documentation_rejection("nested_documentation_redirect_or_identity_rejected")
+                            continue
+                        if not (
+                            _docs_canonical_is_safe(
                                 nested_page,
                                 nested.final_url,
                                 urlsplit(nested.final_url).hostname or "",
@@ -743,9 +834,11 @@ class OfficialIdentityVerifier:
                             and _developer_page_matches(nested_page, canonical_name)
                             and _is_developer_documentation(nested_page, nested.final_url)
                         ):
-                            verified_docs = (nested, nested_page)
-                            verified_docs_relationship = "independent_documentation_identity"
-                            break
+                            record_documentation_rejection("nested_documentation_content_not_verified")
+                            continue
+                        verified_docs = (nested, nested_page)
+                        verified_docs_relationship = "independent_documentation_identity"
+                        break
                 elif (
                     _docs_canonical_is_safe(
                         docs_page,
@@ -766,13 +859,19 @@ class OfficialIdentityVerifier:
                     verified_docs = (docs, docs_page)
                     if not _developer_page_matches(docs_page, canonical_name):
                         verified_docs_relationship = "first_party_link"
+                else:
+                    record_documentation_rejection("documentation_content_not_verified")
 
                 if verified_docs is not None:
                     break
 
             if verified_docs is None:
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
                 continue
             docs, docs_page = verified_docs
+            candidate_diag["verification_status"] = "verified"
+            candidate_diag["rejection_reason"] = None
+            diagnostics["candidate_diagnostics"].append(candidate_diag)
             identity_evidence = _evidence_records(
                 canonical_name=canonical_name,
                 canonical_domain=canonical_domain,
@@ -791,7 +890,15 @@ class OfficialIdentityVerifier:
 
         # More than one independently plausible official domain is ambiguous.
         if len(verified) != 1:
+            diagnostics["resolution_reason"] = (
+                "no_unique_official_identity_passed_checks"
+                if not verified else "multiple_official_identity_candidates"
+            )
+            publish_diagnostics()
             return None
+        diagnostics["resolution_status"] = "verified"
+        diagnostics["resolution_reason"] = "official_homepage_and_linked_developer_docs_verified"
+        publish_diagnostics()
         return next(iter(verified.values()))
 
 

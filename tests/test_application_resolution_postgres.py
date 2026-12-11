@@ -15,7 +15,10 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from oauth_investigation_api.worker.application_resolution import VerifiedApplicationIdentity
+from oauth_investigation_api.worker.application_resolution import (
+    VerifiedApplicationIdentity,
+    _sanitize_fetch_observation,
+)
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
 from oauth_investigation_api.worker.safe_http import WorkerFetchResult
 from oauth_investigation_api.worker.config import WorkerSettings
@@ -138,6 +141,24 @@ class FakeEvidenceExtractor:
 
 
 class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
+    def test_fetch_observation_persistence_removes_full_urls_and_query_data(self):
+        sanitized = _sanitize_fetch_observation({
+            "requested_url": "https://user:secret@example.com/oauth/start?client_secret=hidden#fragment",
+            "final_url": "https://login.example.net/callback?code=private",
+            "final_host": "login.example.net",
+            "http_status": 200,
+            "content_type": "text/html; charset=utf-8",
+            "reachable": True,
+            "verification_status": "not_verified",
+        })
+        self.assertEqual(sanitized["requested_host"], "example.com")
+        self.assertEqual(sanitized["final_host"], "login.example.net")
+        self.assertEqual(sanitized["http_status"], 200)
+        self.assertTrue(sanitized["reachable"])
+        serialized = json.dumps(sanitized)
+        for sensitive in ("secret", "/oauth", "callback", "fragment", "private"):
+            self.assertNotIn(sensitive, serialized)
+
     @classmethod
     def setUpClass(cls):
         required = ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")
@@ -145,7 +166,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             raise unittest.SkipTest("Disposable PostgreSQL CI environment is not configured.")
         cls.worker_database_url = worker_dsn()
 
-    def create_run(self, submitted_input="Example App", candidate=None):
+    def create_run(self, submitted_input="Example App", candidate=None, submitted_url=None):
         investigation_id = uuid4()
         run_id = uuid4()
         trace_id = uuid4()
@@ -154,10 +175,10 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             connection.execute(
                 """
                 INSERT INTO private.oauth_investigations
-                    (id, submitted_input, scenario_input)
-                VALUES (%s, %s, '{}'::jsonb)
+                    (id, submitted_input, submitted_url, scenario_input)
+                VALUES (%s, %s, %s, '{}'::jsonb)
                 """,
-                (investigation_id, submitted_input),
+                (investigation_id, submitted_input, submitted_url),
             )
             connection.execute(
                 """
@@ -347,12 +368,38 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "website_url": None,
             "metadata": {},
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Example App",
+            candidate=candidate,
+            submitted_url="https://example.com/oauth/start?client_secret=hidden",
+        )
         repository, lease = self.claim(run_id)
+        def diagnostic_verifier(context):
+            context["diagnostics_callback"]({
+                "diagnostic_version": "identity.v1",
+                "search_status": "partial",
+                "successful_search_count": 2,
+                "failed_search_count": 1,
+                "resolution_status": "needs_review",
+                "resolution_reason": "no_unique_official_identity_passed_checks",
+            })
+            return None
+
+        async def fake_homepage_fetch(url, *, budget):
+            return WorkerFetchResult(
+                requested_url=url,
+                final_url="https://login.example.net/callback?code=private",
+                status_code=200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                body=b"<html><title>Example App</title></html>",
+                redirects_followed=1,
+            )
+
         orchestrator = build_investigation_orchestrator(
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
-            fetcher=lambda *args, **kwargs: self.fail("No network fetch expected."),
+            identity_verifier=diagnostic_verifier,
+            fetcher=fake_homepage_fetch,
         )
 
         result = await orchestrator.run(lease)
@@ -389,6 +436,15 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(run[2])
         self.assertEqual(stage_row[0], "needs_review")
         self.assertEqual(stage_row[1]["resolution_status"], "needs_review")
+        self.assertEqual(stage_row[1]["identity_diagnostics"]["search_status"], "partial")
+        persisted_fetch = stage_row[1]["fetch_observation"]
+        self.assertEqual(persisted_fetch["requested_host"], "example.com")
+        self.assertEqual(persisted_fetch["final_host"], "login.example.net")
+        self.assertEqual(persisted_fetch["http_status"], 200)
+        self.assertTrue(persisted_fetch["reachable"])
+        serialized_fetch = json.dumps(persisted_fetch)
+        for sensitive in ("client_secret", "hidden", "/oauth", "callback", "code", "private"):
+            self.assertNotIn(sensitive, serialized_fetch)
         review = stage_row[2]["reviews"][0]
         self.assertEqual(review["review_type"], "application_identity")
         self.assertEqual(review["status"], "pending")
@@ -418,10 +474,21 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             developer_url="https://docs.brandnew.example/",
             aliases=("Brand New",),
         )
+        def diagnostic_verifier(context):
+            context["diagnostics_callback"]({
+                "diagnostic_version": "identity.v1",
+                "search_status": "succeeded",
+                "successful_search_count": 3,
+                "failed_search_count": 0,
+                "resolution_status": "verified",
+                "resolution_reason": "official_homepage_and_linked_developer_docs_verified",
+            })
+            return identity
+
         orchestrator = build_investigation_orchestrator(
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
-            identity_verifier=lambda context: identity,
+            identity_verifier=diagnostic_verifier,
             fetcher=FakeDocumentationFetcher(),
             evidence_client=FakeEvidenceExtractor(),
         )
