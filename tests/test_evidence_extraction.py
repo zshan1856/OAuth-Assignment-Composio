@@ -187,6 +187,40 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
             [(0, "source_reference_invalid"), (1, "claim_not_atomic")],
         )
 
+    def test_common_abbreviations_do_not_split_an_atomic_claim(self):
+        quote = "Use e.g. the OAuth 2.0 authorization code flow."
+        src = source(excerpt=quote)
+        proposed = claim(src, text=quote, quote=quote)
+        claims, coverage, _ = _validate_model_output(
+            {"claims": [proposed], "limitations": []}, [src]
+        )
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(coverage["oauth_flow"]["status"], "found")
+
+    def test_version_numbers_and_urls_do_not_split_an_atomic_claim(self):
+        quote = "Use OAuth 2.0 at https://example.com/oauth for authorization."
+        src = source(excerpt=quote)
+        proposed = claim(src, text=quote, quote=quote)
+        claims, coverage, _ = _validate_model_output(
+            {"claims": [proposed], "limitations": []}, [src]
+        )
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(coverage["oauth_flow"]["status"], "found")
+
+    def test_independent_sentences_are_still_rejected(self):
+        quote = (
+            "Use the OAuth 2.0 authorization code flow. "
+            "Register the callback URL https://app.example.com/callback."
+        )
+        src = source(excerpt=quote)
+        proposed = claim(src, text=quote, quote=quote)
+        diagnostics = []
+        claims, _, _ = _validate_model_output(
+            {"claims": [proposed], "limitations": []}, [src], diagnostics
+        )
+        self.assertEqual(claims, [])
+        self.assertEqual(diagnostics[0]["category"], "claim_not_atomic")
+
     def test_quote_mismatch_is_rejected_and_category_remains_missing(self):
         src = source()
         proposed = claim(src, quote="The provider supports every OAuth flow.")
