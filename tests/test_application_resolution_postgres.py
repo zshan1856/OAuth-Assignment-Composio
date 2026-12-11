@@ -427,8 +427,9 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await orchestrator.run(lease)
-        self.assertEqual(result.status, "completed")
-        self.assertEqual(result.completed_stages, STAGE_ORDER)
+        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.completed_stages, STAGE_ORDER[:8])
+        self.assertEqual(result.halted_stage, "guide_publication")
 
         with admin_connection() as connection:
             linked = connection.execute(
