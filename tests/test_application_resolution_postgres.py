@@ -166,7 +166,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             raise unittest.SkipTest("Disposable PostgreSQL CI environment is not configured.")
         cls.worker_database_url = worker_dsn()
 
-    def create_run(self, submitted_input="Example App", candidate=None):
+    def create_run(self, submitted_input="Example App", candidate=None, submitted_url=None):
         investigation_id = uuid4()
         run_id = uuid4()
         trace_id = uuid4()
@@ -175,10 +175,10 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             connection.execute(
                 """
                 INSERT INTO private.oauth_investigations
-                    (id, submitted_input, scenario_input)
-                VALUES (%s, %s, '{}'::jsonb)
+                    (id, submitted_input, submitted_url, scenario_input)
+                VALUES (%s, %s, %s, '{}'::jsonb)
                 """,
-                (investigation_id, submitted_input),
+                (investigation_id, submitted_input, submitted_url),
             )
             connection.execute(
                 """
@@ -368,7 +368,11 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "website_url": None,
             "metadata": {},
         }
-        investigation_id, run_id = self.create_run(candidate=candidate)
+        investigation_id, run_id = self.create_run(
+            submitted_input="Example App",
+            candidate=candidate,
+            submitted_url="https://example.com/oauth/start?client_secret=hidden",
+        )
         repository, lease = self.claim(run_id)
         def diagnostic_verifier(context):
             context["diagnostics_callback"]({
@@ -381,11 +385,21 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             })
             return None
 
+        async def fake_homepage_fetch(url, *, budget):
+            return WorkerFetchResult(
+                requested_url=url,
+                final_url="https://login.example.net/callback?code=private",
+                status_code=200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                body=b"<html><title>Example App</title></html>",
+                redirects_followed=1,
+            )
+
         orchestrator = build_investigation_orchestrator(
             repository,
             later_stage_handlers=completed_later_stage_handlers(),
             identity_verifier=diagnostic_verifier,
-            fetcher=lambda *args, **kwargs: self.fail("No network fetch expected."),
+            fetcher=fake_homepage_fetch,
         )
 
         result = await orchestrator.run(lease)
@@ -423,7 +437,14 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage_row[0], "needs_review")
         self.assertEqual(stage_row[1]["resolution_status"], "needs_review")
         self.assertEqual(stage_row[1]["identity_diagnostics"]["search_status"], "partial")
-        self.assertIsNone(stage_row[1]["fetch_observation"])
+        persisted_fetch = stage_row[1]["fetch_observation"]
+        self.assertEqual(persisted_fetch["requested_host"], "example.com")
+        self.assertEqual(persisted_fetch["final_host"], "login.example.net")
+        self.assertEqual(persisted_fetch["http_status"], 200)
+        self.assertTrue(persisted_fetch["reachable"])
+        serialized_fetch = json.dumps(persisted_fetch)
+        for sensitive in ("client_secret", "hidden", "/oauth", "callback", "code", "private"):
+            self.assertNotIn(sensitive, serialized_fetch)
         review = stage_row[2]["reviews"][0]
         self.assertEqual(review["review_type"], "application_identity")
         self.assertEqual(review["status"], "pending")

@@ -675,7 +675,6 @@ class OfficialIdentityVerifier:
         sources = tuple(discovered)
         diagnostics["candidate_source_count"] = len(sources)
         candidate_urls = _candidate_home_urls(sources, expected_name=expected_name or search_name)
-        diagnostics["eligible_homepage_candidate_count"] = len(candidate_urls)
         # The user's explicitly supplied official homepage is a candidate to
         # verify, not proof. Seed it ahead of search discoveries so a search
         # omission cannot silently discard the primary input.
@@ -691,6 +690,9 @@ class OfficialIdentityVerifier:
                     candidate_urls = list(dict.fromkeys([*supplied_candidate, *candidate_urls]))
             except (TypeError, ValueError):
                 pass
+        # Count after seeding the submitted homepage so this reflects the
+        # candidates that will actually be evaluated.
+        diagnostics["eligible_homepage_candidate_count"] = len(candidate_urls)
         if not candidate_urls:
             diagnostics["resolution_reason"] = "no_eligible_homepage_candidates"
             publish_diagnostics()
@@ -708,7 +710,13 @@ class OfficialIdentityVerifier:
                 "verification_status": "needs_review",
                 "rejection_reason": "homepage_fetch_failed",
                 "documentation_fetch_count": 0,
+                "documentation_rejection_reasons": [],
             }
+
+            def record_documentation_rejection(reason: str) -> None:
+                reasons = candidate_diag["documentation_rejection_reasons"]
+                if reason not in reasons:
+                    reasons.append(reason)
             try:
                 homepage = initial_fetch if (
                     initial_fetch is not None
@@ -764,17 +772,23 @@ class OfficialIdentityVerifier:
                 try:
                     docs = await self.fetcher(docs_url, budget=budget)
                 except (WorkerFetchError, ValueError, OSError):
+                    record_documentation_rejection("documentation_fetch_error")
                     continue
                 if not _is_html_success(docs):
+                    record_documentation_rejection("documentation_fetch_or_content_type_failed")
                     continue
                 docs_page = _parse_html(docs.body)
-                if docs_page is None or not _docs_redirect_is_safe(
+                if docs_page is None:
+                    record_documentation_rejection("documentation_html_parse_failed")
+                    continue
+                if not _docs_redirect_is_safe(
                     docs_url,
                     docs.final_url,
                     page=docs_page,
                     canonical_name=canonical_name,
                     canonical_domain=canonical_domain,
                 ):
+                    record_documentation_rejection("documentation_redirect_or_identity_rejected")
                     continue
 
                 # A provider's developer hub may be a navigation page rather
@@ -785,25 +799,34 @@ class OfficialIdentityVerifier:
                     if _is_developer_portal(docs_page) else ()
                 )
                 if _is_developer_portal(docs_page):
+                    if not candidates:
+                        record_documentation_rejection("developer_portal_has_no_documentation_links")
                     for nested_link in candidates:
                         nested_url = nested_link.url
+                        candidate_diag["documentation_fetch_count"] += 1
                         try:
                             nested = await self.fetcher(nested_url, budget=budget)
                         except (WorkerFetchError, ValueError, OSError):
+                            record_documentation_rejection("nested_documentation_fetch_error")
                             continue
                         if not _is_html_success(nested):
+                            record_documentation_rejection("nested_documentation_fetch_or_content_type_failed")
                             continue
                         nested_page = _parse_html(nested.body)
-                        if (
-                            nested_page is not None
-                            and _docs_redirect_is_safe(
-                                nested_url,
-                                nested.final_url,
-                                page=nested_page,
-                                canonical_name=canonical_name,
-                                canonical_domain=canonical_domain,
-                            )
-                            and _docs_canonical_is_safe(
+                        if nested_page is None:
+                            record_documentation_rejection("nested_documentation_html_parse_failed")
+                            continue
+                        if not _docs_redirect_is_safe(
+                            nested_url,
+                            nested.final_url,
+                            page=nested_page,
+                            canonical_name=canonical_name,
+                            canonical_domain=canonical_domain,
+                        ):
+                            record_documentation_rejection("nested_documentation_redirect_or_identity_rejected")
+                            continue
+                        if not (
+                            _docs_canonical_is_safe(
                                 nested_page,
                                 nested.final_url,
                                 urlsplit(nested.final_url).hostname or "",
@@ -811,9 +834,11 @@ class OfficialIdentityVerifier:
                             and _developer_page_matches(nested_page, canonical_name)
                             and _is_developer_documentation(nested_page, nested.final_url)
                         ):
-                            verified_docs = (nested, nested_page)
-                            verified_docs_relationship = "independent_documentation_identity"
-                            break
+                            record_documentation_rejection("nested_documentation_content_not_verified")
+                            continue
+                        verified_docs = (nested, nested_page)
+                        verified_docs_relationship = "independent_documentation_identity"
+                        break
                 elif (
                     _docs_canonical_is_safe(
                         docs_page,
@@ -834,6 +859,8 @@ class OfficialIdentityVerifier:
                     verified_docs = (docs, docs_page)
                     if not _developer_page_matches(docs_page, canonical_name):
                         verified_docs_relationship = "first_party_link"
+                else:
+                    record_documentation_rejection("documentation_content_not_verified")
 
                 if verified_docs is not None:
                     break
