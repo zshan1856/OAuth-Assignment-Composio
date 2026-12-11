@@ -65,7 +65,6 @@ def build_production_consumer(
         evidence_client=evidence_client,
         browser_executor_factory=browser_executor_factory,
         guide_composer=guide_composer,
-        guide_publication_enabled=guide_composer is not None,
         specialized_agent_client=specialized_agent_client,
     )
     orchestrator.assert_ready()
