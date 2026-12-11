@@ -1,10 +1,12 @@
 """Tests for fail-closed construction of the production worker consumer."""
+import asyncio
 import unittest
 
 from oauth_investigation_api.worker.config import WorkerSettings
 from oauth_investigation_api.worker.consumer import WorkerQueueConsumer
 from oauth_investigation_api.worker.main import build_production_consumer
 from oauth_investigation_api.worker.orchestrator import (
+    GuidePublicationApprovalGate,
     PipelineNotReadyError,
     STAGE_ORDER,
     StageExecutionResult,
@@ -55,7 +57,15 @@ class ProductionConsumerFactoryTests(unittest.TestCase):
             object(),
             guide_composer=composer,
         )
-        self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[8:])
+        self.assertEqual(orchestrator.missing_stages, ())
+        gate = orchestrator._handlers["guide_publication"]
+        self.assertIsInstance(gate, GuidePublicationApprovalGate)
+        result = asyncio.run(gate(object()))
+        self.assertEqual(result.status, "blocked")
+        self.assertEqual(
+            result.detail,
+            {"reason": "explicit_user_approval_required"},
+        )
 
         consumer = build_production_consumer(settings(), guide_composer=composer)
         self.assertIsInstance(consumer, WorkerQueueConsumer)
