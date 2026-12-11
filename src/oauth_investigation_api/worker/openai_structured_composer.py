@@ -41,9 +41,45 @@ _SUPPORTED_OPENAI_FORMATS = {
 class OpenAIStructuredGenerationError(RuntimeError):
     """Stable, non-sensitive adapter failure code."""
 
-    def __init__(self, code: str):
+    def __init__(
+        self,
+        code: str,
+        *,
+        http_status: int | None = None,
+        details: dict[str, str] | None = None,
+    ):
         self.code = code
+        self.http_status = http_status
+        self.details = details or {}
         super().__init__(code)
+
+
+def _safe_provider_metadata(value: Any) -> str | None:
+    """Keep only short, identifier-like provider metadata; never persist messages."""
+    if not isinstance(value, str):
+        return None
+    safe = "".join(
+        char for char in value.strip()
+        if char.isalnum() or char in {"_", "-", ".", ":"}
+    )[:80]
+    return safe or None
+
+
+def _provider_error_details(body: dict[str, Any], model: str) -> dict[str, str]:
+    """Extract a strict allowlist of non-secret diagnostic identifiers."""
+    details = {"model": _safe_provider_metadata(model) or "unknown"}
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return details
+    for source_key, target_key in (
+        ("type", "provider_error_type"),
+        ("code", "provider_error_code"),
+        ("param", "provider_error_param"),
+    ):
+        safe = _safe_provider_metadata(error.get(source_key))
+        if safe is not None:
+            details[target_key] = safe
+    return details
 
 
 def _strict_schema_node(node: Any) -> Any:
@@ -292,7 +328,11 @@ class OpenAIStructuredComposer:
                 code = "provider_unavailable"
             else:
                 code = "provider_request_rejected"
-            raise OpenAIStructuredGenerationError(code)
+            raise OpenAIStructuredGenerationError(
+                "provider_request_rejected",
+                http_status=status,
+                details=_provider_error_details(body, self.model),
+            )
 
         if body.get("status") == "incomplete":
             raise OpenAIStructuredGenerationError("provider_output_incomplete")
