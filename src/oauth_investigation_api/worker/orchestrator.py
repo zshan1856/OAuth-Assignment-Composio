@@ -468,8 +468,7 @@ def build_investigation_orchestrator(
         handlers["guide_validation"] = GuideValidationHandler(
             GuideValidationStage(repository)
         )
-    if guide_composer is not None:
-        handlers["guide_publication"] = GuidePublicationApprovalGate()
+    handlers["guide_publication"] = GuidePublicationApprovalGate()
     if later_stage_handlers:
         reserved_names = {
             "application_resolution", "documentation_discovery", "managed_oauth_lookup",
@@ -477,8 +476,7 @@ def build_investigation_orchestrator(
         }
         if guide_composer is not None:
             reserved_names.update({"guide_composition", "guide_validation"})
-        if guide_composer is not None:
-            reserved_names.add("guide_publication")
+        reserved_names.add("guide_publication")
         reserved = set(later_stage_handlers) & reserved_names
         if reserved:
             raise ValueError(
