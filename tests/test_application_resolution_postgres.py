@@ -601,12 +601,21 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             model = "synthetic-evidence-extractor"
 
             async def extract(self, _application, sources):
-                self_source = sources[0]
-                source_id = str(self_source.source_id)
                 quote = "Use the OAuth 2.0 authorization code flow."
-                return {
-                    "claims": [{
-                        "claim_key": "oauth_flow.authorization_code",
+                # Stage 4 must provide a claim for each provider-documentation
+                # source included in this synthetic end-to-end scenario. The
+                # fake fetcher returns the same controlled excerpt for every
+                # discovered documentation URL, so the exact quotation is
+                # present in each source. Composio Stage 3 sources are not
+                # passed to the provider-documentation evidence extractor.
+                claims = []
+                for index, source in enumerate(sources, start=1):
+                    claims.append({
+                        "claim_key": (
+                            "oauth_flow.authorization_code"
+                            if index == 1
+                            else f"oauth_flow.authorization_code.source_{index}"
+                        ),
                         "claim_type": "oauth_flow",
                         "claim_text": quote,
                         "evidence_status": "verified",
@@ -615,14 +624,13 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                         "verification": "verified",
                         "contradiction_group": "",
                         "source_evidence": [{
-                            "source_id": source_id,
+                            "source_id": str(source.source_id),
                             "quote": quote,
                             "location": "OAuth setup",
                             "support_type": "direct",
                         }],
-                    }],
-                    "limitations": [],
-                }
+                    })
+                return {"claims": claims, "limitations": []}
 
         async def synthetic_guide_composer(_context, _schema):
             return draft()
