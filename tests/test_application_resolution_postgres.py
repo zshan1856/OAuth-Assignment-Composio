@@ -523,7 +523,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
 
 
-    async def test_synthetic_pipeline_validates_guide_and_blocks_publication_without_approval(self):
+    async def test_synthetic_pipeline_automatically_publishes_stage_eight_validated_guide(self):
         app_id = uuid4()
         app_suffix = uuid4().hex[:8]
         app_name = f"Example App {app_suffix}"
@@ -668,6 +668,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
             "browser_execution": "browser_execution.output.v1",
             "guide_composition": "guide_composition.output.v1",
             "guide_validation": "guide_validation.output.v1",
+            "guide_publication": "guide_publication.output.v1",
         }
         with admin_connection() as connection:
             run = connection.execute(
@@ -710,20 +711,20 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             run[0],
-            "partial",
+            "completed",
             msg=f"stage_rows={[(row[0], row[1]) for row in stage_rows]}; events={[(row[0], row[1]) for row in events[-5:]]}",
         )
         self.assertIsNotNone(run[1])
         self.assertIsNone(run[2])
         self.assertIsNone(run[3])
-        self.assertEqual({row[0] for row in stage_rows}, set(STAGE_ORDER[:8]))
-        self.assertEqual(len(stage_rows), 8)
+        self.assertEqual({row[0] for row in stage_rows}, set(STAGE_ORDER))
+        self.assertEqual(len(stage_rows), 9)
         for stage_name, status, output in stage_rows:
             self.assertEqual(status, "completed", stage_name)
             self.assertEqual(output["contract_version"], expected_contracts[stage_name], stage_name)
 
         event_types = [row[0] for row in events]
-        for stage_name in STAGE_ORDER[:8]:
+        for stage_name in STAGE_ORDER:
             self.assertGreaterEqual(
                 sum(
                     1 for event_type, payload in events
@@ -738,16 +739,22 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 1,
             )
-        self.assertEqual(event_types[-1], "investigation.partial")
-        self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER[:8]))
-        self.assertEqual(events[-1][1]["stage_name"], "guide_publication")
-        self.assertEqual(events[-1][1]["reason_code"], "explicit_user_approval_required")
+        self.assertEqual(event_types[-1], "investigation.completed")
+        self.assertEqual(events[-1][1]["completed_stages"], list(STAGE_ORDER))
         self.assertTrue(any(row[0] == "completed" for row in test_rows))
         self.assertIn("test.completed", event_types)
 
-        # Stage 8 has validated a complete Guide draft, but Stage 9 must not
-        # publish it until a separate investigation-scoped approval exists.
-        self.assertEqual(published, [])
+        # A valid Stage 8 result is published automatically by Stage 9.
+        self.assertEqual(len(published), 1)
+        self.assertEqual(str(published[0][1]), str(run_id))
+        self.assertEqual(published[0][0], 1)
+        publication_rows = [
+            output for name, status, output in stage_rows
+            if name == "guide_publication" and status == "completed"
+        ]
+        self.assertEqual(len(publication_rows), 1)
+        self.assertEqual(publication_rows[0]["publication_status"], "published")
+        self.assertTrue(publication_rows[0]["guide_version_id"])
         validation_rows = [
             output for name, status, output in stage_rows
             if name == "guide_validation" and status == "completed"
