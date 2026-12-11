@@ -67,7 +67,7 @@ class ApplicationResolverAgentIntegrationTests(unittest.IsolatedAsyncioTestCase)
         stage = ApplicationResolutionStage(object(), agent_client=agent_client)
         stage._read_snapshot = lambda _lease: snapshot
 
-        def persist(_lease, _snapshot, _fetch_observation, verified_identity, assessment):
+        def persist(_lease, _snapshot, _fetch_observation, verified_identity, assessment, _identity_diagnostics=None):
             persisted["verified_identity"] = verified_identity
             persisted["assessment"] = assessment
             return ResolutionExecution("needs_review", None, uuid4(), "identity_not_verified")
@@ -115,7 +115,7 @@ class ApplicationResolverAgentIntegrationTests(unittest.IsolatedAsyncioTestCase)
         stage = ApplicationResolutionStage(object(), agent_client=agent_client)
         stage._read_snapshot = lambda _lease: snapshot
 
-        def persist(_lease, _snapshot, _fetch_observation, verified_identity, assessment):
+        def persist(_lease, _snapshot, _fetch_observation, verified_identity, assessment, _identity_diagnostics=None):
             persisted["verified_identity"] = verified_identity
             persisted["assessment"] = assessment
             return ResolutionExecution("needs_review", None, uuid4(), "insufficient_identity_evidence")
