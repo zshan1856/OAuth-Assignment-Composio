@@ -337,6 +337,48 @@ class GuideCompositionStageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persist_terminal.call_args.args[6], "failed")
         self.assertEqual(persist_terminal.call_args.args[7], "guide_document_too_large")
 
+    async def test_provider_rejection_diagnostics_are_forwarded_to_persistence(self):
+        current_lease = lease()
+        repository = FakeRepository(FakeConnection())
+        stage = GuideCompositionStage(
+            repository,
+            composer=lambda _context, _schema: None,
+        )
+
+        async def failing_composer(_context, _schema):
+            raise OpenAIStructuredGenerationError(
+                "provider_request_rejected",
+                http_status=400,
+                details={
+                    "model": "test-model",
+                    "provider_error_type": "invalid_request_error",
+                    "provider_error_code": "unsupported_value",
+                    "provider_error_param": "text.format.schema",
+                },
+            )
+
+        stage.composer = failing_composer
+        with (
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage._append_event",
+                return_value=(uuid4(), 1, False),
+            ),
+            patch(
+                "oauth_investigation_api.worker.guide_composition_stage.load_guide_composition_input",
+                return_value=snapshot_for(current_lease),
+            ),
+            patch.object(stage, "_persist_terminal") as persist_terminal,
+        ):
+            result = await stage.execute(current_lease)
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.reason, "provider_request_rejected")
+        self.assertEqual(persist_terminal.call_args.kwargs["http_status"], 400)
+        self.assertEqual(
+            persist_terminal.call_args.kwargs["error_details"]["provider_error_code"],
+            "unsupported_value",
+        )
+
     async def test_provider_timeout_is_recorded_as_retryable_failure(self):
         current_lease = lease()
         repository = FakeRepository(FakeConnection())
