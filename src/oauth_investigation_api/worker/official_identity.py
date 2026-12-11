@@ -692,6 +692,8 @@ class OfficialIdentityVerifier:
             except (TypeError, ValueError):
                 pass
         if not candidate_urls:
+            diagnostics["resolution_reason"] = "no_eligible_homepage_candidates"
+            publish_diagnostics()
             return None
 
         budget = context.get("fetch_budget")
@@ -712,7 +714,10 @@ class OfficialIdentityVerifier:
                     initial_fetch is not None
                     and _can_reuse_as_homepage(initial_fetch, homepage_url)
                 ) else await self.fetcher(homepage_url, budget=budget)
-            except (WorkerFetchError, ValueError, OSError):
+            except (WorkerFetchError, ValueError, OSError) as exc:
+                candidate_diag["rejection_reason"] = "homepage_fetch_error"
+                candidate_diag["fetch_error_type"] = type(exc).__name__
+                diagnostics["candidate_diagnostics"].append(candidate_diag)
                 continue
             if not _is_html_success(homepage):
                 candidate_diag["rejection_reason"] = "homepage_fetch_or_content_type_failed"
