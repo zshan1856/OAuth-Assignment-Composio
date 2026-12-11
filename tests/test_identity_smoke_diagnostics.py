@@ -77,6 +77,31 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("/oauth", str(candidate))
         self.assertNotIn("Diagnostic App OAuth", str(candidate))
 
+    async def test_supplied_official_homepage_is_fetched_with_name_and_optional_scenario(self):
+        supplied_url = "https://diagnostic-app.example/company/home"
+        fetched = []
+
+        async def fetcher(url, *, budget):
+            fetched.append(url)
+            if url == supplied_url:
+                return response(url, HOME)
+            if url == "https://docs.diagnostic-app.example/oauth":
+                return response(url, DOCS)
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        result = await run_identity_smoke(
+            "Diagnostic App",
+            official_website_url=supplied_url,
+            scenario_description="Connect our product to Diagnostic App.",
+            searcher=Searcher(),
+            fetcher=fetcher,
+        )
+        self.assertEqual(result["resolution_status"], "verified")
+        self.assertIn(supplied_url, fetched)
+        self.assertNotIn("https://diagnostic-app.example/", fetched)
+        self.assertEqual(result["database_writes"], 0)
+        self.assertEqual(result["queue_claims"], 0)
+
     async def test_focused_search_failure_is_isolated_and_reported_without_urls(self):
         class PartiallyFailingSearcher(Searcher):
             async def search(self, name: str, *, search_intent: str | None = None):
@@ -825,7 +850,10 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             "html_success": True,
             "redirect_safe": True,
             "final_url_fingerprint": accepted_fingerprint,
-            "documentation_rejection_reason": None,
+            # The deterministic verifier selected this exact page after
+            # following a developer portal's own documentation link. The
+            # independent homepage-link diagnostic can still report mismatch.
+            "documentation_rejection_reason": "documentation_application_identity_mismatch",
         }
 
         # A matching homepage domain alone must not erase documentation failure.
@@ -854,6 +882,15 @@ class IdentitySmokeDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(with_accepted["accepted_documentation_fetch"])
         self.assertFalse(with_accepted["documentation"][0]["accepted_for_identity"])
         self.assertTrue(with_accepted["documentation"][1]["accepted_for_identity"])
+        self.assertTrue(with_accepted["documentation"][1]["accepted_by_verifier"])
+        self.assertEqual(
+            with_accepted["documentation"][1]["acceptance_basis"],
+            "exact_documentation_url_selected_by_deterministic_verifier",
+        )
+        self.assertEqual(
+            with_accepted["documentation"][1]["documentation_rejection_reason"],
+            "documentation_application_identity_mismatch",
+        )
         self.assertEqual(
             with_accepted["documentation"][0]["documentation_rejection_reason"],
             "documentation_redirect_or_reciprocal_verification_failed",
