@@ -269,7 +269,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await orchestrator.run(lease)
-        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.status, "blocked")
         self.assertEqual(result.completed_stages, STAGE_ORDER[:8])
         self.assertEqual(result.halted_stage, "guide_publication")
         self.assertEqual(
@@ -325,7 +325,7 @@ class ApplicationResolutionPostgresTests(unittest.IsolatedAsyncioTestCase):
                 "stage.completed",
                 "stage.started",
                 "stage.completed",
-                "investigation.completed",
+                "investigation.partial",
             ],
         )
         stage_two_started = next(
