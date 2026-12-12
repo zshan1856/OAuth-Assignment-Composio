@@ -361,6 +361,23 @@ def _is_unhelpful_url(url: str) -> bool:
     return False
 
 
+def _dedupe_sources(sources: list["_RetrievedSource"]) -> list["_RetrievedSource"]:
+    """Keep the first source for each URL.
+
+    Sources are persisted per URL, so two entries for the same address (for
+    example a searched page that is also a well-known metadata path) would
+    otherwise share one persisted record and fail Stage 7 reconciliation.
+    """
+    kept: list[_RetrievedSource] = []
+    urls: set[str] = set()
+    for item in sources:
+        if item.url in urls:
+            continue
+        kept.append(item)
+        urls.add(item.url)
+    return kept
+
+
 def _research_score(url: str, title: str) -> int:
     text = f"{url} {title}"
     return sum(weight for pattern, weight in _RESEARCH_SIGNALS if pattern.search(text))
@@ -652,6 +669,7 @@ class DocumentationDiscoveryStage:
             )
             await self._fetch_discovery_metadata(snapshot, sources, budget, trusted_host)
 
+        sources = _dedupe_sources(sources)
         output = self._build_output(snapshot, sources)
         output["agent_assessment"] = {
             "status": "not_configured",
@@ -739,6 +757,7 @@ class DocumentationDiscoveryStage:
                         item for item in proposal.get("source_assessments", [])
                         if not (isinstance(item, dict) and item.get("source_id") in irrelevant)
                     ]
+        sources = _dedupe_sources(sources)
         if self.searcher is not None or research_notes:
             agent_assessment = output.get("agent_assessment")
             output = self._build_output(snapshot, sources)
@@ -843,6 +862,9 @@ class DocumentationDiscoveryStage:
             for path in WELL_KNOWN_PATHS:
                 if len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
                     return
+                known = {url for item in sources for url in (item.url, item.canonical_url, item.final_url) if url}
+                if f"https://{host}{path}" in known:
+                    return  # already retrieved, for example by a search result
                 source = await self._retrieve(
                     f"https://{host}{path}", category_hint="provider_configuration",
                     relevance="high", discovery_method="oauth_discovery_metadata",
