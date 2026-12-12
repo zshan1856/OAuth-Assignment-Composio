@@ -749,6 +749,20 @@ class ApplicationResolutionStage:
             )
             candidate_selection_valid = True
             candidates_for_resolution = candidates
+            if verified_identity is not None and selected_choice is None:
+                # The verified official site is the identity; the typed name is
+                # only a lookup hint. A name match on another domain (or an
+                # older unverified row) must not block a run for this site.
+                def _bare(host: str) -> str:
+                    host = (host or "").casefold().rstrip(".")
+                    return host[4:] if host.startswith("www.") else host
+
+                verified_host = _bare(urlsplit(verified_identity.website_url).hostname or "")
+                candidates_for_resolution = [
+                    item for item in candidates
+                    if _bare(item["canonical_domain"]) == verified_host
+                    and item in verified_existing
+                ]
             if selected_choice == "none_of_these":
                 candidates_for_resolution = []
             elif selected_choice is not None:
@@ -1144,21 +1158,14 @@ class ApplicationResolutionStage:
         if existing is None:
             raise ApplicationResolutionError("Canonical identity uniqueness conflict could not be reloaded.")
         existing_aliases = existing[4] if isinstance(existing[4], list) else []
-        existing_names = [existing[1], *(a for a in existing_aliases if isinstance(a, str))]
-        new_names = [identity.canonical_name, *(a for a in identity.aliases if isinstance(a, str))]
-        # "Hugging Face" and "Huggingface" on the same verified domain are the
-        # same product: compare names without spaces or punctuation.
-        same_product_name = bool(
-            {_compact_name(name) for name in existing_names} & {_compact_name(name) for name in new_names}
-            - {""}
-        )
         existing_metadata = _json_object(existing[5])
         existing_decision = resolve_official_domain(
             _identity_evidence_from_metadata(existing_metadata.get("identity_evidence"))
         )
+        # Same verified domain and identity key is the same application,
+        # whatever the user typed ("Huging Face", "hugging-face", ...).
         if (
-            same_product_name
-            and existing[2] == decision.canonical_domain
+            existing[2] == decision.canonical_domain
             and existing[3] == decision.identity_key
             and existing_metadata.get("identity_policy_version") == IDENTITY_POLICY
             and existing_decision.status == "resolved"
