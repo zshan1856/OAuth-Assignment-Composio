@@ -663,7 +663,11 @@ class OfficialIdentityVerifier:
         except (TypeError, ValueError):
             publish("user_supplied_url_invalid")
             return None
-        if not final_host or _is_shared_or_directory_host(final_host):
+        # Directory hosts (github.com, linkedin.com, x.com, ...) are excluded
+        # from search discovery, but when the user names one as the official
+        # site it is a real provider. Only tenant-controlled shared hosting
+        # (for example *.github.io) is refused here.
+        if not final_host or _is_shared_hosting_host(final_host):
             publish("user_supplied_url_shared_or_directory_host")
             return None
 
@@ -1107,7 +1111,12 @@ def _best_same_domain_documentation_url(
             source_host = normalize_dns_hostname(parsed.hostname or "")
         except (TypeError, ValueError):
             continue
-        if parsed.scheme != "https" or source_host != host or parsed.path in ("", "/"):
+        if (
+            parsed.scheme != "https"
+            or not _same_domain_or_subdomain(source_host, host)
+            or _is_shared_hosting_host(source_host)
+            or (source_host == host and parsed.path in ("", "/"))
+        ):
             continue
         rank = _docs_priority(source.url, source.title or "")
         if rank is None:
@@ -1131,7 +1140,12 @@ def _best_homepage_documentation_link(
             if not url:
                 continue
             parsed = urlsplit(url)
-            if normalize_dns_hostname(parsed.hostname or "") != host or parsed.path in ("", "/"):
+            link_host = normalize_dns_hostname(parsed.hostname or "")
+            if (
+                not _same_domain_or_subdomain(link_host, host)
+                or _is_shared_hosting_host(link_host)
+                or (link_host == host and parsed.path in ("", "/"))
+            ):
                 continue
         except (TypeError, ValueError):
             continue

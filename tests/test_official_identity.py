@@ -1077,3 +1077,30 @@ class UserSuppliedDocsRootTests(unittest.IsolatedAsyncioTestCase):
             "verification_homepage_url": "https://acme.example/",
         })
         self.assertEqual(result.developer_url, "https://acme.example/docs")
+
+
+class UserSuppliedDirectoryHostTests(unittest.IsolatedAsyncioTestCase):
+    async def test_github_as_official_site_is_accepted_with_docs_subdomain(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            _has_verified_developer_documentation_url,
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps", "Authorizing OAuth apps - GitHub Docs"),
+            SearchSource("https://someone.github.io/oauth-notes", "OAuth notes"),
+        ])
+        fetcher = FakeFetcher({
+            "https://github.com/": html_response("https://github.com/", BARE_HOME),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+        result = await verifier({
+            "submitted_input": "Github",
+            "verification_homepage_url": "https://github.com/",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result.website_url, "https://github.com/")
+        self.assertEqual(
+            result.developer_url,
+            "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps",
+        )
+        metadata = {"identity_policy_version": "domain.v1", "identity_evidence": list(result.evidence)}
+        self.assertTrue(_has_verified_developer_documentation_url(metadata, result.developer_url, "github.com"))

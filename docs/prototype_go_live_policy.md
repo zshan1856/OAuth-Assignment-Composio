@@ -27,3 +27,8 @@ No table, column, function, API operation, event type or Guide JSON property cha
 
 - When Stage 1 accepts the user-supplied URL, it also picks a documentation starting page on the same host: the most OAuth-relevant web search result (oauth, then auth/token/scope, then docs/developer/api), else a docs link from the homepage, else the homepage itself.
 - If an application still has no verified documentation URL, Stage 2 starts from `https://<canonical_domain>/` and follows its same-host documentation links instead of blocking.
+
+## Named directory hosts and reused applications
+
+- A site the user names as official is accepted even if it is on the search-discovery directory list (github.com, linkedin.com, x.com, ...). Only tenant shared hosting (for example `*.github.io`) is refused. Docs pages on subdomains of the official host (for example `docs.github.com`) can be the documentation starting point.
+- When an existing application is reused and has no `developer_url`, Stage 1 fills it from the fresh identity on the same domain and appends that documentation evidence. Existing values are never overwritten.
