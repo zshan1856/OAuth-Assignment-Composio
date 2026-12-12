@@ -30,12 +30,13 @@ from .lease import WorkerLease, WorkerLeaseRepository
 STAGE_NAME = "guide_composition"
 INPUT_CONTRACT = "guide_composition.input.v1"
 OUTPUT_CONTRACT = "guide_composition.output.v1"
-MAX_COMPOSER_CONTEXT_BYTES = 256 * 1024
+MAX_COMPOSER_CONTEXT_BYTES = 480 * 1024
+MAX_COMPOSER_EXCERPT_CHARS = 4000
 _COMPOSER_STAGE_OUTPUT_OMITTED_KEYS = frozenset({
     "sources", "claims", "tests", "identity_diagnostics", "identity_evidence",
     "fetch_observation", "rejected_claims", "claim_diagnostics",
 })
-MAX_COMPOSER_OUTPUT_BYTES = 96 * 1024
+MAX_COMPOSER_OUTPUT_BYTES = 160 * 1024
 MAX_GUIDE_DOCUMENT_BYTES = 256 * 1024
 
 Composer = Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -59,6 +60,9 @@ def _domain(value: str) -> str:
     return (parsed.hostname or "").lower()
 
 
+DEFAULT_SCENARIO_KEY = "default_third_party_web_app"
+
+
 def _scenario_fields(snapshot: GuideCompositionInput) -> dict[str, Any]:
     raw = snapshot.scenario_input
     environment = raw.get("environment", "unknown")
@@ -67,17 +71,52 @@ def _scenario_fields(snapshot: GuideCompositionInput) -> dict[str, Any]:
     scopes = raw.get("requested_scopes", [])
     if not isinstance(scopes, list) or any(not isinstance(item, str) for item in scopes):
         scopes = []
+    description = raw.get("description") if isinstance(raw.get("description"), str) else None
+    use_case = raw.get("use_case") if isinstance(raw.get("use_case"), str) else None
+    if not (description or "").strip() and not (use_case or "").strip():
+        # The description is optional at submission. Rather than treating a
+        # missing scenario as a blocker, assume the most common integration:
+        # a multi-tenant web app acting on behalf of its users. The guide says
+        # so once, and a submitted description always takes precedence.
+        name = snapshot.application.canonical_name
+        assumed_use_case = (
+            f"A SaaS web application lets its own users connect their {name} account "
+            f"and authorises it to call the {name} API on their behalf, using the "
+            "OAuth 2.0 authorization code flow from a server-side backend."
+        )
+        return {
+            "id": raw.get("id"),
+            "scenario_key": DEFAULT_SCENARIO_KEY,
+            "title": f"Let users connect their {name} account to your web app",
+            "oauth_app_type": "third_party_web_application",
+            "distribution_model": "public_multi_tenant",
+            "environment": "production",
+            "use_case": assumed_use_case,
+            "description": assumed_use_case,
+            "requested_scopes": scopes,
+            "assumed": True,
+        }
     return {
         "id": raw.get("id"),
-        "scenario_key": str(raw.get("scenario_key") or "unknown"),
-        "title": str(raw.get("title") or raw.get("use_case") or "OAuth integration scenario"),
+        "scenario_key": str(raw.get("scenario_key") or "user_described"),
+        "title": str(raw.get("title") or use_case or _first_sentence(description) or "OAuth integration scenario"),
         "oauth_app_type": str(raw.get("oauth_app_type") or "unknown"),
         "distribution_model": str(raw.get("distribution_model") or "unknown"),
         "environment": environment,
-        "use_case": raw.get("use_case") if isinstance(raw.get("use_case"), str) else None,
-        "description": raw.get("description") if isinstance(raw.get("description"), str) else None,
+        "use_case": use_case,
+        "description": description,
         "requested_scopes": scopes,
+        "assumed": False,
     }
+
+
+def _first_sentence(value: str | None, limit: int = 120) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = " ".join(value.split())
+    match = re.match(r"(.+?[.!?])(\s|$)", text)
+    sentence = match.group(1) if match else text
+    return sentence if len(sentence) <= limit else sentence[: limit - 3].rstrip() + "..."
 
 
 def _source_type(source: Any) -> str:
@@ -116,74 +155,111 @@ def _evidence_coverage(snapshot: GuideCompositionInput) -> str:
     return "unknown"
 
 
-def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, Any]]:
-    """Carry forward upstream limitations even if the narrative model omits them."""
-    result: list[dict[str, Any]] = []
+_INTERNAL_NOTE_MARKERS = (
+    "specialist", "advisory", "model-proposed", "deterministic", "storage limit",
+    "supplied source records", "supplied records", "no external sources",
+    "bounded attempt", "per-attempt", "execution cap", "could not be fully retrieved",
+    "retrievable, usable excerpt", "persisted claim", "contract validation",
+    "agent-executable", "_agent_", "not_configured",
+)
+# Stages whose limitations describe how the pipeline ran rather than what a
+# developer needs to know. The testing section already reports test coverage.
+_PIPELINE_NOTE_STAGES = frozenset({"application_resolution", "test_planning", "browser_execution"})
+
+
+def _is_internal_note(stage_name: str, description: str) -> bool:
+    lowered = description.casefold()
+    if stage_name in _PIPELINE_NOTE_STAGES:
+        return True
+    if " " not in description.strip():
+        return True  # bare diagnostic codes such as test_planner_agent_invalid
+    return any(marker in lowered for marker in _INTERNAL_NOTE_MARKERS)
+
+
+def _upstream_limitation_texts(snapshot: GuideCompositionInput) -> list[tuple[str, str]]:
+    collected: list[tuple[str, str]] = []
     for stage in snapshot.stages:
         raw = stage.output_json.get("limitations", [])
         raw = list(raw) if isinstance(raw, list) else []
         assessment = stage.output_json.get("agent_assessment")
         if isinstance(assessment, dict):
             agent_status = assessment.get("status")
-            agent_name = stage.stage_name
             if agent_status in {
                 "refused", "not_configured", "unavailable", "rate_limited",
                 "incomplete", "invalid",
             }:
                 failure_code = assessment.get("failure_code")
                 detail = f" ({failure_code})" if isinstance(failure_code, str) and failure_code else ""
-                raw.append(f"{agent_name} specialist agent {agent_status}{detail}.")
+                raw.append(f"{stage.stage_name} specialist agent {agent_status}{detail}.")
             agent_limitations = assessment.get("limitations", [])
             if isinstance(agent_limitations, list):
                 raw.extend(agent_limitations)
         if stage.stage_name == "managed_oauth_lookup":
-            raw = [*raw, *map_managed_oauth(stage).get("limitations", [])] if isinstance(raw, list) else map_managed_oauth(stage).get("limitations", [])
-        if not isinstance(raw, list):
+            raw = [*raw, *map_managed_oauth(stage).get("limitations", [])]
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                collected.append((stage.stage_name, " ".join(item.split())))
+    return collected
+
+
+def _pipeline_notes(snapshot: GuideCompositionInput) -> list[str]:
+    """Internal diagnostics kept for transparency in metadata, not shown as limitations."""
+    notes: list[str] = []
+    seen: set[str] = set()
+    for stage_name, description in _upstream_limitation_texts(snapshot):
+        if not _is_internal_note(stage_name, description):
             continue
-        for index, item in enumerate(raw, start=1):
-            if not isinstance(item, str) or not item.strip():
-                continue
-            description = " ".join(item.split())
-            lowered = description.casefold()
-            if "conflict" in lowered or "contradict" in lowered:
-                category = "source_conflict"
-            elif "approval" in lowered or "review" in lowered:
-                category = "approval_uncertainty"
-            elif stage.stage_name == "managed_oauth_lookup":
-                category = "provider_policy_uncertainty"
-            elif stage.stage_name in {"test_planning", "browser_execution"}:
-                category = "testing_gap"
-            elif stage.stage_name in {"documentation_discovery", "evidence_extraction"}:
-                category = "documentation_gap"
-            else:
-                category = "other"
-            severity = "high" if any(word in lowered for word in ("failed", "blocked", "conflict", "unavailable")) else (
-                "medium" if any(word in lowered for word in (
-                    "partial", "missing", "truncated", "unknown", "refused",
-                    "not_configured", "rate_limited", "incomplete", "invalid",
-                )) else "low"
-            )
-            next_action = (
-                "Resolve the conflicting official statements before relying on this requirement."
-                if category == "source_conflict" else
-                "Confirm the current approval requirements with the provider."
-                if category == "approval_uncertainty" else
-                "Confirm managed OAuth availability and provider-side setup requirements."
-                if category == "provider_policy_uncertainty" else
-                "Complete the remaining read-only or human-owned verification steps."
-                if category == "testing_gap" else
-                "Locate or review authoritative documentation for this requirement."
-                if category == "documentation_gap" else
-                "Review this limitation before proceeding."
-            )
-            result.append({
-                "limitation_key": f"{stage.stage_name}-{index}",
-                "category": category,
-                "description": description,
-                "severity": severity,
-                "related_claim_keys": [],
-                "recommended_next_action": next_action,
-            })
+        note = f"{stage_name}: {description}"
+        if note.casefold() not in seen:
+            seen.add(note.casefold())
+            notes.append(note)
+    return notes
+
+
+def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, Any]]:
+    """Carry forward developer-relevant upstream limitations even if the model omits them."""
+    result: list[dict[str, Any]] = []
+    counters: Counter[str] = Counter()
+    for stage_name, description in _upstream_limitation_texts(snapshot):
+        if _is_internal_note(stage_name, description):
+            continue
+        counters[stage_name] += 1
+        index = counters[stage_name]
+        lowered = description.casefold()
+        if "conflict" in lowered or "contradict" in lowered:
+            category = "source_conflict"
+        elif "approval" in lowered or "review" in lowered:
+            category = "approval_uncertainty"
+        elif stage_name == "managed_oauth_lookup":
+            category = "provider_policy_uncertainty"
+        elif stage_name in {"documentation_discovery", "evidence_extraction"}:
+            category = "documentation_gap"
+        else:
+            category = "other"
+        severity = "high" if any(word in lowered for word in ("failed", "blocked", "conflict", "unavailable")) else (
+            "medium" if any(word in lowered for word in (
+                "partial", "missing", "truncated", "unknown", "refused",
+            )) else "low"
+        )
+        next_action = (
+            "Resolve the conflicting official statements before relying on this requirement."
+            if category == "source_conflict" else
+            "Confirm the current approval requirements with the provider."
+            if category == "approval_uncertainty" else
+            "Confirm managed OAuth availability and provider-side setup requirements."
+            if category == "provider_policy_uncertainty" else
+            "Check the provider's current documentation for this requirement."
+            if category == "documentation_gap" else
+            "Review this limitation before proceeding."
+        )
+        result.append({
+            "limitation_key": f"{stage_name}-{index}",
+            "category": category,
+            "description": description,
+            "severity": severity,
+            "related_claim_keys": [],
+            "recommended_next_action": next_action,
+        })
     return result
 
 
@@ -211,6 +287,105 @@ def _merge_mandatory_limitations(
     return merged
 
 
+EVIDENCE_POINTS = 40
+COVERAGE_POINTS = 20
+VERIFICATION_POINTS = 20
+ROUTE_POINTS = 20
+_EVIDENCE_TARGET_CLAIMS = 15
+
+
+def _readiness(
+    snapshot: GuideCompositionInput,
+    coverage: str,
+    managed_auth: dict[str, Any],
+    status_counts: Counter[str],
+    total_tests: int,
+) -> dict[str, Any]:
+    """Deterministic 0-100 score: how far a developer can rely on this guide.
+
+    Computed only from the trusted snapshot so Stage 8 can rebuild it exactly.
+    """
+    verified = [
+        claim for claim in snapshot.claims
+        if claim.verification == "verified"
+        and claim.evidence_level in {"official_documentation", "confirmed_through_testing"}
+    ]
+    if not snapshot.claims and not snapshot.sources:
+        return {
+            "score": None,
+            "score_explanation": [],
+            "evidence_coverage": coverage,
+            "assessment_status": "not_assessed",
+        }
+    evidence_points = round(EVIDENCE_POINTS * min(len(verified), _EVIDENCE_TARGET_CLAIMS) / _EVIDENCE_TARGET_CLAIMS)
+    coverage_points = {"complete": COVERAGE_POINTS, "partial": COVERAGE_POINTS // 2}.get(coverage, 0)
+    passed = status_counts.get("passed", 0)
+    failed = status_counts.get("failed", 0)
+    executed = passed + failed + status_counts.get("inconclusive", 0)
+    verification_points = (
+        round(VERIFICATION_POINTS * passed / executed) if executed else 0
+    )
+    managed_ready = (
+        managed_auth.get("availability") == "available"
+        and managed_auth.get("custom_oauth_app_required") == "not_required"
+    )
+    official_sources = sum(
+        1 for source in snapshot.sources
+        if source.source_authority == "official" and source.retrieval_status == "retrieved"
+        and source.stage_name == "documentation_discovery"
+    )
+    route_points = ROUTE_POINTS if managed_ready else (ROUTE_POINTS // 2 if official_sources >= 3 else 0)
+    explanation = [
+        {
+            "factor": "Official evidence",
+            "impact": "high" if evidence_points >= 30 else "medium" if evidence_points >= 15 else "low",
+            "points": evidence_points,
+            "explanation": (
+                f"{len(verified)} requirement(s) are quoted verbatim from official documentation "
+                f"({EVIDENCE_POINTS} points at {_EVIDENCE_TARGET_CLAIMS} or more)."
+            ),
+            "evidence_claim_keys": [claim.claim_key or str(claim.id) for claim in verified][:20],
+        },
+        {
+            "factor": "Topic coverage",
+            "impact": "high" if coverage_points == COVERAGE_POINTS else "medium" if coverage_points else "low",
+            "points": coverage_points,
+            "explanation": {
+                "complete": "Every OAuth topic the agent looks for was found in official documentation.",
+                "partial": "Some OAuth topics were found in official documentation; others remain open.",
+            }.get(coverage, "Official documentation coverage of the OAuth topics is limited or unknown."),
+            "evidence_claim_keys": [],
+        },
+        {
+            "factor": "Automated verification",
+            "impact": "high" if verification_points >= 15 else "medium" if verification_points else "low",
+            "points": verification_points,
+            "explanation": (
+                f"{passed} of {executed} executed check(s) passed ({total_tests} planned)."
+                if executed else "No automated checks were executed."
+            ),
+            "evidence_claim_keys": [],
+        },
+        {
+            "factor": "Ready-made route",
+            "impact": "high" if route_points == ROUTE_POINTS else "medium" if route_points else "low",
+            "points": route_points,
+            "explanation": (
+                "Composio managed OAuth is available, so no custom OAuth app or provider review is needed for that route."
+                if managed_ready else
+                f"No managed route; {official_sources} official documentation page(s) describe the self-built route."
+            ),
+            "evidence_claim_keys": [],
+        },
+    ]
+    return {
+        "score": max(0, min(100, evidence_points + coverage_points + verification_points + route_points)),
+        "score_explanation": explanation,
+        "evidence_coverage": coverage,
+        "assessment_status": "assessed" if verified else "provisional",
+    }
+
+
 def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> dict[str, Any]:
     app = snapshot.application
     latest_stages = {stage.stage_name: stage for stage in snapshot.stages}
@@ -232,6 +407,10 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
         claims.append({
             "claim_key": claim.claim_key or str(claim.id),
             "claim_text": claim.claim_text,
+            "plain_summary": (
+                claim.metadata.get("summary")
+                if isinstance(claim.metadata.get("summary"), str) else None
+            ),
             "claim_value": claim.metadata.get("claim_value"),
             "claim_category": claim.metadata.get("claim_type") or "unknown",
             "evidence_level": claim.evidence_level,
@@ -351,12 +530,7 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
         },
         "scenario": _scenario_fields(snapshot),
         "managed_auth": managed_auth,
-        "readiness": {
-            "score": None,
-            "score_explanation": [],
-            "evidence_coverage": coverage,
-            "assessment_status": "provisional" if snapshot.claims or sources else "not_assessed",
-        },
+        "readiness": _readiness(snapshot, coverage, managed_auth, status_counts, total),
         "testing": {
             "overall_status": overall,
             "checks_performed": checks_performed,
@@ -401,11 +575,42 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
             "investigation_run_id": str(snapshot.run_id),
             "source_count": len(sources),
             "claim_count": len(claims),
+            "pipeline_notes": _pipeline_notes(snapshot),
         },
     }
     if set(backend_fields) != set(BACKEND_OWNED_FIELDS):
         raise GuideCompositionError("backend_field_assembly_invalid")
     return backend_fields
+
+
+COMPOSER_INSTRUCTIONS = [
+    # Audience and goal
+    "Write for a developer who must decide today whether and how to integrate this provider. Be concrete, specific and brief; no filler, no generic OAuth tutorials, no restating the obvious.",
+    "Write the guide for the supplied scenario. If scenario.assumed is true, the user gave no description: write for that assumed scenario and mention the assumption once in overview.tldr. Never create a setup step, blocker or prerequisite that only asks someone to clarify the scenario.",
+    # Evidence discipline
+    "Facts about the provider (endpoints, scopes, redirect URI rules, credentials, approval requirements, token behaviour, policies) must come from the supplied claims or source excerpts. Cite claim keys in evidence_claim_keys wherever a claim supports a statement. If only a source excerpt states it, leave evidence_claim_keys empty. Never invent claim keys, URLs or scope names.",
+    "Use claim applicability and the source page context: when the provider has several app types (for example GitHub Apps versus OAuth apps, internal versus public apps), say which type each fact applies to and do not mix them.",
+    "Prefer evidence_summary entries with claim_value for exact values such as endpoint URLs, scope names, limits and lifetimes.",
+    # Estimates (approved: labelled estimates are allowed)
+    "Always give an estimate for overview.difficulty, estimates.setup_effort and estimates.approval_wait. Use basis official_documentation when the documentation states it, inferred when you derive it from the evidence (for example the number and kind of setup steps, whether review or verification is mentioned, plan requirements), and set the matching confidence (high, medium, low). Use unknown or null only when there is truly no basis at all.",
+    "Difficulty rubric: easy = self-serve registration, standard authorization code flow, no review, under 1 hour. moderate = several configuration choices or app types, sensitive scopes, or a paid plan, 1 to 4 hours. difficult = mandatory app review, security assessment, domain or business verification, or partner approval. very_difficult = restricted partner programmes or multi-week audits. Give two to five difficulty_reasons tied to evidence.",
+    "Setup effort: give minimum_hours and maximum_hours for a competent developer following this guide, and make it consistent with the sum of setup_steps estimated_minutes. List the assumptions.",
+    "Approval wait: if the evidence does not mention any review, verification or approval for the scenario, use status not_required with basis inferred and confidence medium or low, minimum_days 0 and maximum_days 0, and say in notes that no review step is documented for this scenario. If review is documented, give a day range and status known or variable.",
+    "If managed_auth.availability is available and custom_oauth_app_required is not_required, the Composio managed route needs no provider app and no provider review for the developer. Explain that in overview.recommended_path, and still document the self-built route in setup_steps.",
+    # Structure
+    "overview.tldr: two to four sentences: the recommended route, difficulty, effort range and approval wait, and the single most important gotcha.",
+    "overview.recommended_path: managed_auth, custom_oauth_app or either, with a one or two sentence rationale.",
+    "setup_steps: the end-to-end path to a working self-built OAuth integration for the scenario: register the app, configure redirect URIs, choose scopes or permissions, obtain credentials, implement the authorization and token exchange, handle refresh, and request review if required. Usually four to eight steps. Each step needs concrete instructions, form_fields when the provider shows a registration form, a portal_url when one is known from the sources, estimated_minutes, and warnings for gotchas.",
+    "oauth_configuration: fill app_types, endpoints, pkce, token_behavior, supported_flows, redirect_uri_requirements, scopes and credentials_required from the evidence. An authorization code flow always needs a client identifier; list the client ID and, for confidential clients, the client secret, marked sensitive.",
+    "overview.common_pitfalls: three to six provider-specific mistakes that cost developers time, each with prevention, cited where possible.",
+    "approval: describe review stages, requirements and possible_rejection_reasons only when evidence supports them; otherwise keep them empty and explain the status.",
+    "agent_vs_human: be specific about which steps an agent can do (reading docs, generating config, writing the code) and which need a human (signing in, accepting terms, creating secrets, submitting for review).",
+    "blockers: only real risks that can stop or delay the integration (review, verification, plan requirements, restrictions). Do not list missing documentation as a blocker; put documentation gaps in limitations.",
+    "limitations: at most five, each a developer-relevant uncertainty with a recommended next action. Do not mention the agent, pipeline, stages, specialists, excerpts or validation.",
+    # Safety
+    "Do not claim a planned test was executed. Do not include secrets or credential values.",
+    "Return only the composer-owned Guide JSON sections.",
+]
 
 
 def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
@@ -439,21 +644,14 @@ def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
                 "title": source.title,
                 "authority": source.source_authority,
                 "retrieval_status": source.retrieval_status,
-                "excerpt": source.content_excerpt,
+                # Claims carry the verbatim evidence; excerpts give context.
+                "excerpt": (source.content_excerpt or "")[:MAX_COMPOSER_EXCERPT_CHARS] or None,
             }
             for source in snapshot.sources
         ],
         "claims": [claim.model_dump(mode="json") for claim in snapshot.claims],
         "tests": [test.model_dump(mode="json") for test in snapshot.tests],
-        "instructions": [
-            "Use only the supplied evidence and scenario.",
-            "Do not invent OAuth endpoints, scopes, redirect URI rules, approval requirements, or provider policies.",
-            "Cite supplied evidence claim keys wherever a claim supports a statement. When no claim supports a material OAuth instruction, flow, scope, credential, approval requirement or blocker, you may still include it only if a supplied source excerpt states it; leave its evidence_claim_keys empty, never invent claim keys, and record in limitations that it is taken from documentation but not evidence-verified.",
-            "Distinguish confirmed facts, inferences, unknowns, and human actions.",
-            "Do not claim a planned test was executed.",
-            "Do not include secrets or credentials.",
-            "Return only the nine composer-owned Guide JSON sections.",
-        ],
+        "instructions": COMPOSER_INSTRUCTIONS,
     }
     encoded = json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_COMPOSER_CONTEXT_BYTES:
@@ -514,6 +712,108 @@ def _validate_composer_material_support(
     )
 
 
+def _fill_effort_from_steps(draft: dict[str, Any]) -> dict[str, Any]:
+    """Derive an effort range from step minutes when the model left it empty."""
+    estimates = draft.get("estimates")
+    steps = draft.get("setup_steps")
+    if not isinstance(estimates, dict) or not isinstance(steps, list):
+        return draft
+    effort = estimates.get("setup_effort")
+    if not isinstance(effort, dict) or effort.get("minimum_hours") is not None or effort.get("maximum_hours") is not None:
+        return draft
+    minutes = [
+        step.get("estimated_minutes") for step in steps
+        if isinstance(step, dict) and isinstance(step.get("estimated_minutes"), int)
+        and step.get("required", True)
+    ]
+    if not minutes:
+        return draft
+    total_hours = sum(minutes) / 60
+    filled = {
+        **effort,
+        "minimum_hours": round(total_hours, 1),
+        "maximum_hours": round(max(total_hours * 2, total_hours + 0.5), 1),
+        "basis": "inferred",
+        "assumptions": [
+            *[item for item in effort.get("assumptions", []) if isinstance(item, str)],
+            "Derived from the estimated minutes of the required setup steps; the upper bound allows for debugging and review.",
+        ],
+    }
+    filled["confidence"] = "low"
+    return {**draft, "estimates": {**estimates, "setup_effort": filled}}
+
+
+_CLARIFY_SCENARIO = re.compile(r"clarif|unspecified scenario|scenario (?:is )?(?:unspecified|unknown|undefined)", re.IGNORECASE)
+MIN_CLAIMS_FOR_ESTIMATES = 5
+MAX_COMPOSER_LIMITATIONS = 5
+
+
+def guide_usefulness_issues(draft: dict[str, Any], claim_count: int) -> list[str]:
+    """Developer-usefulness gate for a composer draft (separate from safety checks)."""
+    issues: list[str] = []
+    overview = draft.get("overview") if isinstance(draft.get("overview"), dict) else {}
+    estimates = draft.get("estimates") if isinstance(draft.get("estimates"), dict) else {}
+    effort = estimates.get("setup_effort") if isinstance(estimates.get("setup_effort"), dict) else {}
+    wait = estimates.get("approval_wait") if isinstance(estimates.get("approval_wait"), dict) else {}
+    steps = [item for item in draft.get("setup_steps", []) if isinstance(item, dict)]
+    oauth = draft.get("oauth_configuration") if isinstance(draft.get("oauth_configuration"), dict) else {}
+    if not str(overview.get("tldr") or "").strip():
+        issues.append("overview.tldr is empty: give the route, difficulty, effort, approval wait and top gotcha.")
+    if claim_count >= MIN_CLAIMS_FOR_ESTIMATES:
+        if overview.get("difficulty") == "unknown":
+            issues.append("overview.difficulty is unknown: apply the difficulty rubric and give a labelled estimate.")
+        if effort.get("minimum_hours") is None or effort.get("maximum_hours") is None:
+            issues.append("estimates.setup_effort has no hour range: estimate it from the setup steps.")
+        if wait.get("status") == "unknown":
+            issues.append("estimates.approval_wait is unknown: follow the approval-wait instruction and label the basis and confidence.")
+        if len(steps) < 3:
+            issues.append("setup_steps has fewer than three steps: describe the full self-built path from registration to a working token exchange.")
+    for collection, label in (
+        (steps, "setup_steps"),
+        (draft.get("blockers", []), "blockers"),
+        (draft.get("prerequisites", []), "prerequisites"),
+    ):
+        for item in collection if isinstance(collection, list) else []:
+            if isinstance(item, dict) and _CLARIFY_SCENARIO.search(
+                f"{item.get('title', '')} {item.get('description', '')}"
+            ):
+                issues.append(f"{label} contains a 'clarify the scenario' item: write for the supplied scenario instead.")
+                break
+    flows_text = " ".join(
+        f"{item.get('flow', '')} {item.get('description', '')}"
+        for item in oauth.get("supported_flows", []) if isinstance(item, dict)
+    ).casefold()
+    if "authorization code" in flows_text and not oauth.get("credentials_required"):
+        issues.append("oauth_configuration.credentials_required is empty although an authorization code flow is described.")
+    limitations = draft.get("limitations")
+    if isinstance(limitations, list) and len(limitations) > MAX_COMPOSER_LIMITATIONS:
+        issues.append(f"limitations has {len(limitations)} items: keep the five most important for a developer.")
+    return issues
+
+
+async def _repair_draft(
+    composer: Composer,
+    context: dict[str, Any],
+    schema: dict[str, Any],
+    draft: dict[str, Any],
+    issues: list[str],
+) -> dict[str, Any] | None:
+    repair_context = {
+        **context,
+        "previous_draft": draft,
+        "repair_feedback": issues,
+        "instructions": [
+            *context["instructions"],
+            "A previous draft is supplied with repair_feedback. Return a complete improved draft that fixes every feedback item while keeping all evidence rules.",
+        ],
+    }
+    try:
+        repaired = await composer(repair_context, schema)
+    except Exception:
+        return None
+    return repaired if isinstance(repaired, dict) else None
+
+
 async def compose_guide(
     snapshot: GuideCompositionInput,
     composer: Composer,
@@ -548,8 +848,26 @@ async def compose_guide(
     if len(draft_bytes) > MAX_COMPOSER_OUTPUT_BYTES:
         raise GuideCompositionError("composer_output_too_large")
     _validate_composer_material_support(draft, snapshot)
+    issues_before = guide_usefulness_issues(draft, len(snapshot.claims))
+    issues_after = issues_before
+    repaired_used = False
+    if issues_before:
+        repaired = await _repair_draft(composer, context, schema, draft, issues_before)
+        if repaired is not None and "limitations" in repaired:
+            try:
+                repaired_bytes = json.dumps(
+                    repaired, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                ).encode("utf-8")
+                if len(repaired_bytes) <= MAX_COMPOSER_OUTPUT_BYTES:
+                    _validate_composer_material_support(repaired, snapshot)
+                    candidate_issues = guide_usefulness_issues(repaired, len(snapshot.claims))
+                    if len(candidate_issues) < len(issues_before):
+                        draft, issues_after, repaired_used = repaired, candidate_issues, True
+            except (TypeError, ValueError, GuideCompositionError):
+                pass
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
+        draft = _fill_effort_from_steps(draft)
         draft = _merge_mandatory_limitations(draft, snapshot)
         guide = assemble_guide_document(draft, backend_fields)
     except Exception:
@@ -563,6 +881,11 @@ async def compose_guide(
             "model": getattr(composer, "model", None) or "unknown",
             "structured_output": "composer_only_schema",
             "schema_version": "oauth-guide-1.0",
+            "quality_gate": {
+                "issues_before_repair": issues_before,
+                "repair_applied": repaired_used,
+                "remaining_issues": issues_after,
+            },
         },
     }
 

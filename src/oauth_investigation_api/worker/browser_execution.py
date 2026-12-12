@@ -34,7 +34,7 @@ from ..network_policy import normalize_dns_hostname
 STAGE_NAME = "browser_execution"
 INPUT_CONTRACT = "browser_execution.input.v1"
 OUTPUT_CONTRACT = "browser_execution.output.v1"
-MAX_AGENT_TESTS_PER_STAGE = 4
+MAX_AGENT_TESTS_PER_STAGE = 12
 MAX_REQUESTS_PER_TEST = 24
 MAX_BYTES_PER_TEST = 4 * 1024 * 1024
 MAX_RESOURCE_BYTES = 1024 * 1024
@@ -49,7 +49,12 @@ SENSITIVE_QUERY_KEYS = {
     "authorization", "signature", "sig", "key", "access_key",
     "state", "nonce", "assertion", "jwt",
 }
-ALLOWED_AGENT_TEST_TYPES = {"documentation_verification", "evidence_reconciliation"}
+ALLOWED_AGENT_TEST_TYPES = {"documentation_verification", "evidence_reconciliation", "endpoint_probe"}
+PROBE_QUERY = {
+    "client_id": "oauth-guide-probe-invalid-client",
+    "response_type": "code",
+    "redirect_uri": "https://example.invalid/oauth/callback",
+}
 PRODUCER = {
     "producer_type": "deterministic_service",
     "producer_name": STAGE_NAME,
@@ -271,6 +276,33 @@ def _validate_plan_sources(
     return bool(hosts), hosts
 
 
+def _validated_probe_host(item: dict[str, Any], canonical_domain: str) -> str | None:
+    """Return the probe host when the planned probe is exactly the approved harmless request."""
+    plan = item.get("plan")
+    probe = plan.get("probe_url") if isinstance(plan, dict) else None
+    if not isinstance(probe, str):
+        return None
+    try:
+        parsed = urlsplit(probe)
+        if not parsed.hostname:
+            return None
+        host = normalize_dns_hostname(parsed.hostname)
+        domain = normalize_dns_hostname(canonical_domain)
+    except (TypeError, ValueError):
+        return None
+    if domain.startswith("www."):
+        domain = domain[4:]
+    if not (host == domain or host.endswith("." + domain)):
+        return None
+    if dict(parse_qsl(parsed.query, keep_blank_values=True)) != PROBE_QUERY or parsed.fragment:
+        return None
+    try:
+        _safe_browser_url(probe, {host})
+    except BrowserExecutionError:
+        return None
+    return host
+
+
 def _excerpt_around(text: str, quote: str, limit: int = 500) -> str:
     normalized_text = _normalise_visible_text(text)
     normalized_quote = _normalise_visible_text(quote)
@@ -450,18 +482,50 @@ class PlaywrightBrowserExecutor:
             await context.route("**/*", handle_route)
             page = await context.new_page()
             page.on("popup", lambda popup: asyncio.create_task(popup.close()))
+            if item.get("test_type") == "endpoint_probe":
+                probe_result = await self._probe_endpoint(
+                    page, plan, allowed_hosts, assertions, artifacts
+                )
+                failed = any(a["status"] == "failed" for a in assertions)
+                elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+                return BrowserTestResult(
+                    status="failed" if failed else "completed",
+                    execution_result=probe_result,
+                    assertions=assertions,
+                    artifacts=artifacts,
+                    browser_metadata={
+                        "engine": "chromium",
+                        "browser_version": self._browser.version,
+                        "duration_ms": elapsed_ms,
+                        "request_count": request_count,
+                        "blocked_request_count": blocked_request_count,
+                        "response_bytes": response_bytes,
+                        "network_observations": network_observations[:MAX_REQUESTS_PER_TEST],
+                        "cookies_persisted": False,
+                        "service_workers": "blocked",
+                        "downloads": "disabled",
+                        "websockets": "blocked",
+                        "network_transport": "dns_pinned_safe_https_fetcher",
+                    },
+                )
             source_results = []
+            page_cache: dict[str, tuple[int | None, str, str]] = {}
             for ref in plan["source_refs"]:
                 source_url = _safe_browser_url(ref["source_url"], allowed_hosts)
                 try:
-                    response = await page.goto(
-                        source_url,
-                        wait_until="domcontentloaded",
-                        timeout=PAGE_NAVIGATION_TIMEOUT_MS,
-                    )
-                    status_code = response.status if response is not None else None
-                    title = (await page.title())[:300]
-                    visible_text = (await page.locator("body").inner_text(timeout=3000))[:MAX_PAGE_TEXT_CHARS]
+                    if source_url in page_cache:
+                        # Several quotes on one page are checked from one visit.
+                        status_code, title, visible_text = page_cache[source_url]
+                    else:
+                        response = await page.goto(
+                            source_url,
+                            wait_until="domcontentloaded",
+                            timeout=PAGE_NAVIGATION_TIMEOUT_MS,
+                        )
+                        status_code = response.status if response is not None else None
+                        title = (await page.title())[:300]
+                        visible_text = (await page.locator("body").inner_text(timeout=3000))[:MAX_PAGE_TEXT_CHARS]
+                        page_cache[source_url] = (status_code, title, visible_text)
                     normalized_visible = _normalise_visible_text(visible_text)
                     quote = _normalise_visible_text(ref["quote"])
                     matched = bool(quote) and quote.casefold() in normalized_visible.casefold()
@@ -520,6 +584,10 @@ class PlaywrightBrowserExecutor:
                 execution_result={
                     "contract_version": "browser_test_result.v1",
                     "outcome": "quotes_visible" if passed else "one_or_more_quotes_not_verified",
+                    "summary": (
+                        f"{sum(a['status'] == 'passed' for a in assertions)} of {len(assertions)} quoted "
+                        "requirement(s) are still visible on the live official page."
+                    ),
                     "source_results": source_results,
                     "assertion_count": len(assertions),
                     "passed_assertion_count": sum(a["status"] == "passed" for a in assertions),
@@ -546,6 +614,78 @@ class PlaywrightBrowserExecutor:
             )
         finally:
             await context.close()
+
+
+    async def _probe_endpoint(
+        self,
+        page: Any,
+        plan: dict[str, Any],
+        allowed_hosts: set[str],
+        assertions: list[dict[str, Any]],
+        artifacts: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Open the documented authorization endpoint with an invalid client only."""
+        probe_url = _safe_browser_url(plan["probe_url"], allowed_hosts)
+        try:
+            response = await page.goto(
+                probe_url, wait_until="domcontentloaded", timeout=PAGE_NAVIGATION_TIMEOUT_MS,
+            )
+            status_code = response.status if response is not None else None
+            title = (await page.title())[:300]
+            visible_text = (await page.locator("body").inner_text(timeout=3000))[:MAX_PAGE_TEXT_CHARS]
+        except (PlaywrightError, TimeoutError, BrowserExecutionError):
+            assertions.append({
+                "assertion": "authorization_endpoint_answers",
+                "status": "inconclusive",
+                "expected": "The documented authorization endpoint answers without a server error.",
+                "actual": "navigation_blocked_or_left_the_provider_host",
+            })
+            return {
+                "contract_version": "browser_test_result.v1",
+                "outcome": "probe_inconclusive",
+                "summary": "The endpoint redirected outside the approved provider host or did not load; nothing was authorized.",
+                "probe_url": probe_url,
+            }
+        normalized = _normalise_visible_text(visible_text)
+        lowered = normalized.casefold()
+        signals = [
+            word for word in (
+                "invalid", "client", "error", "not found", "sign in", "log in", "login",
+                "application", "redirect",
+            )
+            if word in lowered
+        ]
+        answered = status_code is not None and status_code < 500
+        assertions.append({
+            "assertion": "authorization_endpoint_answers",
+            "status": "passed" if answered else "failed",
+            "expected": "The documented authorization endpoint answers without a server error.",
+            "actual": f"http_status_{status_code}" if status_code is not None else "no_response",
+        })
+        assertions.append({
+            "assertion": "unknown_client_is_not_authorized",
+            "status": "passed" if answered and signals else "inconclusive",
+            "expected": "The provider shows an error or sign-in page for an unknown client instead of issuing a code.",
+            "actual": ("page_mentions: " + ", ".join(signals[:5])) if signals else "no_error_or_sign_in_text_detected",
+        })
+        artifacts.append({
+            "artifact_type": "endpoint_probe_observation",
+            "probe_url": probe_url,
+            "http_status": status_code,
+            "page_title": title,
+            "visible_excerpt": normalized[:400],
+            "captured_at": _timestamp(_utc_now()),
+        })
+        return {
+            "contract_version": "browser_test_result.v1",
+            "outcome": "endpoint_answered" if answered else "endpoint_error",
+            "summary": (
+                f"The endpoint answered with HTTP {status_code} ('{title[:80]}')"
+                + (" and showed an error or sign-in page for the unknown client." if signals else ".")
+            ) if answered else f"The endpoint returned HTTP {status_code}.",
+            "probe_url": probe_url,
+            "http_status": status_code,
+        }
 
 
 class BrowserExecutionStage:
@@ -875,6 +1015,12 @@ class BrowserExecutionStage:
                 if not sources_valid or not _plan_claim_sources_valid(item, claim_source_rows):
                     invalid_agent_plan_count += 1
                     continue
+                if item.get("test_type") == "endpoint_probe":
+                    probe_host = _validated_probe_host(item, canonical_domain)
+                    if probe_host is None:
+                        invalid_agent_plan_count += 1
+                        continue
+                    allowed_hosts = {probe_host}
                 valid_plans.append({
                     **item,
                     "_allowed_hosts": allowed_hosts,

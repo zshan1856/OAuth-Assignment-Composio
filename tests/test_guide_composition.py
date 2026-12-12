@@ -7,6 +7,7 @@ import unittest
 from oauth_investigation_api.worker.guide_composition import (
     GuideCompositionError, build_composer_context, compose_guide, _source_type,
     _mandatory_limitations,
+    _pipeline_notes,
 )
 from oauth_investigation_api.worker.guide_composition_contract import (
     ApplicationIdentity, BrowserTestRecord, EvidenceClaimRecord, EvidenceReference,
@@ -336,7 +337,11 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
             snapshot(), composer,
             generated_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
         )
-        self.assertEqual(len(calls), 1)
+        # The bare draft fails the usefulness gate, so one repair call is made.
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("repair_feedback", calls[0][0])
+        self.assertIn("repair_feedback", calls[1][0])
+        self.assertFalse(result["generation"]["quality_gate"]["repair_applied"])
         guide = result["guide_json"]
         self.assertEqual(result["contract_version"], "guide_composition.output.v1")
         self.assertEqual(set(guide), set(GuideComposerDraft.model_fields) | set(BACKEND_OWNED_FIELDS))
@@ -480,7 +485,7 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["guide_json"]["limitations"])
 
 
-    def test_nested_agent_failures_are_mandatory_guide_limitations(self):
+    def test_nested_agent_failures_are_pipeline_notes_not_user_limitations(self):
         original = snapshot()
         stages = [
             stage.model_copy(update={
@@ -498,9 +503,11 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         current = original.model_copy(update={"stages": stages})
         limitations = _mandatory_limitations(current)
         descriptions = [item["description"] for item in limitations]
-        self.assertTrue(any("specialized_agent_transport_error" in item for item in descriptions))
-        self.assertIn("test_planner_agent_unavailable", descriptions)
-        self.assertTrue(any(item["severity"] == "high" for item in limitations))
+        self.assertFalse(any("specialized_agent_transport_error" in item for item in descriptions))
+        self.assertNotIn("test_planner_agent_unavailable", descriptions)
+        notes = _pipeline_notes(current)
+        self.assertTrue(any("specialized_agent_transport_error" in item for item in notes))
+        self.assertIn("test_planning: test_planner_agent_unavailable", notes)
 
     async def test_composer_cannot_supply_backend_owned_sections(self):
         async def composer(context, schema):
@@ -521,3 +528,130 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GuideCompositionError):
             await compose_guide(invalid, composer)
         self.assertFalse(called)
+
+
+class GuideQualityDefaultsTests(unittest.IsolatedAsyncioTestCase):
+    async def _guide(self, current=None, composed=None):
+        async def composer(context, schema):
+            return composed or draft()
+        result = await compose_guide(
+            current or snapshot(), composer,
+            generated_at=datetime(2026, 12, 12, tzinfo=timezone.utc),
+        )
+        return result["guide_json"]
+
+    async def test_empty_description_assumes_default_web_app_scenario(self):
+        guide = await self._guide()
+        scenario = guide["scenario"]
+        self.assertTrue(scenario["assumed"])
+        self.assertEqual(scenario["scenario_key"], "default_third_party_web_app")
+        self.assertEqual(scenario["environment"], "production")
+        self.assertIn("Example App", scenario["description"])
+
+    async def test_submitted_description_is_kept_and_not_assumed(self):
+        current = snapshot()
+        current = current.model_copy(update={"scenario_input": {
+            "description": "Sync calendar events for our users. Read only.",
+        }})
+        guide = await self._guide(current)
+        self.assertFalse(guide["scenario"]["assumed"])
+        self.assertEqual(guide["scenario"]["title"], "Sync calendar events for our users.")
+        self.assertEqual(guide["scenario"]["description"], "Sync calendar events for our users. Read only.")
+
+    async def test_readiness_is_scored_from_snapshot(self):
+        guide = await self._guide()
+        readiness = guide["readiness"]
+        self.assertEqual(readiness["assessment_status"], "assessed")
+        self.assertIsInstance(readiness["score"], int)
+        self.assertEqual(
+            readiness["score"], sum(item["points"] for item in readiness["score_explanation"])
+        )
+        self.assertEqual(len(readiness["score_explanation"]), 4)
+
+    def test_composer_context_carries_estimation_instructions(self):
+        context = build_composer_context(snapshot())
+        joined = " ".join(context["instructions"])
+        self.assertIn("Difficulty rubric", joined)
+        self.assertIn("scenario.assumed", joined)
+
+    async def test_effort_is_derived_from_step_minutes_when_model_leaves_it_empty(self):
+        composed = draft()
+        composed["setup_steps"] = [
+            {
+                "step_number": 1, "step_key": "register", "title": "Register the app",
+                "description": "Create the OAuth app.", "action_type": "application_creation",
+                "responsible_party": "human", "required": True, "estimated_minutes": 30,
+                "portal_url": None, "instructions": ["Open the developer settings."],
+                "expected_outcome": "An app exists.", "depends_on": [],
+                "evidence_claim_keys": [], "warnings": [],
+                "form_fields": [{"field": "Callback URL", "guidance": "Your HTTPS callback.", "required": True}],
+            },
+            {
+                "step_number": 2, "step_key": "code", "title": "Implement the flow",
+                "description": "Write the code.", "action_type": "other",
+                "responsible_party": "agent_assisted", "required": True, "estimated_minutes": 90,
+                "portal_url": None, "instructions": ["Add the callback route."],
+                "expected_outcome": "Tokens are issued.", "depends_on": ["register"],
+                "evidence_claim_keys": [], "warnings": [],
+            },
+        ]
+        guide = await self._guide(composed=composed)
+        effort = guide["estimates"]["setup_effort"]
+        self.assertEqual(effort["minimum_hours"], 2.0)
+        self.assertEqual(effort["maximum_hours"], 4.0)
+        self.assertEqual(effort["basis"], "inferred")
+        self.assertEqual(effort["confidence"], "low")
+        self.assertEqual(guide["setup_steps"][0]["form_fields"][0]["field"], "Callback URL")
+
+    async def test_new_optional_sections_round_trip(self):
+        composed = draft()
+        composed["overview"] = {
+            **composed["overview"],
+            "tldr": "Self-serve, about an hour, no review.",
+            "difficulty_confidence": "medium",
+            "recommended_path": {"approach": "either", "rationale": "Both work.", "evidence_claim_keys": []},
+            "common_pitfalls": [{
+                "pitfall_key": "port", "title": "Port mismatch", "description": "Ports must match.",
+                "prevention": "Register the exact URI.", "severity": "high",
+                "evidence_claim_keys": ["redirect_uri.exact"],
+            }],
+        }
+        composed["oauth_configuration"] = {
+            **composed["oauth_configuration"],
+            "endpoints": [{"endpoint_type": "authorization", "url": "https://example.com/oauth/authorize",
+                           "http_method": "GET", "notes": [], "evidence_claim_keys": []}],
+            "pkce": {"support": "supported", "notes": [], "evidence_claim_keys": []},
+            "app_types": [], "token_behavior": [],
+        }
+        guide = await self._guide(composed=composed)
+        self.assertEqual(guide["overview"]["recommended_path"]["approach"], "either")
+        self.assertEqual(guide["oauth_configuration"]["pkce"]["support"], "supported")
+        self.assertEqual(guide["overview"]["common_pitfalls"][0]["severity"], "high")
+
+
+class UsefulnessGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repair_draft_is_used_when_it_fixes_issues(self):
+        calls = []
+
+        async def composer(context, schema):
+            calls.append(context)
+            composed = draft()
+            if "repair_feedback" in context:
+                composed["overview"] = {**composed["overview"], "tldr": "Self-serve; about an hour; no review documented."}
+            return composed
+
+        result = await compose_guide(snapshot(), composer, generated_at=datetime(2026, 12, 12, tzinfo=timezone.utc))
+        gate = result["generation"]["quality_gate"]
+        self.assertTrue(gate["repair_applied"])
+        self.assertTrue(any("tldr" in issue for issue in gate["issues_before_repair"]))
+        self.assertEqual(result["guide_json"]["overview"]["tldr"], "Self-serve; about an hour; no review documented.")
+
+    def test_gate_flags_clarify_scenario_steps_and_unknown_estimates(self):
+        from oauth_investigation_api.worker.guide_composition import guide_usefulness_issues
+        composed = draft()
+        composed["blockers"] = [{"title": "Integration scenario is unspecified", "description": ""}]
+        issues = guide_usefulness_issues(composed, claim_count=10)
+        joined = " ".join(issues)
+        self.assertIn("clarify the scenario", joined)
+        self.assertIn("difficulty is unknown", joined)
+        self.assertIn("fewer than three steps", joined)

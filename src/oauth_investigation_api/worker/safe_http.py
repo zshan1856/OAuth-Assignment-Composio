@@ -28,7 +28,7 @@ from ..network_policy import is_public_unicast_address, normalize_dns_hostname
 DNS_QUERY_LIFETIME_SECONDS = 2.0
 DNS_RESOLUTION_DEADLINE_SECONDS = 2.5
 PER_REQUEST_TIMEOUT_SECONDS = 15.0
-SOURCE_FETCH_BUDGET_SECONDS = 60.0
+SOURCE_FETCH_BUDGET_SECONDS = 150.0  # raised for targeted documentation research (12 Dec 2026)
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})

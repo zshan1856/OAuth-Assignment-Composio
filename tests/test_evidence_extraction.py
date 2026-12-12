@@ -127,6 +127,32 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(coverage["scopes_permissions"]["status"], "missing")
         self.assertEqual(limitations, [])
 
+    def test_claim_enrichment_is_kept_and_bounded(self):
+        src = source()
+        item = claim(src)
+        item["plain_summary"] = "  Use   the authorization code flow for user sign-in. "
+        item["claim_value"] = "authorization_code"
+        item["applies_to"] = "OAuth apps"
+        claims, _, _ = _validate_model_output({"claims": [item], "limitations": []}, [src])
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0]["plain_summary"], "Use the authorization code flow for user sign-in.")
+        self.assertEqual(claims[0]["claim_value"], "authorization_code")
+        self.assertEqual(claims[0]["applies_to"], "OAuth apps")
+
+    def test_empty_enrichment_fields_are_omitted(self):
+        src = source()
+        item = claim(src)
+        item.update({"plain_summary": "", "claim_value": "", "applies_to": ""})
+        claims, _, _ = _validate_model_output({"claims": [item], "limitations": []}, [src])
+        self.assertNotIn("claim_value", claims[0])
+
+    def test_unknown_extra_claim_field_is_still_rejected(self):
+        src = source()
+        item = claim(src)
+        item["invented"] = "x"
+        claims, _, _ = _validate_model_output({"claims": [item], "limitations": []}, [src])
+        self.assertEqual(claims, [])
+
     def test_paraphrased_verified_claim_is_stored_as_its_verbatim_quote(self):
         src = source()
         unrelated = claim(

@@ -10,7 +10,9 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
 from .application_resolution import _append_event, _timestamp
@@ -220,156 +222,335 @@ def _make_plan_item(
     }
 
 
+MAX_REFS_PER_PAGE_CHECK = 8
+MAX_ENDPOINT_PROBES = 2
+PROBE_CLIENT_ID = "oauth-guide-probe-invalid-client"
+PROBE_REDIRECT_URI = "https://example.invalid/oauth/callback"
+_AUTHORIZE_ENDPOINT = re.compile(r"authori[sz]e|/oauth2?/auth\b|/o/oauth2/(?:v2/)?auth\b", re.IGNORECASE)
+_CATEGORY_LABELS = {
+    "oauth_flow": "the OAuth flow",
+    "scopes_permissions": "scopes and permissions",
+    "redirect_uri": "redirect URI settings",
+    "client_credentials": "client credentials",
+    "application_registration": "app registration",
+    "approval": "app review and approval",
+    "restrictions": "restrictions and limits",
+    "prerequisites": "account prerequisites",
+}
+_CLAIM_TYPE_LABELS = {
+    "scope_permission": "the scopes or permissions your app requests",
+    "redirect_uri": "the registered redirect (callback) URLs",
+    "client_credentials": "that a client ID and secret exist (never copy the secret)",
+    "application_registration": "the app registration details",
+    "provider_approval": "the app's review or verification status",
+}
+
+
+def _short(value: str, limit: int = 90) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _claim_label(claim: dict[str, Any]) -> str:
+    return _short(claim.get("plain_summary") or claim["claim_text"])
+
+
+def _probe_url(endpoint: str) -> str | None:
+    """Build a harmless authorization request with a deliberately invalid client."""
+    try:
+        parsed = urlsplit(endpoint.strip())
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment:
+        return None
+    if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443):
+        return None
+    if not _AUTHORIZE_ENDPOINT.search(parsed.path):
+        return None
+    query = urlencode({
+        "client_id": PROBE_CLIENT_ID,
+        "response_type": "code",
+        "redirect_uri": PROBE_REDIRECT_URI,
+    })
+    return urlunsplit(("https", parsed.hostname.lower(), parsed.path or "/", query, ""))
+
+
+def _coverage_for(
+    claims: list[dict[str, Any]],
+    plans: list[dict[str, Any]],
+    coverage_categories: tuple[str, ...],
+) -> dict[str, dict[str, Any]]:
+    coverage: dict[str, dict[str, Any]] = {}
+    for category in coverage_categories:
+        category_claim_ids = [
+            claim["claim_id"] for claim in claims
+            if CLAIM_TYPE_TO_COVERAGE[claim["claim_type"]] == category
+        ]
+        coverage[category] = {
+            "evidence_status": _claim_coverage_status(claims, category),
+            "claim_ids": category_claim_ids,
+            "planned_test_ids": [
+                item["test_run_id"] for item in plans
+                if any(claim_id in item["plan"]["source_claim_ids"] for claim_id in category_claim_ids)
+                or (not category_claim_ids and item["test_type"] == "coverage_gap_followup"
+                    and item["plan"].get("coverage_category") == category)
+            ],
+        }
+    return coverage
+
+
 def build_test_plan(
     claims: list[dict[str, Any]],
     *,
     application_name: str,
     coverage_categories: tuple[str, ...] = COVERAGE_CATEGORIES,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
-    """Create a bounded set of test plans from validated Stage 4 claims."""
+    """Create a compact, readable set of checks from validated Stage 4 claims.
+
+    One agent check per official page re-verifies every quoted requirement on
+    that page; documented authorization endpoints get a harmless live probe;
+    human console checks are grouped by topic instead of repeated per claim.
+    """
     plans: list[dict[str, Any]] = []
     limitations: list[str] = []
+    verified = [claim for claim in claims if claim["evidence_status"] == "verified"]
+    uncertain = [claim for claim in claims if claim["evidence_status"] != "verified"]
 
-    for claim in claims:
-        claim_id = claim["claim_id"]
-        claim_type = claim["claim_type"]
-        category = CLAIM_TYPE_TO_COVERAGE[claim_type]
-        claim_text = claim["claim_text"]
-        status = claim["evidence_status"]
-        refs = claim["source_refs"]
-        urls = sorted({ref["source_url"] for ref in refs})
-        source_ids = sorted({ref["source_id"] for ref in refs})
-        base_limitation = (
-            ["The Stage 2 source excerpt may be truncated; the browser check must inspect the live official page."]
-            if any(ref.get("excerpt_truncated") for ref in refs)
-            else []
-        )
-
-        if status == "verified":
+    # 1. Agent: re-check every quoted requirement, grouped by official page.
+    by_page: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    for claim in verified:
+        for ref in claim["source_refs"]:
+            by_page.setdefault(ref["source_url"], []).append((claim, ref))
+    for url, pairs in by_page.items():
+        for start in range(0, len(pairs), MAX_REFS_PER_PAGE_CHECK):
+            chunk = pairs[start:start + MAX_REFS_PER_PAGE_CHECK]
+            chunk_claims: list[dict[str, Any]] = []
+            for claim, _ref in chunk:
+                if claim not in chunk_claims:
+                    chunk_claims.append(claim)
+            refs = [ref for _claim, ref in chunk]
+            page_title = _short(refs[0].get("source_title") or url, 70)
             plans.append(_make_plan_item(
                 test_type="documentation_verification",
-                test_name=f"Verify documented requirement: {claim['claim_key']}",
-                objective=f"Confirm the documented {category.replace('_', ' ')} requirement for {application_name}.",
-                action="Open the cited official public documentation in a controlled browser and verify that the quoted requirement is still visible and consistent.",
+                test_name=(
+                    f"Official page still states: {_claim_label(chunk_claims[0])}"
+                    if len(chunk_claims) == 1 else
+                    f"Re-check {len(chunk_claims)} documented requirements on \"{page_title}\""
+                ),
+                objective=(
+                    f"Confirm that {application_name}'s official documentation still states "
+                    + "; ".join(_claim_label(claim) for claim in chunk_claims[:4])
+                    + ("; and more." if len(chunk_claims) > 4 else ".")
+                ),
+                action="Open the official public page in a controlled, read-only browser and check that each quoted requirement is still visible.",
                 execution_owner="agent",
                 execution_mode="read_only_browser",
                 safety_classification="read_only",
                 requires_credentials=False,
                 requires_user_approval=False,
                 requires_provider_approval=False,
-                expected_result="The cited requirement is visible on the official page and matches the persisted claim without changing provider state.",
-                source_claim_ids=[claim_id],
+                expected_result="Every quoted requirement is visible on the live official page.",
+                source_claim_ids=[claim["claim_id"] for claim in chunk_claims],
                 source_refs=refs,
-                limitations=base_limitation,
-            ))
-            if claim_type in CONFIGURATION_CLAIM_TYPES:
-                plans.append(_make_plan_item(
-                    test_type="provider_configuration_review",
-                    test_name=f"Human review of provider setting: {claim['claim_key']}",
-                    objective=f"Confirm whether the developer's provider-side configuration reflects the documented {category.replace('_', ' ')} requirement.",
-                    action=(
-                        "A human checks whether client credentials are configured without revealing, copying or recording any client-secret value."
-                        if claim_type == "client_credentials"
-                        else "A human reviews the relevant provider-console setting without saving or changing anything; the agent must not access private account pages."
-                    ),
-                    execution_owner="human",
-                    execution_mode="human_read_only_review",
-                    safety_classification="human_only",
-                    requires_credentials=True,
-                    requires_user_approval=True,
-                    requires_provider_approval=(claim_type == "provider_approval"),
-                    expected_result="The human records whether the current setting matches the documented requirement; no setting is modified.",
-                    source_claim_ids=[claim_id],
-                    source_refs=refs,
-                    limitations=["The agent cannot inspect private provider-account state.", *base_limitation],
-                ))
-        else:
-            reason = (
-                "Conflicting official statements require comparison before a definitive setup instruction is given."
-                if status == "conflicting"
-                else "The available evidence is inferred or unverified and must not be treated as a confirmed provider requirement."
-            )
-            plans.append(_make_plan_item(
-                test_type="evidence_reconciliation",
-                test_name=f"Reconcile evidence: {claim['claim_key']}",
-                objective=f"Resolve the {status} evidence for {category.replace('_', ' ')}.",
-                action="A controlled browser inspection compares the cited official pages and captures the exact relevant text; it does not submit forms or change settings.",
-                execution_owner="agent",
-                execution_mode="read_only_browser",
-                safety_classification="read_only",
-                requires_credentials=False,
-                requires_user_approval=False,
-                requires_provider_approval=False,
-                expected_result="The evidence can be confirmed, remains explicitly uncertain, or is escalated for human review.",
-                source_claim_ids=[claim_id],
-                source_refs=refs,
-                limitations=[reason, *base_limitation],
-            ))
-            plans.append(_make_plan_item(
-                test_type="human_evidence_review",
-                test_name=f"Human review of uncertain evidence: {claim['claim_key']}",
-                objective=f"Review the unresolved {category.replace('_', ' ')} finding.",
-                action="A human reviews the cited source excerpts and decides whether the finding is sufficient for the integration guide.",
-                execution_owner="human",
-                execution_mode="human_review",
-                safety_classification="human_only",
-                requires_credentials=False,
-                requires_user_approval=True,
-                requires_provider_approval=False,
-                expected_result="The finding is accepted with evidence, kept uncertain, or marked as unresolved; no external account is changed.",
-                source_claim_ids=[claim_id],
-                source_refs=refs,
-                limitations=[reason],
+                limitations=(
+                    ["The stored excerpt was truncated; the live page is checked in full."]
+                    if any(ref.get("excerpt_truncated") for ref in refs) else []
+                ),
             ))
 
+    # 2. Agent: probe documented authorization endpoints with an invalid client.
+    probed: set[str] = set()
+    for claim in verified:
+        value = claim.get("claim_value")
+        if not isinstance(value, str) or len(probed) >= MAX_ENDPOINT_PROBES:
+            continue
+        probe = _probe_url(value)
+        if probe is None or probe in probed:
+            continue
+        probed.add(probe)
+        item = _make_plan_item(
+            test_type="endpoint_probe",
+            test_name=f"Authorization endpoint responds: {_short(value, 80)}",
+            objective=f"Confirm the documented authorization endpoint for {application_name} is live and rejects an unknown client.",
+            action=(
+                "Open the documented authorization endpoint in a controlled, read-only browser with a "
+                "deliberately invalid client_id. No account is used, nothing is submitted and no consent is given."
+            ),
+            execution_owner="agent",
+            execution_mode="read_only_browser",
+            safety_classification="read_only",
+            requires_credentials=False,
+            requires_user_approval=False,
+            requires_provider_approval=False,
+            expected_result="The endpoint answers (not a server error or missing page) and shows an error or sign-in page instead of issuing a code.",
+            source_claim_ids=[claim["claim_id"]],
+            source_refs=claim["source_refs"][:MAX_REFS_PER_PAGE_CHECK],
+            limitations=["A probe proves the endpoint is live; it cannot prove that a real app's configuration is correct."],
+        )
+        item["plan"]["probe_url"] = probe
+        plans.append(item)
+
+    # 3. Human: one console check per configuration topic.
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for claim in verified:
+        if claim["claim_type"] in CONFIGURATION_CLAIM_TYPES:
+            by_type.setdefault(claim["claim_type"], []).append(claim)
+    for claim_type, items in by_type.items():
+        plans.append(_make_plan_item(
+            test_type="provider_configuration_review",
+            test_name=f"In your {application_name} developer settings, confirm {_CLAIM_TYPE_LABELS.get(claim_type, claim_type)}",
+            objective=f"Confirm your own {application_name} app matches the documented {CLAIM_TYPE_TO_COVERAGE[claim_type].replace('_', ' ')} requirements.",
+            action=(
+                "A human checks that client credentials exist without revealing, copying or recording any secret value."
+                if claim_type == "client_credentials" else
+                "A human compares the provider-console setting with the documented requirements, without changing anything."
+            ),
+            execution_owner="human",
+            execution_mode="human_read_only_review",
+            safety_classification="human_only",
+            requires_credentials=True,
+            requires_user_approval=True,
+            requires_provider_approval=(claim_type == "provider_approval"),
+            expected_result="Each documented requirement is confirmed or a mismatch is noted; no setting is changed.",
+            source_claim_ids=[claim["claim_id"] for claim in items],
+            source_refs=[ref for claim in items for ref in claim["source_refs"]][:MAX_REFS_PER_PAGE_CHECK],
+            limitations=["The agent cannot inspect private provider-account state."],
+        ))
+
+    # 4. Uncertain evidence: agent reconciles each claim; one human review overall.
+    for claim in uncertain:
+        status = claim["evidence_status"]
+        reason = (
+            "Conflicting official statements require comparison before a definitive setup instruction is given."
+            if status == "conflicting"
+            else "The available evidence is inferred or unverified and must not be treated as a confirmed provider requirement."
+        )
+        plans.append(_make_plan_item(
+            test_type="evidence_reconciliation",
+            test_name=f"Reconcile uncertain evidence: {_claim_label(claim)}",
+            objective=f"Resolve the {status} evidence about {_CATEGORY_LABELS[CLAIM_TYPE_TO_COVERAGE[claim['claim_type']]]}.",
+            action="A controlled browser inspection compares the cited official pages and captures the exact relevant text; it does not submit forms or change settings.",
+            execution_owner="agent",
+            execution_mode="read_only_browser",
+            safety_classification="read_only",
+            requires_credentials=False,
+            requires_user_approval=False,
+            requires_provider_approval=False,
+            expected_result="The evidence can be confirmed, remains explicitly uncertain, or is escalated for human review.",
+            source_claim_ids=[claim["claim_id"]],
+            source_refs=claim["source_refs"][:MAX_REFS_PER_PAGE_CHECK],
+            limitations=[reason],
+        ))
+    if uncertain:
+        plans.append(_make_plan_item(
+            test_type="human_evidence_review",
+            test_name=f"Review {len(uncertain)} uncertain finding(s) before relying on them",
+            objective="Decide whether the inferred, unverified or conflicting findings are good enough for your integration.",
+            action="A human reviews the cited source excerpts and decides whether each finding is sufficient.",
+            execution_owner="human",
+            execution_mode="human_review",
+            safety_classification="human_only",
+            requires_credentials=False,
+            requires_user_approval=True,
+            requires_provider_approval=False,
+            expected_result="Each finding is accepted with evidence, kept uncertain, or marked as unresolved; no external account is changed.",
+            source_claim_ids=[claim["claim_id"] for claim in uncertain],
+            source_refs=[ref for claim in uncertain for ref in claim["source_refs"]][:MAX_REFS_PER_PAGE_CHECK],
+            limitations=["These findings are not confirmed provider requirements."],
+        ))
+
+    # 5. Topics with no evidence: a human follow-up, never a negative fact.
     for category in coverage_categories:
-        category_claims = [
-            claim for claim in claims
-            if CLAIM_TYPE_TO_COVERAGE[claim["claim_type"]] == category
-        ]
-        if not category_claims:
-            plans.append(_make_plan_item(
-                test_type="coverage_gap_followup",
-                test_name=f"Follow up missing requirement: {category}",
-                objective=f"Determine whether official information is available for {category.replace('_', ' ')}.",
-                action="Record the requirement as unknown until an official source or a human-confirmed provider instruction is available; do not infer that no requirement exists.",
-                execution_owner="human",
-                execution_mode="human_research_followup",
-                safety_classification="not_verifiable",
-                requires_credentials=False,
-                requires_user_approval=True,
-                requires_provider_approval=False,
-                expected_result="An authoritative source is identified, or the requirement remains explicitly unverified.",
-                source_claim_ids=[],
-                source_refs=[],
-                limitations=["Stage 4 did not establish this requirement in the available official documentation excerpts."],
-            ))
+        if any(CLAIM_TYPE_TO_COVERAGE[claim["claim_type"]] == category for claim in claims):
+            continue
+        item = _make_plan_item(
+            test_type="coverage_gap_followup",
+            test_name=f"Find official guidance on {_CATEGORY_LABELS.get(category, category.replace('_', ' '))}",
+            objective=f"Determine whether official information is available for {category.replace('_', ' ')}.",
+            action="Treat this as unknown until an official source or a human-confirmed provider instruction is available; do not assume no requirement exists.",
+            execution_owner="human",
+            execution_mode="human_research_followup",
+            safety_classification="not_verifiable",
+            requires_credentials=False,
+            requires_user_approval=True,
+            requires_provider_approval=False,
+            expected_result="An authoritative source is identified, or the requirement remains explicitly unverified.",
+            source_claim_ids=[],
+            source_refs=[],
+            limitations=["The official documentation reviewed did not establish this requirement."],
+        )
+        item["plan"]["coverage_category"] = category
+        plans.append(item)
 
     if len(plans) > MAX_PLANNED_TESTS:
         plans = plans[:MAX_PLANNED_TESTS]
         limitations.append(
             f"The plan was capped at {MAX_PLANNED_TESTS} items; remaining candidate actions were not scheduled."
         )
+    return plans, _coverage_for(claims, plans, coverage_categories), limitations
 
-    coverage: dict[str, dict[str, Any]] = {}
-    for category in coverage_categories:
-        category_claims = [
-            claim for claim in claims
-            if CLAIM_TYPE_TO_COVERAGE[claim["claim_type"]] == category
-        ]
-        coverage[category] = {
-            "evidence_status": _claim_coverage_status(claims, category),
-            "claim_ids": [claim["claim_id"] for claim in category_claims],
-            "planned_test_ids": [
-                item["test_run_id"] for item in plans
-                if any(
-                    claim_id in item["plan"]["source_claim_ids"]
-                    for claim_id in [claim["claim_id"] for claim in category_claims]
-                ) or (not category_claims and item["test_type"] == "coverage_gap_followup"
-                      and item["test_name"].endswith(category))
-            ],
-        }
-    return plans, coverage, limitations
+
+def apply_agent_human_checks(
+    plans: list[dict[str, Any]],
+    proposals: list[Any],
+    *,
+    application_name: str,
+    max_checks: int = 8,
+) -> list[dict[str, Any]]:
+    """Turn the planner agent's specific human checks into planned human tests.
+
+    Agent proposals never become agent-executable: they are scheduled only as
+    human-owned, read-only reviews, and they replace the generic per-topic
+    console checks for the claims they cover.
+    """
+    human = [
+        item for item in proposals
+        if getattr(item, "suggested_execution_mode", None) in {"human_review", "human_research_followup"}
+        and getattr(item, "source_claim_ids", None)
+    ][:max_checks]
+    if not human:
+        return plans
+    covered = {claim_id for item in human for claim_id in item.source_claim_ids}
+    refs_by_claim: dict[str, list[dict[str, Any]]] = {}
+    for plan_item in plans:
+        for claim_id in plan_item["plan"]["source_claim_ids"]:
+            refs_by_claim.setdefault(claim_id, [])
+            for ref in plan_item["plan"]["source_refs"]:
+                if ref not in refs_by_claim[claim_id]:
+                    refs_by_claim[claim_id].append(ref)
+    kept = [
+        item for item in plans
+        if not (
+            item["test_type"] == "provider_configuration_review"
+            and set(item["plan"]["source_claim_ids"]) <= covered
+        )
+    ]
+    for proposal in human:
+        refs = [ref for claim_id in proposal.source_claim_ids for ref in refs_by_claim.get(claim_id, [])]
+        research = proposal.suggested_execution_mode == "human_research_followup"
+        item = _make_plan_item(
+            test_type="provider_configuration_review" if not research else "human_evidence_review",
+            test_name=_short(proposal.objective, 200),
+            objective=proposal.objective,
+            action=(
+                "A human follows up in official sources; nothing is changed in any account."
+                if research else
+                f"A human reviews their own {application_name} app settings or implementation without changing anything or revealing secrets."
+            ),
+            execution_owner="human",
+            execution_mode="human_research_followup" if research else "human_read_only_review",
+            safety_classification="not_verifiable" if research else "human_only",
+            requires_credentials=not research,
+            requires_user_approval=True,
+            requires_provider_approval=False,
+            expected_result=proposal.expected_observation,
+            source_claim_ids=list(proposal.source_claim_ids),
+            source_refs=refs[:MAX_REFS_PER_PAGE_CHECK],
+            limitations=[_short(proposal.rationale, 300)],
+        )
+        item["plan"]["proposed_by"] = "test_planner_agent"
+        kept.append(item)
+    return kept
 
 
 class TestPlanningStage:
@@ -447,6 +628,7 @@ class TestPlanningStage:
                     proposal = validate_test_planning_proposal(
                         envelope.result,
                         claim_ids={item["claim_id"] for item in claims},
+                        claim_key_to_id={item["claim_key"]: item["claim_id"] for item in claims},
                     )
                     agent_assessment["proposals"] = [
                         item.model_dump(mode="json") for item in proposal.proposals
@@ -455,6 +637,11 @@ class TestPlanningStage:
                     # Agent suggestions may annotate only deterministic plans
                     # backed by overlapping validated claims. They cannot add
                     # executable tests or alter safety/owner/execution policy.
+                    plans = apply_agent_human_checks(
+                        plans, list(proposal.proposals),
+                        application_name=snapshot["canonical_name"],
+                    )
+                    coverage = _coverage_for(claims, plans, COVERAGE_CATEGORIES)
                     for plan_item in plans:
                         plan_claim_ids = set(plan_item["plan"]["source_claim_ids"])
                         matches = [
@@ -742,7 +929,7 @@ class TestPlanningStage:
                             "quote": str(ref.get("quote") or ""),
                             "location": str(ref.get("location") or ""),
                             "support_type": str(ref.get("support_type") or ""),
-                            "excerpt_truncated": isinstance(excerpt, str) and len(excerpt) >= 4000,
+                            "excerpt_truncated": isinstance(excerpt, str) and len(excerpt) >= 12000,
                         })
                     if valid:
                         claims.append({
@@ -755,6 +942,8 @@ class TestPlanningStage:
                             "confidence": confidence,
                             "verification": verification,
                             "source_refs": safe_refs,
+                            "claim_value": metadata.get("claim_value") if isinstance(metadata.get("claim_value"), str) else None,
+                            "plain_summary": metadata.get("summary") if isinstance(metadata.get("summary"), str) else None,
                         })
 
             existing = connection.execute(
