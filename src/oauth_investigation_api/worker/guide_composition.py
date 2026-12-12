@@ -263,27 +263,78 @@ def _mandatory_limitations(snapshot: GuideCompositionInput) -> list[dict[str, An
     return result
 
 
+MAX_GUIDE_LIMITATIONS = 6
+_SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
+_NOT_A_CONFLICT = re.compile(r"not (?:treated as |considered )?(?:a )?conflict|no conflict|do(?:es)? not conflict")
+_WORD = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    "a an and are as be by for from in is it its of on or that the this to was were with not "
+    "do does any some supplied excerpt excerpts provider".split()
+)
+
+
+def _limitation_words(text: str) -> set[str]:
+    return {word for word in _WORD.findall(text.casefold()) if word not in _STOPWORDS and len(word) > 2}
+
+
+def _covered_by(words: set[str], existing: list[set[str]]) -> bool:
+    """True when an existing limitation already says most of the same thing."""
+    if not words:
+        return True
+    for other in existing:
+        if not other:
+            continue
+        overlap = len(words & other)
+        if overlap / len(words) >= 0.5 or overlap / len(words | other) >= 0.35:
+            return True
+    return False
+
+
 def _merge_mandatory_limitations(
     draft: dict[str, Any], snapshot: GuideCompositionInput
 ) -> dict[str, Any]:
+    """Add upstream limitations the composer missed, without duplicates or noise.
+
+    The composer already sees every upstream limitation in its context and is
+    asked for the few that matter. Backend items are added only when no
+    composer limitation covers them, statements that explicitly say there is
+    no conflict are dropped, and the list is capped so the guide stays readable.
+    """
     merged = dict(draft)
-    current = list(merged.get("limitations", []))
-    positions = {
+    current = [item for item in merged.get("limitations", []) if isinstance(item, dict)]
+    covered = [
+        _limitation_words(f"{item.get('description', '')} {item.get('recommended_next_action', '')}")
+        for item in current
+    ]
+    categories = {item.get("category") for item in current}
+    exact = {
         " ".join(str(item.get("description", "")).split()).casefold(): index
-        for index, item in enumerate(current) if isinstance(item, dict)
+        for index, item in enumerate(current)
     }
+    additions: list[dict[str, Any]] = []
     for item in _mandatory_limitations(snapshot):
-        key = " ".join(item["description"].split()).casefold()
-        if key in positions:
-            index = positions[key]
-            existing = current[index]
-            related = set(existing.get("related_claim_keys", []))
-            related.update(item.get("related_claim_keys", []))
-            current[index] = {**existing, **item, "related_claim_keys": sorted(related)}
-        else:
-            positions[key] = len(current)
-            current.append(item)
-    merged["limitations"] = current
+        description = item["description"]
+        key = " ".join(description.split()).casefold()
+        if key in exact:
+            # Same statement: the backend's category and severity win.
+            existing = current[exact[key]]
+            related = set(existing.get("related_claim_keys", [])) | set(item.get("related_claim_keys", []))
+            current[exact[key]] = {**existing, **item, "related_claim_keys": sorted(related)}
+            continue
+        if _NOT_A_CONFLICT.search(description.casefold()):
+            continue
+        if item["category"] == "approval_uncertainty" and (
+            categories & {"approval_uncertainty", "provider_policy_uncertainty"}
+        ):
+            continue
+        words = _limitation_words(description)
+        if _covered_by(words, covered):
+            continue
+        covered.append(words)
+        additions.append(item)
+    room = max(0, MAX_GUIDE_LIMITATIONS - len(current))
+    additions.sort(key=lambda item: _SEVERITY_RANK.get(item.get("severity"), 3))
+    merged["limitations"] = [*current, *additions[:room]]
     return merged
 
 
@@ -600,7 +651,7 @@ COMPOSER_INSTRUCTIONS = [
     # Structure
     "overview.tldr: two to four sentences: the recommended route, difficulty, effort range and approval wait, and the single most important gotcha.",
     "overview.recommended_path: managed_auth, custom_oauth_app or either, with a one or two sentence rationale.",
-    "setup_steps: the end-to-end path to a working self-built OAuth integration for the scenario: register the app, configure redirect URIs, choose scopes or permissions, obtain credentials, implement the authorization and token exchange, handle refresh, and request review if required. Usually four to eight steps. Each step needs concrete instructions, form_fields when the provider shows a registration form, a portal_url when one is known from the sources, estimated_minutes, and warnings for gotchas.",
+    "setup_steps: the end-to-end path to a working self-built OAuth integration for the scenario: register the app, configure redirect URIs, choose scopes or permissions, obtain credentials, implement the authorization and token exchange, handle refresh, and request review if required. Usually four to eight steps. Each step needs concrete instructions, form_fields when the provider shows a registration form, a portal_url (the exact console or settings page where the developer performs the step, for example the provider's developer settings or app dashboard URL, when it appears in any source excerpt or claim; otherwise the most specific official documentation URL for that step), estimated_minutes, and warnings for gotchas.",
     "oauth_configuration: fill app_types, endpoints, pkce, token_behavior, supported_flows, redirect_uri_requirements, scopes and credentials_required from the evidence. An authorization code flow always needs a client identifier; list the client ID and, for confidential clients, the client secret, marked sensitive.",
     "overview.common_pitfalls: three to six provider-specific mistakes that cost developers time, each with prevention, cited where possible.",
     "approval: describe review stages, requirements and possible_rejection_reasons only when evidence supports them; otherwise keep them empty and explain the status.",
@@ -743,6 +794,33 @@ def _fill_effort_from_steps(draft: dict[str, Any]) -> dict[str, Any]:
     return {**draft, "estimates": {**estimates, "setup_effort": filled}}
 
 
+def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) -> dict[str, Any]:
+    """Link each step without a portal_url to the official page its evidence came from."""
+    steps = draft.get("setup_steps")
+    if not isinstance(steps, list):
+        return draft
+    official_ids = {source.id for source in snapshot.sources if source.source_authority == "official"}
+    claim_urls: dict[str, str] = {}
+    for claim in snapshot.claims:
+        if not claim.claim_key:
+            continue
+        for ref in claim.source_refs:
+            if ref.source_id in official_ids and ref.source_url.startswith("https://"):
+                claim_urls.setdefault(claim.claim_key, ref.source_url)
+                break
+    filled = []
+    for step in steps:
+        if isinstance(step, dict) and not step.get("portal_url"):
+            url = next(
+                (claim_urls[key] for key in step.get("evidence_claim_keys", []) if key in claim_urls),
+                None,
+            )
+            if url:
+                step = {**step, "portal_url": url}
+        filled.append(step)
+    return {**draft, "setup_steps": filled}
+
+
 _CLARIFY_SCENARIO = re.compile(r"clarif|unspecified scenario|scenario (?:is )?(?:unspecified|unknown|undefined)", re.IGNORECASE)
 MIN_CLAIMS_FOR_ESTIMATES = 5
 MAX_COMPOSER_LIMITATIONS = 5
@@ -868,6 +946,7 @@ async def compose_guide(
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
         draft = _fill_effort_from_steps(draft)
+        draft = _fill_portal_urls(draft, snapshot)
         draft = _merge_mandatory_limitations(draft, snapshot)
         guide = assemble_guide_document(draft, backend_fields)
     except Exception:

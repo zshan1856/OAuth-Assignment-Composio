@@ -348,6 +348,9 @@ _RESEARCH_SIGNALS: tuple[tuple[re.Pattern[str], int], ...] = (
     (re.compile(r"review|verif|approv|publish|marketplace|distribut|go[-_ ]live|production", re.I), 4),
     (re.compile(r"token|refresh|pkce|redirect|callback", re.I), 3),
     (re.compile(r"quick ?start|getting[-_ ]started|overview", re.I), 2),
+    # MCP-server and AI-tool pages describe connecting an AI client to the
+    # provider, not registering an OAuth app for your own product.
+    (re.compile(r"\bmcp\b|/mcp\b|model context protocol|/ai-tools/", re.I), -15),
 )
 
 
@@ -359,6 +362,23 @@ def _is_unhelpful_url(url: str) -> bool:
     if _OAUTH_ENDPOINT_PATH.search(parsed.path) or "client_id=" in parsed.query:
         return True
     return False
+
+
+def _dedupe_sources(sources: list["_RetrievedSource"]) -> list["_RetrievedSource"]:
+    """Keep the first source for each URL.
+
+    Sources are persisted per URL, so two entries for the same address (for
+    example a searched page that is also a well-known metadata path) would
+    otherwise share one persisted record and fail Stage 7 reconciliation.
+    """
+    kept: list[_RetrievedSource] = []
+    urls: set[str] = set()
+    for item in sources:
+        if item.url in urls:
+            continue
+        kept.append(item)
+        urls.add(item.url)
+    return kept
 
 
 def _research_score(url: str, title: str) -> int:
@@ -652,6 +672,7 @@ class DocumentationDiscoveryStage:
             )
             await self._fetch_discovery_metadata(snapshot, sources, budget, trusted_host)
 
+        sources = _dedupe_sources(sources)
         output = self._build_output(snapshot, sources)
         output["agent_assessment"] = {
             "status": "not_configured",
@@ -739,6 +760,7 @@ class DocumentationDiscoveryStage:
                         item for item in proposal.get("source_assessments", [])
                         if not (isinstance(item, dict) and item.get("source_id") in irrelevant)
                     ]
+        sources = _dedupe_sources(sources)
         if self.searcher is not None or research_notes:
             agent_assessment = output.get("agent_assessment")
             output = self._build_output(snapshot, sources)
@@ -835,14 +857,23 @@ class DocumentationDiscoveryStage:
     ) -> None:
         """Fetch standard OAuth/OpenID discovery metadata from the provider's hosts."""
         domain = (snapshot.get("canonical_domain") or "").lower().rstrip(".")
+        bare = domain[4:] if domain.startswith("www.") else domain
         hosts = []
-        for host in (domain, trusted_host):
+        # Identity providers often serve discovery metadata from a dedicated
+        # sign-in host (for example accounts.google.com).
+        for host in (
+            domain, trusted_host,
+            *(f"{prefix}.{bare}" for prefix in ("accounts", "auth", "login", "oauth") if bare),
+        ):
             if host and host not in hosts:
                 hosts.append(host)
         for host in hosts:
             for path in WELL_KNOWN_PATHS:
                 if len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
                     return
+                known = {url for item in sources for url in (item.url, item.canonical_url, item.final_url) if url}
+                if f"https://{host}{path}" in known:
+                    return  # already retrieved, for example by a search result
                 source = await self._retrieve(
                     f"https://{host}{path}", category_hint="provider_configuration",
                     relevance="high", discovery_method="oauth_discovery_metadata",
