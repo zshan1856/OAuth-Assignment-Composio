@@ -127,7 +127,7 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertEqual(coverage["scopes_permissions"]["status"], "missing")
         self.assertEqual(limitations, [])
 
-    def test_verified_claim_must_be_extractively_supported_by_its_quote(self):
+    def test_paraphrased_verified_claim_is_stored_as_its_verbatim_quote(self):
         src = source()
         unrelated = claim(
             src,
@@ -137,9 +137,10 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         claims, coverage, limitations = _validate_model_output(
             {"claims": [unrelated], "limitations": []}, [src]
         )
-        self.assertEqual(claims, [])
-        self.assertEqual(coverage["oauth_flow"]["status"], "missing")
-        self.assertTrue(any("excluded" in item for item in limitations))
+        # The paraphrase is never stored: the verbatim quote becomes the claim.
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0]["claim_text"], "Use the OAuth 2.0 authorization code flow.")
+        self.assertNotIn("refresh tokens", claims[0]["claim_text"])
 
     def test_verified_claim_must_equal_its_direct_quotation(self):
         src = source()
@@ -153,7 +154,7 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         )
         self.assertEqual(len(claims), 1)
 
-    def test_verified_claim_cannot_omit_context_from_its_quote(self):
+    def test_verified_claim_text_never_omits_context_from_its_quote(self):
         src = source(excerpt="Do not use the OAuth 2.0 authorization code flow.")
         proposed = claim(
             src,
@@ -163,8 +164,9 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         claims, coverage, _ = _validate_model_output(
             {"claims": [proposed], "limitations": []}, [src]
         )
-        self.assertEqual(claims, [])
-        self.assertEqual(coverage["oauth_flow"]["status"], "missing")
+        # The context-dropping paraphrase is replaced by the full quotation.
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0]["claim_text"], "Do not use the OAuth 2.0 authorization code flow.")
 
     def test_rejection_diagnostics_identify_the_reason_and_proposed_index(self):
         src = source()
