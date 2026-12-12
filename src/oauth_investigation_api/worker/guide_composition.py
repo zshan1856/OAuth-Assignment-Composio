@@ -30,7 +30,11 @@ from .lease import WorkerLease, WorkerLeaseRepository
 STAGE_NAME = "guide_composition"
 INPUT_CONTRACT = "guide_composition.input.v1"
 OUTPUT_CONTRACT = "guide_composition.output.v1"
-MAX_COMPOSER_CONTEXT_BYTES = 96 * 1024
+MAX_COMPOSER_CONTEXT_BYTES = 256 * 1024
+_COMPOSER_STAGE_OUTPUT_OMITTED_KEYS = frozenset({
+    "sources", "claims", "tests", "identity_diagnostics", "identity_evidence",
+    "fetch_observation", "rejected_claims", "claim_diagnostics",
+})
 MAX_COMPOSER_OUTPUT_BYTES = 96 * 1024
 MAX_GUIDE_DOCUMENT_BYTES = 256 * 1024
 
@@ -406,10 +410,18 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
 
 def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
     """Build bounded, JSON-safe model context from the reconciled snapshot."""
+    # Stage outputs repeat the sources, claims and tests that are supplied
+    # below, and carry large diagnostics. Drop those copies so real
+    # investigations fit the composer context; the snapshot itself (used for
+    # provenance and Stage 8 validation) is unchanged.
     stages = {
         stage.stage_name: {
             "status": stage.status,
-            "output": stage.output_json,
+            "output": {
+                key: value
+                for key, value in (stage.output_json or {}).items()
+                if key not in _COMPOSER_STAGE_OUTPUT_OMITTED_KEYS
+            } if isinstance(stage.output_json, dict) else stage.output_json,
         }
         for stage in snapshot.stages
     }
