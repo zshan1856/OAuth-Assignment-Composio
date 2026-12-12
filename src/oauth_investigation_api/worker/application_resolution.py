@@ -780,6 +780,11 @@ class ApplicationResolutionStage:
                     )
                     resolution_reason = "existing_application_reused"
                     identity_evidence = list(candidate["metadata"]["identity_evidence"])
+                    refreshed = self._refresh_missing_developer_url(
+                        connection, candidate, verified_identity
+                    )
+                    if refreshed is not None:
+                        identity_evidence = refreshed
             elif (
                 len(candidates_for_resolution) == 0
                 and verified_identity is not None
@@ -1031,6 +1036,46 @@ class ApplicationResolutionStage:
                 review_id=review_id,
                 reason=resolution_reason,
             )
+
+    @staticmethod
+    def _refresh_missing_developer_url(
+        connection: Any,
+        candidate: dict[str, Any],
+        identity: VerifiedApplicationIdentity | None,
+    ) -> list[dict[str, Any]] | None:
+        """Give a reused application a docs starting page it never had.
+
+        Only fills an empty developer_url, only from a fresh identity on the
+        same canonical domain, and only appends that identity's documentation
+        evidence. Existing evidence and identity fields are never replaced.
+        """
+        if identity is None or not identity.developer_url or candidate.get("developer_url"):
+            return None
+        new_docs = [
+            item for item in identity.evidence
+            if isinstance(item, dict)
+            and item.get("evidence_type") == "official_developer_documentation"
+            and item.get("observed_value") == candidate.get("canonical_domain")
+            and item.get("source_url") == identity.developer_url
+        ]
+        if not new_docs:
+            return None
+        try:
+            new_docs = _validate_evidence_records(new_docs)
+        except ValueError:
+            return None
+        metadata = dict(candidate["metadata"])
+        evidence = list(metadata.get("identity_evidence", [])) + new_docs
+        metadata["identity_evidence"] = evidence
+        connection.execute(
+            """
+            UPDATE private.oauth_applications
+            SET developer_url=%s, metadata=%s::jsonb, updated_at=clock_timestamp()
+            WHERE id=%s AND developer_url IS NULL
+            """,
+            (identity.developer_url, json.dumps(metadata, ensure_ascii=False), candidate["id"]),
+        )
+        return evidence
 
     def _create_or_reuse_verified(
         self,
