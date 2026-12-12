@@ -590,6 +590,122 @@ class OfficialIdentityVerifier:
         return cls(searcher=searcher, fetcher=fetcher)
 
     async def __call__(self, context: dict[str, Any]) -> VerifiedApplicationIdentity | None:
+        """Try strict verification first, then trust the user's official URL.
+
+        Prototype policy (approved 12 Dec 2026): the user supplies the
+        application name and its official website. When the strict
+        search-and-cross-link verification cannot confirm one identity, the
+        user-supplied URL is accepted if it loads as an HTTPS HTML page that
+        stays on the same host. The evidence record states this explicitly so
+        the guide never presents it as independently verified ownership.
+        """
+        verified = await self._verify_strict(context)
+        if verified is not None:
+            return verified
+        return await self._user_supplied_identity(context)
+
+    async def _user_supplied_identity(
+        self, context: dict[str, Any]
+    ) -> VerifiedApplicationIdentity | None:
+        report = context.get("diagnostics_callback")
+
+        def publish(reason: str, status: str = "needs_review") -> None:
+            if callable(report):
+                report({
+                    "user_supplied_url_fallback": {"status": status, "reason": reason},
+                    **(
+                        {
+                            "resolution_status": "verified",
+                            "resolution_reason": "user_supplied_official_url_accepted",
+                        }
+                        if status == "accepted" else {}
+                    ),
+                })
+
+        submitted_input = context.get("submitted_input")
+        homepage_url = context.get("verification_homepage_url")
+        if not isinstance(homepage_url, str) or not homepage_url.strip():
+            publish("no_user_supplied_url")
+            return None
+        try:
+            classification = classify_application_input(homepage_url)
+        except (TypeError, ValueError):
+            publish("user_supplied_url_invalid")
+            return None
+        if classification.kind != "url" or not classification.normalized_url:
+            publish("user_supplied_url_invalid")
+            return None
+        candidate_url = classification.normalized_url
+
+        budget = context.get("fetch_budget")
+        if not isinstance(budget, SourceFetchBudget):
+            budget = SourceFetchBudget()
+        initial_fetch = context.get("fetch_result")
+        try:
+            fetched = initial_fetch if (
+                initial_fetch is not None
+                and _same_origin(getattr(initial_fetch, "requested_url", ""), candidate_url)
+            ) else await self.fetcher(candidate_url, budget=budget)
+        except (WorkerFetchError, ValueError, OSError, TimeoutError):
+            publish("user_supplied_url_fetch_error")
+            return None
+        if not _is_html_success(fetched):
+            publish("user_supplied_url_not_html_success")
+            return None
+        if not _user_url_redirect_is_safe(fetched):
+            publish("user_supplied_url_redirected_off_host")
+            return None
+        try:
+            final = classify_application_input(fetched.final_url)
+            if final.kind != "url" or not final.normalized_url:
+                raise ValueError("final URL is not HTTPS")
+            final_host = normalize_dns_hostname(urlsplit(final.normalized_url).hostname or "")
+        except (TypeError, ValueError):
+            publish("user_supplied_url_invalid")
+            return None
+        if not final_host or _is_shared_or_directory_host(final_host):
+            publish("user_supplied_url_shared_or_directory_host")
+            return None
+
+        page = _parse_html(fetched.body)
+        if isinstance(submitted_input, str) and submitted_input.strip():
+            parsed = classify_application_input(submitted_input)
+            canonical_name = (
+                submitted_input.strip() if parsed.kind != "url"
+                else (page.site_name if page and page.site_name else final_host)
+            )
+        else:
+            canonical_name = (page.site_name if page and page.site_name else final_host)
+        website_url = f"https://{final_host}/"
+        retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        body_hash = sha256(fetched.body).hexdigest()
+        evidence = {
+            "evidence_id": f"user-supplied-official-website-{body_hash[:12]}",
+            "evidence_type": "official_website",
+            "source_url": fetched.final_url,
+            "source_title": (page.title if page and page.title else canonical_name)[:300],
+            "source_authority": "official",
+            "verification_status": "verified",
+            "supports": "canonical_domain",
+            "observed_value": final_host,
+            "relationship": "official_product_domain",
+            "retrieved_at": retrieved_at,
+            "content_hash": body_hash,
+            "notes": (
+                "Accepted under the user-supplied official URL policy: the user named this "
+                "website as the application's official site and it loaded over HTTPS on the "
+                "same host. Ownership was not independently cross-verified."
+            ),
+        }
+        publish("user_supplied_official_url_accepted", status="accepted")
+        return VerifiedApplicationIdentity(
+            canonical_name=canonical_name,
+            website_url=website_url,
+            developer_url=None,
+            evidence=(evidence,),
+        )
+
+    async def _verify_strict(self, context: dict[str, Any]) -> VerifiedApplicationIdentity | None:
         submitted_input = context.get("submitted_input")
         if not isinstance(submitted_input, str) or not submitted_input.strip():
             return None
@@ -928,6 +1044,21 @@ def _homepage_redirect_is_safe(result: Any) -> bool:
             requested_host.startswith("www.")
             and final_host == requested_host.removeprefix("www.")
         )
+    )
+
+
+def _user_url_redirect_is_safe(result: Any) -> bool:
+    """Allow same-host redirects plus www <-> apex for a user-supplied URL."""
+    try:
+        requested_host = normalize_dns_hostname(urlsplit(result.requested_url).hostname or "")
+        final_host = normalize_dns_hostname(urlsplit(result.final_url).hostname or "")
+    except (AttributeError, TypeError, ValueError):
+        return False
+    if not requested_host or not final_host:
+        return False
+    return (
+        requested_host == final_host
+        or requested_host.removeprefix("www.") == final_host.removeprefix("www.")
     )
 
 

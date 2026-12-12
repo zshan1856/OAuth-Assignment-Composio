@@ -436,7 +436,7 @@ def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
         "instructions": [
             "Use only the supplied evidence and scenario.",
             "Do not invent OAuth endpoints, scopes, redirect URI rules, approval requirements, or provider policies.",
-            "Only include a supported OAuth flow, material OAuth instruction, or blocker when it cites one or more supplied evidence claim keys; otherwise omit it or leave the relevant status unknown.",
+            "Cite supplied evidence claim keys wherever a claim supports a statement. When no claim supports a material OAuth instruction, flow, scope, credential, approval requirement or blocker, you may still include it only if a supplied source excerpt states it; leave its evidence_claim_keys empty, never invent claim keys, and record in limitations that it is taken from documentation but not evidence-verified.",
             "Distinguish confirmed facts, inferences, unknowns, and human actions.",
             "Do not claim a planned test was executed.",
             "Do not include secrets or credentials.",
@@ -466,9 +466,12 @@ def _validate_composer_material_support(
             if not isinstance(item, dict) or not predicate(item):
                 continue
             keys = item.get("evidence_claim_keys")
+            # Prototype policy (12 Dec 2026): an instruction without claim keys
+            # is allowed and is reported by Stage 8 as an unverified evidence
+            # gap. A key that does not resolve to a supplied claim is still a
+            # fabricated reference and fails closed.
             if (
                 not isinstance(keys, list)
-                or not keys
                 or any(not isinstance(key, str) or key not in valid_claim_keys for key in keys)
             ):
                 raise GuideCompositionError("composer_material_support_missing")
