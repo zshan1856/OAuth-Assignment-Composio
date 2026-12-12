@@ -475,6 +475,18 @@ class DocumentationDiscoveryStage:
             )
 
         developer_url = snapshot.get("developer_url")
+        root_discovery_method = "verified_application_developer_url"
+        if (
+            not snapshot.get("developer_url_verified", False)
+            and isinstance(snapshot.get("canonical_domain"), str)
+            and snapshot["canonical_domain"].strip()
+        ):
+            # Prototype policy (12 Dec 2026): with no verified docs URL, start
+            # from the resolved official homepage on the canonical domain and
+            # follow its same-host documentation links instead of blocking.
+            developer_url = f"https://{snapshot['canonical_domain'].strip().rstrip('.')}/"
+            snapshot = {**snapshot, "developer_url_verified": True}
+            root_discovery_method = "official_homepage_fallback"
         if not isinstance(developer_url, str) or not developer_url.strip():
             output = self._blocked_output(snapshot, "verified_developer_documentation_url_missing")
             await asyncio.to_thread(
@@ -511,7 +523,7 @@ class DocumentationDiscoveryStage:
         try:
             root = await self._retrieve(
                 developer_url, category_hint=None, relevance="high",
-                discovery_method="verified_application_developer_url", budget=budget,
+                discovery_method=root_discovery_method, budget=budget,
                 trusted_host=trusted_host,
             )
             sources.append(root)
