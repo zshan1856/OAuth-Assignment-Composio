@@ -44,6 +44,10 @@ PRODUCER = {
 _NAME_SPACE = re.compile(r"\s+")
 
 
+
+def _compact_name(value: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", normalize_application_name(value).casefold())
+
 class ApplicationResolutionError(RuntimeError):
     """A stable internal failure in the Application Resolution stage."""
 
@@ -1140,18 +1144,13 @@ class ApplicationResolutionStage:
         if existing is None:
             raise ApplicationResolutionError("Canonical identity uniqueness conflict could not be reloaded.")
         existing_aliases = existing[4] if isinstance(existing[4], list) else []
-        same_product_name = (
-            normalize_application_name(existing[1]) == normalize_application_name(identity.canonical_name)
-            or any(
-                isinstance(alias, str)
-                and normalize_application_name(alias) == normalize_application_name(identity.canonical_name)
-                for alias in existing_aliases
-            )
-            or any(
-                isinstance(alias, str)
-                and normalize_application_name(alias) == normalize_application_name(existing[1])
-                for alias in identity.aliases
-            )
+        existing_names = [existing[1], *(a for a in existing_aliases if isinstance(a, str))]
+        new_names = [identity.canonical_name, *(a for a in identity.aliases if isinstance(a, str))]
+        # "Hugging Face" and "Huggingface" on the same verified domain are the
+        # same product: compare names without spaces or punctuation.
+        same_product_name = bool(
+            {_compact_name(name) for name in existing_names} & {_compact_name(name) for name in new_names}
+            - {""}
         )
         existing_metadata = _json_object(existing[5])
         existing_decision = resolve_official_domain(
