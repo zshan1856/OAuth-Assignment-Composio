@@ -519,6 +519,23 @@ def _validate_model_output(
             and _normalise_quote(claim_text) == _normalise_quote(ref["quote"])
             for ref in validated_refs
         )
+        # Prototype policy (12 Dec 2026): the model often paraphrases a
+        # verified claim while citing a valid direct quote. Rather than
+        # discard it, use the verbatim quote itself as the claim text, so the
+        # claim stays strictly extractive and verifiable.
+        if (
+            status == "verified"
+            and not extractive_direct_support
+            and all(ref["support_type"] == "direct" for ref in validated_refs)
+        ):
+            quote_text = " ".join(validated_refs[0]["quote"].split())
+            if (
+                quote_text
+                and len(quote_text) <= MAX_CLAIM_TEXT_CHARS
+                and not _has_multiple_sentences(quote_text)
+            ):
+                claim_text = quote_text
+                extractive_direct_support = True
         extractive_conflict_support = all(
             _normalise_quote(claim_text) == _normalise_quote(ref["quote"])
             for ref in validated_refs
