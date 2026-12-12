@@ -558,3 +558,11 @@ class SourceDedupeTests(unittest.TestCase):
         other = self._source("https://example.com/other", "c")
         kept = _dedupe_sources([root, searched, metadata, other])
         self.assertEqual(kept, [root, searched, other])
+
+
+class ResearchScoreTests(unittest.TestCase):
+    def test_mcp_pages_rank_below_oauth_app_pages(self):
+        from oauth_investigation_api.worker.documentation_discovery import _research_score
+        app_page = _research_score("https://developers.example.com/docs/apps/oauth/create-app", "Create an OAuth app")
+        mcp_page = _research_score("https://developers.example.com/ai-tools/mcp", "Example MCP Server OAuth")
+        self.assertGreater(app_page, mcp_page)
