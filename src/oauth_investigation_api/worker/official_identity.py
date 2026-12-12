@@ -8,6 +8,10 @@ that is independently fetched through the pinned public HTTPS transport.
 """
 from __future__ import annotations
 
+from difflib import SequenceMatcher
+
+import unicodedata
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -96,6 +100,66 @@ _DISCOVERY_INTENTS = (
     "official developer documentation, API reference, and technical getting-started guides",
     "official OAuth or authentication setup, access tokens, permissions, scopes, and app review",
 )
+
+
+_INVISIBLE = re.compile(r"[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
+_EDGE_PUNCTUATION = " \t\"'`.,;:!?()[]{}<>|/\\-_*#@~^=+"
+MAX_DISPLAY_NAME_CHARS = 80
+
+
+def clean_application_name(value: Any) -> str:
+    """Remove invisible characters, odd spacing and edge punctuation from a typed name."""
+    if not isinstance(value, str):
+        return ""
+    text = unicodedata.normalize("NFKC", value)
+    text = _INVISIBLE.sub("", text)
+    text = re.sub(r"<[^>]*>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip(_EDGE_PUNCTUATION)
+    return text[:MAX_DISPLAY_NAME_CHARS].strip()
+
+
+def _compact(value: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", unicodedata.normalize("NFKD", value).casefold())
+
+
+def display_application_name(submitted: Any, site_name: str | None, host: str) -> str:
+    """Choose the name shown in the guide for a user-supplied official site.
+
+    The official URL is the identity; the typed name is only a label. When the
+    site publishes its own name and it is close to what was typed (a typo,
+    different spacing or casing), the site's spelling wins. An unrelated or
+    missing typed name falls back to the site name, then the domain label.
+    """
+    typed = clean_application_name(submitted)
+    if typed:
+        try:
+            if classify_application_input(typed).kind == "url":
+                typed = ""
+        except (TypeError, ValueError):
+            pass
+    site = clean_application_name(site_name or "")
+    label = host.split(".")[-2] if host.count(".") >= 1 else host
+    if site and len(site) <= 40:
+        if not typed:
+            return site
+        a, b = _compact(typed), _compact(site)
+        if a and b and (
+            # Never drop words the user typed ("Google Calendar" stays even
+            # though the site calls itself "Google").
+            a == b or a in b
+            or (abs(len(a) - len(b)) <= 2 and SequenceMatcher(None, a, b).ratio() >= 0.8)
+        ):
+            return site
+    if typed and _compact(typed):
+        # A close misspelling of the domain label gets the label's spelling.
+        compact_typed = _compact(typed)
+        if (
+            compact_typed != label and abs(len(compact_typed) - len(label)) <= 2
+            and SequenceMatcher(None, compact_typed, label).ratio() >= 0.8
+        ):
+            return label.capitalize()
+        return typed
+    return site if site and len(site) <= 40 else label.capitalize()
 
 
 @dataclass(frozen=True)
@@ -672,14 +736,9 @@ class OfficialIdentityVerifier:
             return None
 
         page = _parse_html(fetched.body)
-        if isinstance(submitted_input, str) and submitted_input.strip():
-            parsed = classify_application_input(submitted_input)
-            canonical_name = (
-                submitted_input.strip() if parsed.kind != "url"
-                else (page.site_name if page and page.site_name else final_host)
-            )
-        else:
-            canonical_name = (page.site_name if page and page.site_name else final_host)
+        canonical_name = display_application_name(
+            submitted_input, page.site_name if page else None, final_host
+        )
         website_url = f"https://{final_host}/"
         retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         body_hash = sha256(fetched.body).hexdigest()
