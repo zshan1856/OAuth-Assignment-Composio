@@ -116,6 +116,16 @@ class EvidenceExtractionValidationTests(unittest.TestCase):
         self.assertFalse(claim_schema["additionalProperties"])
         self.assertIn("source_evidence", claim_schema["required"])
 
+    def test_claim_list_over_the_limit_is_truncated_not_rejected(self):
+        from oauth_investigation_api.worker.evidence_extraction import MAX_CLAIMS
+        src = source()
+        items = [claim(src, key=f"oauth_flow.item_{index}") for index in range(MAX_CLAIMS + 3)]
+        claims, _coverage, limitations = _validate_model_output(
+            {"claims": items, "limitations": []}, [src]
+        )
+        self.assertLessEqual(len(claims), MAX_CLAIMS)
+        self.assertTrue(any("3 additional model-proposed" in item for item in limitations))
+
     def test_verified_claim_requires_exact_quote_from_known_source(self):
         src = source()
         claims, coverage, limitations = _validate_model_output(
