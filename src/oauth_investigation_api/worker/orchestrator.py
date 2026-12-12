@@ -25,6 +25,7 @@ from .test_planning import TestPlanningStage
 from .browser_execution import BrowserExecutionStage
 from .guide_composition_stage import GuideCompositionStage
 from .guide_validation_stage import GuideValidationStage
+from .guide_publication_stage import GuidePublicationStage
 from .lease import WorkerLease
 
 
@@ -184,20 +185,25 @@ class GuideValidationHandler:
         return StageExecutionResult(status=result.status, detail=result)
 
 
-class GuidePublicationApprovalGate:
-    """Fail-closed Stage 9 gate; publication requires a separate approval workflow.
+class GuidePublicationHandler:
+    """Run deterministic Stage 9 publication after Stage 8 has validated the guide.
 
-    No implicit or environment-wide setting can authorize publication. This gate
-    never instantiates the publication stage and never calls the DB publication
-    function. A future approval workflow must replace it with a verified,
-    investigation-scoped authorization check.
+    The publication stage independently verifies the exact Stage 7/8 records and
+    their hashes, then publishes atomically under the current worker lease.
     """
 
-    async def __call__(self, _lease: WorkerLease) -> StageExecutionResult:
-        return StageExecutionResult(
-            status="blocked",
-            detail={"reason": "explicit_user_approval_required"},
-        )
+    def __init__(self, stage: GuidePublicationStage) -> None:
+        if not callable(getattr(stage, "execute", None)):
+            raise TypeError("A GuidePublicationStage-compatible object is required.")
+        self._stage = stage
+
+    async def __call__(self, lease: WorkerLease) -> StageExecutionResult:
+        result = await self._stage.execute(lease)
+        if result.status not in {"completed", "blocked", "failed"}:
+            raise StageHandlerContractError(
+                "Guide Publication must return completed, blocked or failed."
+            )
+        return StageExecutionResult(status=result.status, detail=result)
 
 
 class InvestigationOrchestrator:
@@ -422,8 +428,8 @@ def build_investigation_orchestrator(
     """Build the canonical registry with the approved stage implementations.
 
     Stages 1–6 are registered by the canonical builder. Stages 7–8 are registered
-    together only when a composer is injected. Stage 9 is a fail-closed approval
-    gate; no implicit or environment-wide setting can authorize publication.
+    together only when a composer is injected. Stage 9 automatically publishes
+    only the exact guide accepted by Stage 8, with independent provenance checks.
     """
     stage_options: dict[str, Any] = {
         "identity_verifier": identity_verifier,
@@ -468,7 +474,7 @@ def build_investigation_orchestrator(
         handlers["guide_validation"] = GuideValidationHandler(
             GuideValidationStage(repository)
         )
-    handlers["guide_publication"] = GuidePublicationApprovalGate()
+    handlers["guide_publication"] = GuidePublicationHandler(GuidePublicationStage(repository))
     if later_stage_handlers:
         reserved_names = {
             "application_resolution", "documentation_discovery", "managed_oauth_lookup",

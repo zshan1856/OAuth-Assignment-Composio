@@ -8,10 +8,11 @@ from oauth_investigation_api.worker.application_resolution import ResolutionExec
 from oauth_investigation_api.worker.evidence_extraction import EvidenceExtractionExecution
 from oauth_investigation_api.worker.test_planning import TestPlanningExecution
 from oauth_investigation_api.worker.lease import WorkerLease
+from oauth_investigation_api.worker.guide_publication_stage import GuidePublicationStage
 from oauth_investigation_api.worker.orchestrator import (
     ApplicationResolutionHandler,
     EvidenceExtractionHandler,
-    GuidePublicationApprovalGate,
+    GuidePublicationHandler,
     TestPlanningHandler,
     InvestigationOrchestrator,
     PipelineNotReadyError,
@@ -57,7 +58,8 @@ class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
     async def test_canonical_builder_registers_stage_three_without_optional_api_key(self):
         orchestrator = build_investigation_orchestrator(object(), composio_api_key=None)
         self.assertEqual(orchestrator.missing_stages, STAGE_ORDER[6:8])
-        self.assertIsInstance(orchestrator._handlers["guide_publication"], GuidePublicationApprovalGate)
+        self.assertIsInstance(orchestrator._handlers["guide_publication"], GuidePublicationHandler)
+        self.assertIsInstance(orchestrator._handlers["guide_publication"]._stage, GuidePublicationStage)
 
     async def test_canonical_builder_injects_one_specialist_client_into_all_three_agents(self):
         async def specialist_client(_agent_name, _context):
@@ -82,21 +84,41 @@ class InvestigationOrchestratorTests(unittest.IsolatedAsyncioTestCase):
             object(), guide_composer=composer
         )
         self.assertEqual(orchestrator.missing_stages, ())
-        self.assertIsInstance(orchestrator._handlers["guide_publication"], GuidePublicationApprovalGate)
+        self.assertIsInstance(orchestrator._handlers["guide_publication"], GuidePublicationHandler)
 
-    async def test_canonical_builder_always_registers_fail_closed_stage_nine_gate(self):
+    async def test_canonical_builder_always_registers_deterministic_stage_nine_publisher(self):
         async def composer(_context, _schema):
             return {}
 
         orchestrator = build_investigation_orchestrator(object(), guide_composer=composer)
-        gate = orchestrator._handlers["guide_publication"]
-        self.assertIsInstance(gate, GuidePublicationApprovalGate)
-        result = await gate(make_lease())
-        self.assertEqual(result.status, "blocked")
-        self.assertEqual(
-            result.detail,
-            {"reason": "explicit_user_approval_required"},
-        )
+        publisher = orchestrator._handlers["guide_publication"]
+        self.assertIsInstance(publisher, GuidePublicationHandler)
+        self.assertIsInstance(publisher._stage, GuidePublicationStage)
+
+    async def test_guide_publication_handler_adapts_validated_publication_result(self):
+        expected = type("PublicationResult", (), {
+            "status": "completed", "detail": {"publication_status": "published"}
+        })()
+
+        class FakePublicationStage:
+            async def execute(self, lease):
+                self.received = lease
+                return expected
+
+        lease = make_lease()
+        stage = FakePublicationStage()
+        result = await GuidePublicationHandler(stage)(lease)
+        self.assertEqual(result.status, "completed")
+        self.assertIs(result.detail, expected)
+        self.assertEqual(stage.received, lease)
+
+    async def test_guide_publication_handler_rejects_unexpected_stage_status(self):
+        class FakePublicationStage:
+            async def execute(self, _lease):
+                return type("PublicationResult", (), {"status": "needs_review"})()
+
+        with self.assertRaises(StageHandlerContractError):
+            await GuidePublicationHandler(FakePublicationStage())(make_lease())
 
     async def test_canonical_builder_rejects_publication_handler_override(self):
         with self.assertRaises(ValueError):
