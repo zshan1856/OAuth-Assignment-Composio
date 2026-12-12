@@ -86,7 +86,7 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(str(raised.exception), "planned_test_reported_as_executed")
 
-    async def test_conflicting_claim_requires_review(self):
+    async def test_conflicting_claim_is_recorded_without_blocking_publication(self):
         conflicted_claim = self.snapshot.claims[0].model_copy(
             update={
                 "verification": "conflicting",
@@ -117,10 +117,10 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
             expected_run_id=conflicted_snapshot.run_id,
             snapshot=conflicted_snapshot,
         )
-        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertEqual(result["validation_status"], "valid")
         self.assertEqual(result["findings"][0]["code"], "conflicting_evidence_claim")
 
-    async def test_source_without_validated_claim_support_requires_review(self):
+    async def test_source_without_validated_claim_support_is_recorded_without_blocking(self):
         extra = self.snapshot.sources[0].model_copy(update={
             "id": uuid4(),
             "source_url": "https://example.com/approval",
@@ -163,7 +163,7 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
             expected_run_id=expanded_snapshot.run_id,
             snapshot=expanded_snapshot,
         )
-        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertEqual(result["validation_status"], "valid")
         self.assertTrue(any(
             finding["code"] == "source_without_validated_claim_support"
             for finding in result["findings"]
@@ -221,7 +221,29 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
             for finding in result["findings"]
         ))
 
-    def test_unsupported_redirect_rule_requires_review(self):
+    def test_credential_sensitivity_mismatch_still_blocks_publication(self):
+        guide = dict(self.stage7["guide_json"])
+        oauth = dict(guide["oauth_configuration"])
+        oauth["credentials_required"] = [{
+            "credential_type": "client_secret",
+            "display_name": "Client secret",
+            "purpose": "Authenticates the OAuth client.",
+            "required": False,
+            "sensitive": False,
+            "where_to_obtain": None,
+            "evidence_claim_keys": [],
+        }]
+        guide["oauth_configuration"] = oauth
+        result = validate_guide_semantics(
+            guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
+        )
+        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertTrue(any(
+            finding["code"] == "credential_sensitivity_mismatch"
+            for finding in result["findings"]
+        ))
+
+    def test_unsupported_redirect_rule_is_recorded_without_blocking(self):
         guide = dict(self.stage7["guide_json"])
         oauth = dict(guide["oauth_configuration"])
         oauth["redirect_uri_requirements"] = [{
@@ -238,7 +260,7 @@ class GuideValidationContractTests(unittest.IsolatedAsyncioTestCase):
         result = validate_guide_semantics(
             guide, expected_run_id=self.snapshot.run_id, snapshot=self.snapshot
         )
-        self.assertEqual(result["validation_status"], "needs_review")
+        self.assertEqual(result["validation_status"], "valid")
         self.assertTrue(any(
             finding["code"] == "unsupported_redirect_uri_rule"
             for finding in result["findings"]

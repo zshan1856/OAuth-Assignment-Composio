@@ -911,3 +911,122 @@ class ExplicitHomepageCandidateTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+BARE_HOME = """<!doctype html>
+<html><head><title>Hugging Face - The AI community</title></head>
+<body>Models, datasets and spaces.</body></html>"""
+
+
+class UserSuppliedOfficialUrlFallbackTests(unittest.IsolatedAsyncioTestCase):
+    """Prototype policy: trust the user's official URL when strict checks fail."""
+
+    async def test_accepts_user_supplied_url_when_strict_checks_fail(self):
+        searcher = FakeSearcher([])
+        fetcher = FakeFetcher({
+            "https://huggingface.co/": html_response("https://huggingface.co/", BARE_HOME)
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+        captured = {}
+
+        result = await verifier({
+            "submitted_input": "Huggingface",
+            "verification_homepage_url": "https://huggingface.co/",
+            "diagnostics_callback": captured.update,
+        })
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.canonical_name, "Huggingface")
+        self.assertEqual(result.website_url, "https://huggingface.co/")
+        self.assertIsNone(result.developer_url)
+        self.assertEqual(len(result.evidence), 1)
+        evidence = result.evidence[0]
+        self.assertEqual(evidence["evidence_type"], "official_website")
+        self.assertEqual(evidence["relationship"], "official_product_domain")
+        self.assertEqual(evidence["observed_value"], "huggingface.co")
+        self.assertIn("user-supplied official URL", evidence["notes"])
+        self.assertEqual(captured["resolution_reason"], "user_supplied_official_url_accepted")
+
+    async def test_fallback_resolves_through_identity_policy(self):
+        from oauth_investigation_api.identity_resolution import resolve_official_domain
+        from oauth_investigation_api.worker.application_resolution import (
+            _identity_evidence_from_metadata,
+        )
+        fetcher = FakeFetcher({
+            "https://huggingface.co/": html_response("https://huggingface.co/", BARE_HOME)
+        })
+        verifier = OfficialIdentityVerifier(searcher=FakeSearcher([]), fetcher=fetcher)
+        result = await verifier({
+            "submitted_input": "Huggingface",
+            "verification_homepage_url": "https://huggingface.co/",
+        })
+        decision = resolve_official_domain(_identity_evidence_from_metadata(list(result.evidence)))
+        self.assertEqual(decision.status, "resolved")
+        self.assertEqual(decision.identity_key, "domain:v1:huggingface.co")
+
+    async def test_rejects_user_supplied_url_that_redirects_to_another_host(self):
+        redirected = WorkerFetchResult(
+            requested_url="https://app.example/",
+            final_url="https://other.example/",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=BARE_HOME.encode(),
+            redirects_followed=1,
+        )
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([]),
+            fetcher=FakeFetcher({"https://app.example/": redirected}),
+        )
+        result = await verifier({
+            "submitted_input": "App",
+            "verification_homepage_url": "https://app.example/",
+        })
+        self.assertIsNone(result)
+
+    async def test_rejects_shared_hosting_user_supplied_url(self):
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([]),
+            fetcher=FakeFetcher({
+                "https://customer.github.io/": html_response("https://customer.github.io/", BARE_HOME)
+            }),
+        )
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "verification_homepage_url": "https://customer.github.io/",
+        })
+        self.assertIsNone(result)
+
+    async def test_rejects_non_html_or_failed_user_supplied_url(self):
+        failed = WorkerFetchResult(
+            requested_url="https://app.example/",
+            final_url="https://app.example/",
+            status_code=404,
+            headers={"content-type": "text/html"},
+            body=b"",
+            redirects_followed=0,
+        )
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([]),
+            fetcher=FakeFetcher({"https://app.example/": failed}),
+        )
+        result = await verifier({
+            "submitted_input": "App",
+            "verification_homepage_url": "https://app.example/",
+        })
+        self.assertIsNone(result)
+
+    async def test_strict_verification_still_wins_when_it_succeeds(self):
+        searcher = FakeSearcher([SearchSource("https://verified-app.example/", "Verified App")])
+        fetcher = FakeFetcher({
+            "https://verified-app.example/": html_response("https://verified-app.example/", HOME),
+            "https://verified-app.example/developers/oauth": html_response(
+                "https://verified-app.example/developers/oauth", DOCS
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+        result = await verifier({
+            "submitted_input": "Verified App",
+            "verification_homepage_url": "https://verified-app.example/",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result.developer_url, "https://verified-app.example/developers/oauth")

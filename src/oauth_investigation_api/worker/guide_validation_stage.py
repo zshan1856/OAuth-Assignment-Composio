@@ -49,6 +49,17 @@ def _json_object(value: Any) -> dict[str, Any]:
     return value
 
 
+NON_BLOCKING_EVIDENCE_GAP_CODES = frozenset({
+    "conflicting_evidence_claim",
+    "source_without_validated_claim_support",
+    "unsupported_oauth_flow",
+    "unsupported_redirect_uri_rule",
+    "unsupported_required_scope",
+    "unsupported_required_credential",
+    "unsupported_approval_requirement",
+})
+
+
 def _canonical_hash(value: Any) -> str:
     encoded = json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -374,7 +385,16 @@ def validate_guide_semantics(
 
     severity_rank = {"low": 1, "medium": 2, "high": 3, "critical": 4}
     findings.sort(key=lambda item: (-severity_rank[item["severity"]], item["code"], item["path"]))
-    blocking = any(item["severity"] in {"high", "critical"} for item in findings)
+    # Prototype publication policy (approved 12 Dec 2026): once identity is
+    # resolved, thin or missing evidence must not stop publication. Evidence
+    # gaps stay recorded as findings (and in the guide's own unknowns), but
+    # only critical findings and high findings outside the evidence-gap set
+    # block. Structural and provenance violations still raise above.
+    blocking = any(
+        item["severity"] == "critical"
+        or (item["severity"] == "high" and item["code"] not in NON_BLOCKING_EVIDENCE_GAP_CODES)
+        for item in findings
+    )
     return {
         "guide": guide,
         "findings": findings,

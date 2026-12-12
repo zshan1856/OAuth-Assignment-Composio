@@ -230,7 +230,7 @@ def draft() -> dict:
 
 
 class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_supported_flow_without_validated_claim_support_is_rejected(self):
+    async def test_supported_flow_without_claim_keys_is_allowed_as_unverified(self):
         async def composer(_context, _schema):
             value = draft()
             value["oauth_configuration"]["supported_flows"] = [{
@@ -242,11 +242,27 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
             }]
             return value
 
+        result = await compose_guide(snapshot(), composer)
+        flows = result["guide_json"]["oauth_configuration"]["supported_flows"]
+        self.assertEqual(flows[0]["evidence_claim_keys"], [])
+
+    async def test_fabricated_claim_key_is_still_rejected(self):
+        async def composer(_context, _schema):
+            value = draft()
+            value["oauth_configuration"]["supported_flows"] = [{
+                "flow": "authorization_code",
+                "supported": True,
+                "description": "Use the authorization code flow.",
+                "conditions": [],
+                "evidence_claim_keys": ["claim-that-does-not-exist"],
+            }]
+            return value
+
         with self.assertRaises(GuideCompositionError) as raised:
             await compose_guide(snapshot(), composer)
         self.assertEqual(str(raised.exception), "composer_material_support_missing")
 
-    async def test_approval_requirement_is_rejected_even_when_status_is_unknown(self):
+    async def test_approval_requirement_without_claim_keys_is_not_rejected_for_support(self):
         async def composer(_context, _schema):
             value = draft()
             value["approval"]["requirements"] = [{
@@ -256,11 +272,13 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
             }]
             return value
 
+        # This fixture entry is not schema-complete, so composition still
+        # fails, but no longer because claim support is missing.
         with self.assertRaises(GuideCompositionError) as raised:
             await compose_guide(snapshot(), composer)
-        self.assertEqual(str(raised.exception), "composer_material_support_missing")
+        self.assertNotEqual(str(raised.exception), "composer_material_support_missing")
 
-    async def test_blocker_without_validated_claim_support_is_rejected(self):
+    async def test_blocker_without_claim_keys_is_allowed_as_unverified(self):
         async def composer(_context, _schema):
             value = draft()
             value["blockers"] = [{
@@ -276,9 +294,8 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
             }]
             return value
 
-        with self.assertRaises(GuideCompositionError) as raised:
-            await compose_guide(snapshot(), composer)
-        self.assertEqual(str(raised.exception), "composer_material_support_missing")
+        result = await compose_guide(snapshot(), composer)
+        self.assertEqual(result["guide_json"]["blockers"][0]["evidence_claim_keys"], [])
 
     def test_source_document_categories_map_to_frozen_guide_enum(self):
         allowed = set(
