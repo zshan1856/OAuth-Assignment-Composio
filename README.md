@@ -1,70 +1,137 @@
-# OAuth Assignment — Composio
+# OAuth Investigation Agent
 
-Private repository for the OAuth Assignment implementation and validation work.
+Give the agent an app's name and official website. It investigates how a developer gets OAuth working with that provider, and it publishes a shareable guide that answers three questions up front:
 
-## Current implementation status
+- **How hard is it?** Difficulty, with the reasons behind it.
+- **How long will it take?** A setup-effort range in hours.
+- **Will someone have to approve it?** Approval or review status, and the expected wait.
 
-**Phase 3 connects the five specialised OAuth investigation agents to the existing nine-stage pipeline. PostgreSQL 17 Migration Validation passed in GitHub Actions run #578 on commit `c672af22343d9c607526bea4f9f9c3387fded1cd` (469 Python tests passed).**
+The guide then covers the step-by-step setup (portal links, form fields, gotchas), the OAuth configuration (endpoints, PKCE, scopes, redirect rules, credentials, token behaviour), blockers, and what an agent can do versus what needs a human. It also separates what was verified from what remains uncertain. Every provider fact cites a verbatim quote from official documentation. Estimates are labelled with their basis and confidence.
 
-- FastAPI API operations 1–11 are present in the application.
-- The worker uses the dedicated `oauth_worker` database role, PostgreSQL queue claiming, lease renewal, lease fencing and graceful shutdown.
-- The canonical orchestrator registers all nine stages when the approved Evidence Extractor and Guide Composer clients are injected. Application Resolver, Documentation Discovery and Test Planner agents provide validated advisory proposals; they cannot override deterministic identity, source-trust, test-safety or publication policies.
-- The worker entry point can run the actual PostgreSQL queue consumer. When `WORKER_ENABLE_INVESTIGATION_PIPELINE` is not `1` and smoke mode is not selected, the process remains alive in an idle signal-wait loop without loading database settings, connecting to PostgreSQL or claiming queue jobs. `WORKER_SMOKE_MODE=1` remains a separate synthetic queue smoke mode.
-- After the ordered stages finish, the orchestrator appends the appropriate existing investigation lifecycle event through `private.oauth_append_event`. Application Resolution's existing human-review path is not duplicated. No table, database function, API operation, event type or event-envelope field is added.
-- The consolidated PostgreSQL E2E test exercises the real queue consumer and all nine canonical stage handlers using synthetic database records, a verified synthetic OAuth-flow claim and controlled test doubles for external dependencies (including the browser executor). It asserts stage outputs/statuses/events, run terminal status, a completed synthetic browser check and immutable guide JSONB publication. It does not contact OpenAI, Composio or live provider sites. Specialist-agent failures are recorded as advisory limitations and do not silently authorize or block deterministic work.
-- The existing guide publication path stores the complete eighteen-property guide in `oauth_guide_versions.guide_json`; the frontend must use the persisted JSON rather than reconstructing it.
+- **Live app:** https://oauth-agent-production.weweb.io/ (WeWeb front end)
+- **API:** `https://oauth-assignment-api-production.up.railway.app/api/v1/health`
 
-The approved identity policy uses `domain:v1:<canonical_domain>`. A name, alias, submitted URL, LLM suggestion or Composio toolkit slug alone cannot establish canonical identity. Conflicting or insufficient evidence must lead to human review.
+## How it works
 
-## Validation
+```
+WeWeb ──► FastAPI (API 1–11) ──► Postgres queue (Supabase) ──► Worker (Railway)
+                                                                │
+  1 Application resolution     official identity from the user's name + URL
+  2 Documentation discovery    crawl + targeted official-docs search + OIDC metadata
+  3 Managed OAuth lookup       Composio toolkit directory (managed auth available?)
+  4 Evidence extraction        LLM extracts atomic claims, each with a verbatim quote
+  5 Test planning              compact, safety-classified checks (agent vs human)
+  6 Browser execution          Playwright: re-verify quotes live, probe authorize endpoint
+  7 Guide composition          LLM writes the guide + usefulness gate with one repair pass
+  8 Guide validation           deterministic provenance, citation and safety checks
+  9 Guide publication          immutable, versioned guide JSON (auto-published)
+```
 
-GitHub Actions uses a disposable PostgreSQL 17 service container for migration, security, worker fencing, stage persistence and Python contract tests. These checks do not connect to shared Supabase, Railway or WeWeb.
+Five specialist agents run inside the stages:
 
-Run #578 passed the consolidated PostgreSQL 17 validation, including 469 Python tests and disposable migration rollback assertions. This establishes the synthetic integration path only; it does not establish live OpenAI/Composio credentials, production Supabase connectivity, Railway deployment or real provider OAuth setup.
+| Agent | Stage | What it does |
+|---|---|---|
+| Application Resolver | 1 | Reviews candidate records and explains the identity choice. The user's official URL is trusted. |
+| Documentation Discovery | 2 | Rates each page's relevance and names coverage gaps. Its research questions trigger a second search round, and pages it rates not relevant are dropped. |
+| Evidence Extractor | 4 | Extracts atomic claims, each with an exact quote, a plain-English summary, the exact value, and the app type it applies to. |
+| Test Planner | 5 | Proposes provider-specific checks. Its proposals become human checks (for example, "compare redirect URIs including the port"). |
+| Guide Composer | 7 | Writes the developer-facing guide following an estimation rubric. A usefulness gate requests one repair when the guide is vague. |
 
-See the [PostgreSQL 17 validation workflow](.github/workflows/postgres17-validation.yml), the [Application Resolution stage contract](docs/application_resolution_stage_contract.md), the [Documentation Discovery stage contract](docs/documentation_discovery_stage_contract.md), the [Managed OAuth Lookup stage contract](docs/managed_oauth_lookup_stage_contract.md), the [Evidence Extraction stage contract](docs/evidence_extraction_stage_contract.md), and the [Test Planning stage contract](docs/test_planning_stage_contract.md).
+Progress for a live view is available from API 4 (latest run and stage progress) and API 5 (event stream).
+
+## Key decisions
+
+- **Evidence first, estimates labelled.** Provider facts must come from official documentation and carry a verbatim quote, and Stage 8 rejects fabricated citations. Difficulty, effort and approval wait are rarely stated in documentation, so the composer estimates them with an explicit rubric and marks each one `official_documentation` or `inferred`, with a confidence level.
+- **Trust the user's official URL.** Stage 1 accepts the submitted homepage (HTTPS, same host, no shared hosting) instead of looping on strict homepage heuristics.
+- **Default scenario.** When no description is given, the guide assumes a multi-tenant web app using the authorization code flow, and says so once.
+- **Auto-publish with thin evidence.** Once the identity is confirmed, gaps in the evidence are reported in the guide and do not block publication. Structural, provenance and safety violations still block.
+- **Read-only verification only.** The agent never signs in, creates apps or secrets, or grants consent. Its checks re-read official pages and open the documented authorize endpoint with a deliberately invalid `client_id`. Anything account-specific is a human check.
+- **Composio context.** When Composio offers managed OAuth for the provider, the guide recommends that route: no provider app and no provider review for the developer. It still documents the self-built path.
+- **Deterministic readiness score.** A 0–100 score built from official evidence, topic coverage, checks that passed, and whether a managed route exists. It is rebuilt and verified in Stage 8.
+
+## Guide format
+
+The guide is JSON (`src/oauth_investigation_api/schemas/oauth-guide-1.0.schema.json`) with 18 root sections. The developer-facing fields added in December are optional, so guides published earlier stay valid:
+
+- `overview.tldr`, `overview.recommended_path` and `overview.common_pitfalls`
+- `confidence` on each estimate
+- `oauth_configuration.app_types`, `endpoints`, `pkce` and `token_behavior`
+- `setup_steps[].form_fields`
+- `evidence_summary[].plain_summary`
+- `scenario.assumed`
+- `metadata.pipeline_notes`
+
+## Evaluating quality
+
+`scripts/golden_set.py` submits a deliberately varied set of providers and scores each published guide:
+
+| App | Why it's in the set |
+|---|---|
+| GitHub | Two app types (OAuth app vs GitHub App); self-serve |
+| Google | Consent screen; verification for sensitive scopes |
+| Slack | Bot vs user scopes; Marketplace review only for distribution |
+| Notion | Public integrations; user-selected page access |
+| HubSpot | Developer-account apps; optional Marketplace listing |
+| Zoom | Marketplace app review before other accounts can install |
+| Hugging Face | Smaller provider; OpenID scopes and PKCE |
+| Linear (live demo) | An app the agent has not seen before |
+
+Each guide gets two scores. **Usefulness** is the share of 14 checks it passes, such as a TL;DR, estimates, at least three actionable steps, endpoints, credentials and pitfalls. **Fact recall** is a hand-written checklist of facts a correct guide must mention.
+
+```bash
+export OAUTH_API_BASE=https://oauth-assignment-api-production.up.railway.app
+export OAUTH_WORKSPACE_TOKEN=...   # your workspace capability token; never commit it
+python scripts/golden_set.py submit
+python scripts/golden_set.py evaluate
+```
+
+Baseline before the quality work (guides published 12 Dec, 10:13–10:15 UTC):
+
+| App | Usefulness | Fact recall | Difficulty | Effort | Approval |
+|---|---|---|---|---|---|
+| GitHub | 7 | 75 | unknown | none | unknown |
+| Hugging Face | 43 | 100 | unknown | none | unknown |
+
+## Limitations
+
+- Estimates for effort and approval wait are inferred unless the provider documents them. Treat low-confidence values as a starting point.
+- Documentation discovery is limited to the provider's own domain and its subdomains. Docs hosted on another domain are found only through links or search results on that domain.
+- Verification is read-only. The agent cannot prove that a real app's configuration works, and it cannot see account-specific review status.
+- The agent never performs a real OAuth consent or token exchange.
+- A run takes about 2 to 4 minutes, and LLM output can vary between runs. The fact-recall checklist is a reviewer aid, not ground truth.
+- Supabase Broadcast is not implemented. The live view polls APIs 4 and 5.
+
+## Running it
+
+### Local development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev]'
+pytest -q            # Postgres and Playwright tests are skipped locally and run in CI
+```
+
+The full CI (`.github/workflows/postgres17-validation.yml`) applies the migrations to a disposable PostgreSQL 17 instance. It then runs the SQL smoke tests, the concurrency checks, and the whole Python suite, including the Playwright tests.
+
+### Railway
+
+The API and the worker are separate Railway services built from this repository. Both auto-deploy from `main`.
+
+**API service** (`Dockerfile.api`)
+- Start command: `uvicorn oauth_investigation_api.app:app --host 0.0.0.0 --port $PORT`.
+- Healthcheck: `/api/v1/health`.
+- Variables: `DATABASE_URL` (the dedicated `oauth_api` login, never the Supabase owner) and `OAUTH_CURSOR_SIGNING_KEY` (at least 32 random bytes).
+
+**Worker service** (`Dockerfile.worker`, which includes Chromium)
+- Variables: `WORKER_DATABASE_URL` (the `oauth_worker` login), `WORKER_ID`, `WORKER_ENABLE_INVESTIGATION_PIPELINE=1`, `OPENAI_API_KEY`, `OPENAI_GUIDE_MODEL`, `OPENAI_SPECIALIZED_AGENT_MODEL`, optional `OPENAI_EVIDENCE_EXTRACTION_MODEL` and `OPENAI_IDENTITY_SEARCH_MODEL`, and `COMPOSIO_API_KEY`.
+- Hosted documentation search reuses `OPENAI_API_KEY`.
+
+Configure secrets only as Railway variables. Never commit them.
 
 ## Repository layout
 
-- `db/migrations/` — approved migration candidates.
-- `db/rollback/` — matching rollback candidates for disposable validation.
-- `tests/sql/` — disposable database bootstrap, schema assertions, runtime smoke tests and rollback assertions.
-- `tests/concurrency/` — focused worker and API concurrency checks.
-- `tests/` — Python contract, API, identity, worker and PostgreSQL integration tests.
-- `src/oauth_investigation_api/` — FastAPI application and separate worker package.
-- `docs/` — approved contracts, validation reports and implementation notes.
-
-## Safety boundaries
-
-- Use synthetic data in CI and local tests.
-- Never commit production credentials, OAuth client secrets, access tokens, refresh tokens or personal data.
-- Do not apply migrations to shared Supabase without explicit approval.
-- Do not provision secrets, enable production worker execution in a hosted environment, or perform real OAuth actions without explicit approval.
-- Keep the production execution flag disabled until the CI result has been reviewed and the live environment has been separately approved and configured.
-
-## Railway runtime configuration
-
-The API and worker are separate Railway services backed by this repository.
-
-### API service
-
-- Builder: Dockerfile.
-- Dockerfile path: `/Dockerfile.api`.
-- The image installs the project from `pyproject.toml`, including the pinned Uvicorn dependency.
-- Start command: `uvicorn oauth_investigation_api.app:app --host 0.0.0.0 --port $PORT`.
-- Healthcheck path: `/api/v1/health`.
-- Root directory: repository root.
-- Required service variables: `DATABASE_URL` using the dedicated `oauth_api` login, and `OAUTH_CURSOR_SIGNING_KEY` (a private random secret of at least 32 bytes).
-- Do not use the Supabase `postgres` owner login for the API.
-
-### Worker service
-
-- Builder: Dockerfile.
-- Dockerfile path: `/Dockerfile.worker`.
-- Root directory: repository root.
-- The image installs the project and the matching Chromium browser/system dependencies at build time.
-- Required service variables: `WORKER_DATABASE_URL` using the dedicated `oauth_worker` login and a stable `WORKER_ID`.
-- OpenAI model/API variables are required before enabling the full investigation pipeline. `COMPOSIO_API_KEY` is optional for startup but required for successful managed OAuth directory lookup.
-- The image defaults `WORKER_ENABLE_INVESTIGATION_PIPELINE=0` and `WORKER_SMOKE_MODE=0`. Keep the execution flag disabled until database access, startup, browser availability and the approved runtime checks have been validated.
-
-Do not commit secret values. Configure them only through Railway's secret variables. A successful CI run against disposable PostgreSQL is not proof of live Railway/Supabase connectivity or provider integration.
+- `src/oauth_investigation_api/`: the FastAPI app (`api*_router.py`) and the worker (`worker/`, one module per stage).
+- `db/migrations/`, `db/rollback/`: migrations and their rollbacks.
+- `docs/`: stage contracts, the go-live policy (`docs/prototype_go_live_policy.md`) and design notes.
+- `scripts/golden_set.py`: the quality evaluation.
+- `tests/`: unit, contract, Postgres, Playwright, SQL and concurrency tests.
