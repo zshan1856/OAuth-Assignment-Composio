@@ -30,7 +30,8 @@ from .lease import WorkerLease, WorkerLeaseRepository
 STAGE_NAME = "guide_composition"
 INPUT_CONTRACT = "guide_composition.input.v1"
 OUTPUT_CONTRACT = "guide_composition.output.v1"
-MAX_COMPOSER_CONTEXT_BYTES = 256 * 1024
+MAX_COMPOSER_CONTEXT_BYTES = 480 * 1024
+MAX_COMPOSER_EXCERPT_CHARS = 4000
 _COMPOSER_STAGE_OUTPUT_OMITTED_KEYS = frozenset({
     "sources", "claims", "tests", "identity_diagnostics", "identity_evidence",
     "fetch_observation", "rejected_claims", "claim_diagnostics",
@@ -406,6 +407,10 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
         claims.append({
             "claim_key": claim.claim_key or str(claim.id),
             "claim_text": claim.claim_text,
+            "plain_summary": (
+                claim.metadata.get("summary")
+                if isinstance(claim.metadata.get("summary"), str) else None
+            ),
             "claim_value": claim.metadata.get("claim_value"),
             "claim_category": claim.metadata.get("claim_type") or "unknown",
             "evidence_level": claim.evidence_level,
@@ -639,7 +644,8 @@ def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
                 "title": source.title,
                 "authority": source.source_authority,
                 "retrieval_status": source.retrieval_status,
-                "excerpt": source.content_excerpt,
+                # Claims carry the verbatim evidence; excerpts give context.
+                "excerpt": (source.content_excerpt or "")[:MAX_COMPOSER_EXCERPT_CHARS] or None,
             }
             for source in snapshot.sources
         ],

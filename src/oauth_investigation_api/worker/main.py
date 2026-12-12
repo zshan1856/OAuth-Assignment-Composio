@@ -17,7 +17,7 @@ from .lease import WorkerLeaseRepository
 from .lifecycle import run_worker_lifecycle
 from .openai_structured_composer import OpenAIStructuredComposer
 from .openai_specialized_agent import OpenAISpecializedAgentClient
-from .official_identity import OfficialIdentityVerifier
+from .official_identity import OfficialIdentityVerifier, OpenAIResponsesWebSearch
 from .orchestrator import (
     InvestigationOrchestrator,
     StageHandler,
@@ -38,6 +38,7 @@ def build_production_consumer(
     evidence_client: Any | None = None,
     specialized_agent_client: Any | None = None,
     browser_executor_factory: Callable[..., Any] | None = None,
+    documentation_searcher: Any | None = None,
 ) -> WorkerQueueConsumer:
     """Build the real queue consumer, refusing incomplete stage registries.
 
@@ -67,6 +68,7 @@ def build_production_consumer(
         browser_executor_factory=browser_executor_factory,
         guide_composer=guide_composer,
         specialized_agent_client=specialized_agent_client,
+        documentation_searcher=documentation_searcher,
     )
     orchestrator.assert_ready()
     return WorkerQueueConsumer(
@@ -132,11 +134,14 @@ async def _run_production(settings: WorkerSettings) -> int:
     # Search discovery is optional and fail-closed. Without OPENAI_API_KEY,
     # Stage 1 keeps its existing human-review path.
     identity_verifier = OfficialIdentityVerifier.from_environment()
+    # The same hosted search powers Stage 2's targeted documentation research.
+    documentation_searcher = OpenAIResponsesWebSearch.from_environment()
     consumer = build_production_consumer(
         settings,
         guide_composer=guide_composer,
         specialized_agent_client=specialized_agent_client,
         identity_verifier=identity_verifier,
+        documentation_searcher=documentation_searcher,
     )
     await run_worker_lifecycle(consumer.run, shutdown_event)
     return 0

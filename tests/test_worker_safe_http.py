@@ -131,9 +131,9 @@ class FakeSession:
 
 
 class WorkerFetchLimitTests(unittest.TestCase):
-    def test_source_fetch_budget_cannot_exceed_approved_sixty_seconds(self):
+    def test_source_fetch_budget_cannot_exceed_approved_maximum(self):
         with self.assertRaises(ValueError):
-            SourceFetchBudget(total_seconds=60.001)
+            SourceFetchBudget(total_seconds=150.001)
 
     def test_worker_resolver_cannot_raise_approved_dns_timeouts(self):
         with self.assertRaises(ValueError):

@@ -742,7 +742,7 @@ class TestPlanningStage:
                             "quote": str(ref.get("quote") or ""),
                             "location": str(ref.get("location") or ""),
                             "support_type": str(ref.get("support_type") or ""),
-                            "excerpt_truncated": isinstance(excerpt, str) and len(excerpt) >= 4000,
+                            "excerpt_truncated": isinstance(excerpt, str) and len(excerpt) >= 12000,
                         })
                     if valid:
                         claims.append({

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oauth-assignment.local/schemas/oauth-guide-1.0.schema.json",
   "title": "OAuth Guide Schema 1.0",
-  "description": "Machine-readable transcription of the Phase 1D Complete OAuth Guide contract. This schema captures the documented fields, types, nullability and enums; cross-field consistency rules are additionally documented in the migration preparation specification. Version 1.0 additive extensions (12 Dec 2026): optional developer-facing fields (overview.tldr, overview.recommended_path, overview.common_pitfalls, estimate confidence, oauth_configuration.app_types/endpoints/pkce/token_behavior, setup_steps[].form_fields, scenario.assumed, metadata.pipeline_notes). They are optional so earlier guides remain valid.",
+  "description": "Machine-readable transcription of the Phase 1D Complete OAuth Guide contract. This schema captures the documented fields, types, nullability and enums; cross-field consistency rules are additionally documented in the migration preparation specification. Version 1.0 additive extensions (12 Dec 2026): optional developer-facing fields (overview.tldr, overview.recommended_path, overview.common_pitfalls, estimate confidence, oauth_configuration.app_types/endpoints/pkce/token_behavior, setup_steps[].form_fields, evidence_summary[].plain_summary, scenario.assumed, metadata.pipeline_notes). They are optional so earlier guides remain valid.",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -2069,6 +2069,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "plain_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-English restatement of the verbatim claim_text; the quote remains the evidence."
           }
         },
         "required": [

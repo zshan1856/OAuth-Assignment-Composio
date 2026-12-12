@@ -424,6 +424,7 @@ def build_investigation_orchestrator(
     browser_executor_factory: Callable[..., Any] | None = None,
     guide_composer: Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     specialized_agent_client: Any | None = None,
+    documentation_searcher: Any | None = None,
 ) -> InvestigationOrchestrator:
     """Build the canonical registry with the approved stage implementations.
 
@@ -439,7 +440,10 @@ def build_investigation_orchestrator(
         stage_options["fetcher"] = fetcher
     stage = ApplicationResolutionStage(repository, **stage_options)
 
-    documentation_options: dict[str, Any] = {"agent_client": specialized_agent_client}
+    documentation_options: dict[str, Any] = {
+        "agent_client": specialized_agent_client,
+        "searcher": documentation_searcher,
+    }
     if fetcher is not None:
         documentation_options["fetcher"] = fetcher
     documentation_stage = DocumentationDiscoveryStage(repository, **documentation_options)
