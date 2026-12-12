@@ -337,7 +337,11 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
             snapshot(), composer,
             generated_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
         )
-        self.assertEqual(len(calls), 1)
+        # The bare draft fails the usefulness gate, so one repair call is made.
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("repair_feedback", calls[0][0])
+        self.assertIn("repair_feedback", calls[1][0])
+        self.assertFalse(result["generation"]["quality_gate"]["repair_applied"])
         guide = result["guide_json"]
         self.assertEqual(result["contract_version"], "guide_composition.output.v1")
         self.assertEqual(set(guide), set(GuideComposerDraft.model_fields) | set(BACKEND_OWNED_FIELDS))
@@ -623,3 +627,31 @@ class GuideQualityDefaultsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(guide["overview"]["recommended_path"]["approach"], "either")
         self.assertEqual(guide["oauth_configuration"]["pkce"]["support"], "supported")
         self.assertEqual(guide["overview"]["common_pitfalls"][0]["severity"], "high")
+
+
+class UsefulnessGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repair_draft_is_used_when_it_fixes_issues(self):
+        calls = []
+
+        async def composer(context, schema):
+            calls.append(context)
+            composed = draft()
+            if "repair_feedback" in context:
+                composed["overview"] = {**composed["overview"], "tldr": "Self-serve; about an hour; no review documented."}
+            return composed
+
+        result = await compose_guide(snapshot(), composer, generated_at=datetime(2026, 12, 12, tzinfo=timezone.utc))
+        gate = result["generation"]["quality_gate"]
+        self.assertTrue(gate["repair_applied"])
+        self.assertTrue(any("tldr" in issue for issue in gate["issues_before_repair"]))
+        self.assertEqual(result["guide_json"]["overview"]["tldr"], "Self-serve; about an hour; no review documented.")
+
+    def test_gate_flags_clarify_scenario_steps_and_unknown_estimates(self):
+        from oauth_investigation_api.worker.guide_composition import guide_usefulness_issues
+        composed = draft()
+        composed["blockers"] = [{"title": "Integration scenario is unspecified", "description": ""}]
+        issues = guide_usefulness_issues(composed, claim_count=10)
+        joined = " ".join(issues)
+        self.assertIn("clarify the scenario", joined)
+        self.assertIn("difficulty is unknown", joined)
+        self.assertIn("fewer than three steps", joined)

@@ -743,6 +743,77 @@ def _fill_effort_from_steps(draft: dict[str, Any]) -> dict[str, Any]:
     return {**draft, "estimates": {**estimates, "setup_effort": filled}}
 
 
+_CLARIFY_SCENARIO = re.compile(r"clarif|unspecified scenario|scenario (?:is )?(?:unspecified|unknown|undefined)", re.IGNORECASE)
+MIN_CLAIMS_FOR_ESTIMATES = 5
+MAX_COMPOSER_LIMITATIONS = 5
+
+
+def guide_usefulness_issues(draft: dict[str, Any], claim_count: int) -> list[str]:
+    """Developer-usefulness gate for a composer draft (separate from safety checks)."""
+    issues: list[str] = []
+    overview = draft.get("overview") if isinstance(draft.get("overview"), dict) else {}
+    estimates = draft.get("estimates") if isinstance(draft.get("estimates"), dict) else {}
+    effort = estimates.get("setup_effort") if isinstance(estimates.get("setup_effort"), dict) else {}
+    wait = estimates.get("approval_wait") if isinstance(estimates.get("approval_wait"), dict) else {}
+    steps = [item for item in draft.get("setup_steps", []) if isinstance(item, dict)]
+    oauth = draft.get("oauth_configuration") if isinstance(draft.get("oauth_configuration"), dict) else {}
+    if not str(overview.get("tldr") or "").strip():
+        issues.append("overview.tldr is empty: give the route, difficulty, effort, approval wait and top gotcha.")
+    if claim_count >= MIN_CLAIMS_FOR_ESTIMATES:
+        if overview.get("difficulty") == "unknown":
+            issues.append("overview.difficulty is unknown: apply the difficulty rubric and give a labelled estimate.")
+        if effort.get("minimum_hours") is None or effort.get("maximum_hours") is None:
+            issues.append("estimates.setup_effort has no hour range: estimate it from the setup steps.")
+        if wait.get("status") == "unknown":
+            issues.append("estimates.approval_wait is unknown: follow the approval-wait instruction and label the basis and confidence.")
+        if len(steps) < 3:
+            issues.append("setup_steps has fewer than three steps: describe the full self-built path from registration to a working token exchange.")
+    for collection, label in (
+        (steps, "setup_steps"),
+        (draft.get("blockers", []), "blockers"),
+        (draft.get("prerequisites", []), "prerequisites"),
+    ):
+        for item in collection if isinstance(collection, list) else []:
+            if isinstance(item, dict) and _CLARIFY_SCENARIO.search(
+                f"{item.get('title', '')} {item.get('description', '')}"
+            ):
+                issues.append(f"{label} contains a 'clarify the scenario' item: write for the supplied scenario instead.")
+                break
+    flows_text = " ".join(
+        f"{item.get('flow', '')} {item.get('description', '')}"
+        for item in oauth.get("supported_flows", []) if isinstance(item, dict)
+    ).casefold()
+    if "authorization code" in flows_text and not oauth.get("credentials_required"):
+        issues.append("oauth_configuration.credentials_required is empty although an authorization code flow is described.")
+    limitations = draft.get("limitations")
+    if isinstance(limitations, list) and len(limitations) > MAX_COMPOSER_LIMITATIONS:
+        issues.append(f"limitations has {len(limitations)} items: keep the five most important for a developer.")
+    return issues
+
+
+async def _repair_draft(
+    composer: Composer,
+    context: dict[str, Any],
+    schema: dict[str, Any],
+    draft: dict[str, Any],
+    issues: list[str],
+) -> dict[str, Any] | None:
+    repair_context = {
+        **context,
+        "previous_draft": draft,
+        "repair_feedback": issues,
+        "instructions": [
+            *context["instructions"],
+            "A previous draft is supplied with repair_feedback. Return a complete improved draft that fixes every feedback item while keeping all evidence rules.",
+        ],
+    }
+    try:
+        repaired = await composer(repair_context, schema)
+    except Exception:
+        return None
+    return repaired if isinstance(repaired, dict) else None
+
+
 async def compose_guide(
     snapshot: GuideCompositionInput,
     composer: Composer,
@@ -777,6 +848,23 @@ async def compose_guide(
     if len(draft_bytes) > MAX_COMPOSER_OUTPUT_BYTES:
         raise GuideCompositionError("composer_output_too_large")
     _validate_composer_material_support(draft, snapshot)
+    issues_before = guide_usefulness_issues(draft, len(snapshot.claims))
+    issues_after = issues_before
+    repaired_used = False
+    if issues_before:
+        repaired = await _repair_draft(composer, context, schema, draft, issues_before)
+        if repaired is not None and "limitations" in repaired:
+            try:
+                repaired_bytes = json.dumps(
+                    repaired, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                ).encode("utf-8")
+                if len(repaired_bytes) <= MAX_COMPOSER_OUTPUT_BYTES:
+                    _validate_composer_material_support(repaired, snapshot)
+                    candidate_issues = guide_usefulness_issues(repaired, len(snapshot.claims))
+                    if len(candidate_issues) < len(issues_before):
+                        draft, issues_after, repaired_used = repaired, candidate_issues, True
+            except (TypeError, ValueError, GuideCompositionError):
+                pass
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
         draft = _fill_effort_from_steps(draft)
@@ -793,6 +881,11 @@ async def compose_guide(
             "model": getattr(composer, "model", None) or "unknown",
             "structured_output": "composer_only_schema",
             "schema_version": "oauth-guide-1.0",
+            "quality_gate": {
+                "issues_before_repair": issues_before,
+                "repair_applied": repaired_used,
+                "remaining_issues": issues_after,
+            },
         },
     }
 

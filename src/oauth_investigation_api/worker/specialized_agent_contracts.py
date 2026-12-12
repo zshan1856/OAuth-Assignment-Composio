@@ -120,13 +120,43 @@ def validate_test_planning_proposal(
     *,
     claim_ids: set[str],
     max_proposals: int = 40,
+    claim_key_to_id: dict[str, str] | None = None,
 ) -> TestPlanningProposal:
-    proposal = TestPlanningProposal.model_validate(raw)
-    if len(proposal.proposals) > max_proposals:
-        raise ValueError("agent_test_proposal_limit_exceeded")
-    for item in proposal.proposals:
-        if not set(item.source_claim_ids).issubset(claim_ids):
-            raise ValueError("agent_referenced_unknown_evidence_claim")
+    """Keep every well-formed proposal; drop only the ones that cannot be trusted.
+
+    One proposal citing a claim key instead of its ID, or running a little
+    long, used to invalidate the whole planner response. Claim keys are now
+    mapped to IDs, over-long text is trimmed, and proposals that still cite
+    unknown claims are dropped individually.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("agent_test_proposal_invalid")
+    key_map = claim_key_to_id or {}
+    limits = {"objective": 500, "rationale": 1000, "expected_observation": 1000}
+    cleaned: list[dict[str, Any]] = []
+    for item in raw.get("proposals", []) if isinstance(raw.get("proposals"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        candidate = dict(item)
+        for field, limit in limits.items():
+            value = candidate.get(field)
+            if isinstance(value, str) and len(value) > limit:
+                candidate[field] = value[: limit - 3].rstrip() + "..."
+        refs = candidate.get("source_claim_ids")
+        if isinstance(refs, list):
+            mapped = [key_map.get(ref, ref) if isinstance(ref, str) else ref for ref in refs]
+            candidate["source_claim_ids"] = list(dict.fromkeys(mapped))
+            if not set(candidate["source_claim_ids"]).issubset(claim_ids):
+                continue
+        try:
+            cleaned.append(TestProposal.model_validate(candidate).model_dump())
+        except ValidationError:
+            continue
+    omitted = raw.get("omitted_checks", [])
+    proposal = TestPlanningProposal.model_validate({
+        "proposals": cleaned[:max_proposals],
+        "omitted_checks": [item for item in omitted if isinstance(item, str)] if isinstance(omitted, list) else [],
+    })
     return proposal
 
 

@@ -117,13 +117,28 @@ class SpecializedAgentContractTests(unittest.TestCase):
         self.assertEqual(
             len(validate_test_planning_proposal(raw, claim_ids={"claim-1"}).proposals), 1
         )
+        # A proposal citing an unknown claim is dropped, not trusted.
         raw["proposals"][0]["source_claim_ids"] = ["claim-unknown"]
-        with self.assertRaisesRegex(ValueError, "unknown_evidence_claim"):
-            validate_test_planning_proposal(raw, claim_ids={"claim-1"})
+        self.assertEqual(
+            validate_test_planning_proposal(raw, claim_ids={"claim-1"}).proposals, []
+        )
+        # A claim key is mapped to its claim ID.
+        raw["proposals"][0]["source_claim_ids"] = ["redirect.exact"]
+        mapped = validate_test_planning_proposal(
+            raw, claim_ids={"claim-1"}, claim_key_to_id={"redirect.exact": "claim-1"}
+        )
+        self.assertEqual(mapped.proposals[0].source_claim_ids, ["claim-1"])
+        # An unsafe execution mode is never accepted.
         raw["proposals"][0]["source_claim_ids"] = ["claim-1"]
         raw["proposals"][0]["suggested_execution_mode"] = "submit_provider_app"
-        with self.assertRaises(ValidationError):
-            validate_test_planning_proposal(raw, claim_ids={"claim-1"})
+        self.assertEqual(
+            validate_test_planning_proposal(raw, claim_ids={"claim-1"}).proposals, []
+        )
+        # Over-long text is trimmed rather than failing the whole response.
+        raw["proposals"][0]["suggested_execution_mode"] = "human_review"
+        raw["proposals"][0]["objective"] = "x" * 900
+        trimmed = validate_test_planning_proposal(raw, claim_ids={"claim-1"})
+        self.assertEqual(len(trimmed.proposals[0].objective), 500)
 
 
 if __name__ == "__main__":
