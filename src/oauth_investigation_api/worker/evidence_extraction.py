@@ -425,12 +425,21 @@ def _validate_model_output(
         raise EvidenceExtractionError("model_output_root_invalid")
     raw_claims = raw.get("claims")
     raw_limitations = raw.get("limitations")
-    if not isinstance(raw_claims, list) or len(raw_claims) > MAX_CLAIMS:
+    if not isinstance(raw_claims, list):
         raise EvidenceExtractionError("model_claim_list_invalid")
     if not isinstance(raw_limitations, list) or any(
         not isinstance(item, str) or len(item) > 500 for item in raw_limitations
     ):
         raise EvidenceExtractionError("model_limitations_invalid")
+    if len(raw_claims) > MAX_CLAIMS:
+        # A thorough model can propose more findings than the stage keeps.
+        # Keep the first MAX_CLAIMS rather than discarding the whole extraction.
+        dropped = len(raw_claims) - MAX_CLAIMS
+        raw_claims = raw_claims[:MAX_CLAIMS]
+        raw_limitations = [
+            *raw_limitations,
+            f"{dropped} additional model-proposed finding(s) beyond the {MAX_CLAIMS}-claim limit were not kept.",
+        ]
 
     source_by_id = {str(source.source_id): source for source in sources}
     accepted: list[dict[str, Any]] = []

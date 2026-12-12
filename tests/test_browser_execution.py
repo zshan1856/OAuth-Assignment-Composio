@@ -158,3 +158,11 @@ class EndpointProbeValidationTests(unittest.TestCase):
         with_state = good + "&state=x"
         self.assertIsNone(_validated_probe_host({"plan": {"probe_url": with_state}}, "github.com"))
         self.assertIsNone(_validated_probe_host({"plan": {}}, "github.com"))
+
+
+class QuoteMatchNormalisationTests(unittest.TestCase):
+    def test_typography_and_markdown_do_not_block_a_match(self):
+        from oauth_investigation_api.worker.browser_execution import _normalise_for_match
+        quote = _normalise_for_match("Add `hf_oauth: true` to your Space’s metadata — then redeploy.")
+        page = _normalise_for_match("Add hf_oauth: true to your Space's metadata - then  redeploy.")
+        self.assertIn(quote, page)

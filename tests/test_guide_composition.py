@@ -8,6 +8,9 @@ from oauth_investigation_api.worker.guide_composition import (
     GuideCompositionError, build_composer_context, compose_guide, _source_type,
     _mandatory_limitations,
     _pipeline_notes,
+    _merge_mandatory_limitations,
+    _fill_portal_urls,
+    MAX_GUIDE_LIMITATIONS,
 )
 from oauth_investigation_api.worker.guide_composition_contract import (
     ApplicationIdentity, BrowserTestRecord, EvidenceClaimRecord, EvidenceReference,
@@ -655,3 +658,75 @@ class UsefulnessGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("clarify the scenario", joined)
         self.assertIn("difficulty is unknown", joined)
         self.assertIn("fewer than three steps", joined)
+
+
+def _with_evidence_limitations(base: GuideCompositionInput, notes: list[str]) -> GuideCompositionInput:
+    stages = [
+        stage.model_copy(update={"output_json": {**stage.output_json, "limitations": notes}})
+        if stage.stage_name == "evidence_extraction" else stage
+        for stage in base.stages
+    ]
+    return base.model_copy(update={"stages": stages})
+
+
+class LimitationMergeTests(unittest.TestCase):
+    def _composer_limitation(self, description: str, category: str = "documentation_gap") -> dict:
+        return {
+            "limitation_key": description[:20], "category": category, "description": description,
+            "severity": "medium", "related_claim_keys": [],
+            "recommended_next_action": "Check the official documentation.",
+        }
+
+    def test_backend_item_covered_by_composer_is_not_repeated(self):
+        current = _with_evidence_limitations(snapshot(), [
+            "The supplied OAuth app excerpts do not establish a client-secret requirement or a token-exchange endpoint.",
+        ])
+        merged = _merge_mandatory_limitations({"limitations": [self._composer_limitation(
+            "The OAuth App excerpts do not establish the client-secret requirement or token endpoint.",
+        )]}, current)
+        self.assertEqual(len(merged["limitations"]), 1)
+
+    def test_statement_that_says_there_is_no_conflict_is_dropped(self):
+        current = _with_evidence_limitations(snapshot(), [
+            "The Enterprise Server limit is not treated as conflicting with the cloud documentation.",
+        ])
+        merged = _merge_mandatory_limitations({"limitations": []}, current)
+        self.assertEqual(merged["limitations"], [])
+
+    def test_approval_note_skipped_when_composer_covers_approval(self):
+        current = _with_evidence_limitations(snapshot(), [
+            "The excerpts do not establish a required OAuth app review step.",
+        ])
+        merged = _merge_mandatory_limitations({"limitations": [self._composer_limitation(
+            "Approval policy is not documented for this scenario.", "provider_policy_uncertainty",
+        )]}, current)
+        self.assertEqual(len(merged["limitations"]), 1)
+
+    def test_new_backend_items_are_added_up_to_the_cap(self):
+        notes = [
+            "Rate limits for token refresh are undocumented.",
+            "Webhook signing secrets rotation is unclear.",
+            "Enterprise tenants may restrict third-party consent.",
+            "Sandbox environment availability varies by plan.",
+            "Scope names changed between API versions.",
+            "Mobile deep-link redirects lack guidance.",
+            "Revocation endpoint behaviour is ambiguous.",
+        ]
+        current = _with_evidence_limitations(snapshot(), notes)
+        composer = [self._composer_limitation(f"Composer topic {word} unrelated." ) for word in ("one", "two")]
+        merged = _merge_mandatory_limitations({"limitations": composer}, current)
+        self.assertEqual(len(merged["limitations"]), MAX_GUIDE_LIMITATIONS)
+        self.assertEqual(merged["limitations"][:2], composer)
+
+
+class PortalUrlFallbackTests(unittest.TestCase):
+    def test_step_without_portal_gets_official_source_of_its_evidence(self):
+        filled = _fill_portal_urls({"setup_steps": [
+            {"title": "Register", "evidence_claim_keys": ["redirect_uri.exact"], "portal_url": None},
+            {"title": "Keep", "evidence_claim_keys": [], "portal_url": "https://example.com/console"},
+            {"title": "Unknown", "evidence_claim_keys": ["missing"], "portal_url": None},
+        ]}, snapshot())
+        steps = filled["setup_steps"]
+        self.assertEqual(steps[0]["portal_url"], "https://example.com/oauth")
+        self.assertEqual(steps[1]["portal_url"], "https://example.com/console")
+        self.assertIsNone(steps[2]["portal_url"])
