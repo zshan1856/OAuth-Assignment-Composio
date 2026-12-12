@@ -679,6 +679,15 @@ class OfficialIdentityVerifier:
         website_url = f"https://{final_host}/"
         retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         body_hash = sha256(fetched.body).hexdigest()
+        developer_url, developer_title = _best_same_domain_documentation_url(
+            context.get("search_sources"), final_host
+        )
+        if developer_url is None and page is not None:
+            developer_url, developer_title = _best_homepage_documentation_link(
+                fetched.final_url, page, final_host
+            )
+        if developer_url is None:
+            developer_url, developer_title = website_url, None
         evidence = {
             "evidence_id": f"user-supplied-official-website-{body_hash[:12]}",
             "evidence_type": "official_website",
@@ -697,12 +706,30 @@ class OfficialIdentityVerifier:
                 "same host. Ownership was not independently cross-verified."
             ),
         }
+        docs_evidence = {
+            "evidence_id": f"user-supplied-official-docs-{sha256(developer_url.encode()).hexdigest()[:12]}",
+            "evidence_type": "official_developer_documentation",
+            "source_url": developer_url,
+            "source_title": (developer_title or f"{canonical_name} developer documentation")[:300],
+            "source_authority": "official",
+            "verification_status": "verified",
+            "supports": "canonical_domain",
+            "observed_value": final_host,
+            "relationship": "officially_linked_developer_documentation",
+            "retrieved_at": retrieved_at,
+            "content_hash": None,
+            "notes": (
+                "Documentation starting point on the user-supplied official host, chosen from "
+                "web search results or homepage links under the user-supplied official URL "
+                "policy. Not independently cross-verified."
+            ),
+        }
         publish("user_supplied_official_url_accepted", status="accepted")
         return VerifiedApplicationIdentity(
             canonical_name=canonical_name,
             website_url=website_url,
-            developer_url=None,
-            evidence=(evidence,),
+            developer_url=developer_url,
+            evidence=(evidence, docs_evidence),
         )
 
     async def _verify_strict(self, context: dict[str, Any]) -> VerifiedApplicationIdentity | None:
@@ -789,6 +816,9 @@ class OfficialIdentityVerifier:
             "partial" if diagnostics["failed_search_count"] else "succeeded"
         )
         sources = tuple(discovered)
+        # Shared with the user-supplied URL fallback so it can choose a
+        # same-domain documentation page without another search.
+        context["search_sources"] = sources
         diagnostics["candidate_source_count"] = len(sources)
         candidate_urls = _candidate_home_urls(sources, expected_name=expected_name or search_name)
         # The user's explicitly supplied official homepage is a candidate to
@@ -1045,6 +1075,75 @@ def _homepage_redirect_is_safe(result: Any) -> bool:
             and final_host == requested_host.removeprefix("www.")
         )
     )
+
+
+_DOCS_URL_PRIORITY = (
+    re.compile(r"oauth", re.I),
+    re.compile(r"auth|token|scope|permission|credential", re.I),
+    re.compile(r"/docs?\b|developer|/api\b|documentation|reference", re.I),
+)
+
+
+def _docs_priority(url: str, title: str) -> int | None:
+    text = f"{url} {title}"
+    for rank, pattern in enumerate(_DOCS_URL_PRIORITY):
+        if pattern.search(text):
+            return rank
+    return None
+
+
+def _best_same_domain_documentation_url(
+    sources: Any, host: str
+) -> tuple[str | None, str | None]:
+    """Pick the most OAuth-relevant search result on the official host."""
+    if not isinstance(sources, (list, tuple)):
+        return None, None
+    best: tuple[int, int, str, str] | None = None
+    for index, source in enumerate(sources):
+        if not isinstance(source, SearchSource):
+            continue
+        try:
+            parsed = urlsplit(source.url)
+            source_host = normalize_dns_hostname(parsed.hostname or "")
+        except (TypeError, ValueError):
+            continue
+        if parsed.scheme != "https" or source_host != host or parsed.path in ("", "/"):
+            continue
+        rank = _docs_priority(source.url, source.title or "")
+        if rank is None:
+            continue
+        key = (rank, index, source.url, source.title or "")
+        if best is None or key < best:
+            best = key
+    if best is None:
+        return None, None
+    return best[2], best[3] or None
+
+
+def _best_homepage_documentation_link(
+    base_url: str, page: _PageMetadata, host: str
+) -> tuple[str | None, str | None]:
+    """Fall back to a same-host docs/developer link published by the homepage."""
+    best: tuple[int, int, str, str] | None = None
+    for index, (href, label) in enumerate((*page.developer_links, *page.outbound_links)):
+        try:
+            url = classify_application_input(urljoin(base_url, href)).normalized_url
+            if not url:
+                continue
+            parsed = urlsplit(url)
+            if normalize_dns_hostname(parsed.hostname or "") != host or parsed.path in ("", "/"):
+                continue
+        except (TypeError, ValueError):
+            continue
+        rank = _docs_priority(url, label or "")
+        if rank is None:
+            continue
+        key = (rank, index, url, label or "")
+        if best is None or key < best:
+            best = key
+    if best is None:
+        return None, None
+    return best[2], best[3] or None
 
 
 def _user_url_redirect_is_safe(result: Any) -> bool:

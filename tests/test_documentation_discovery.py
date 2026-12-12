@@ -333,7 +333,7 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted["output"]["coverage"]["approval_and_verification"], "found")
         self.assertTrue(all(item["authority"] == "official" for item in persisted["output"]["sources"]))
 
-    async def test_missing_verified_developer_url_blocks_without_fetching(self):
+    async def _run_homepage_fallback(self, developer_url, developer_url_verified):
         lease = WorkerLease(
             run_id=uuid4(),
             investigation_id=uuid4(),
@@ -343,17 +343,20 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             lease_expires_at=datetime.now(timezone.utc),
             lease_capability="c" * 64,
         )
+        fetched = []
 
-        class NeverFetch:
-            async def __call__(self, *_args, **_kwargs):
-                raise AssertionError("No request is allowed without a verified developer URL.")
+        async def fail(url, *, budget, allowed_redirect_hosts=None):
+            from oauth_investigation_api.worker.safe_http import WorkerFetchError
+            fetched.append(url)
+            raise WorkerFetchError("dns_no_addresses")
 
-        stage = DocumentationDiscoveryStage(object(), fetcher=NeverFetch())
+        stage = DocumentationDiscoveryStage(object(), fetcher=fail)
         snapshot = {
             "application_id": uuid4(),
             "canonical_name": "Example",
             "canonical_domain": "example.test",
-            "developer_url": None,
+            "developer_url": developer_url,
+            "developer_url_verified": developer_url_verified,
             "investigation_id": lease.investigation_id,
             "execution_mode": "initial",
             "trace_id": uuid4(),
@@ -363,56 +366,23 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
         persisted = {}
         stage._persist_result = lambda *args, **kwargs: persisted.update(
-            {"output": args[7], "blocked": kwargs["blocked"]}
+            {"sources": args[6], "output": args[7], "blocked": kwargs["blocked"]}
         )
-
         result = await stage.execute(lease)
-        self.assertEqual(result.status, "blocked")
-        self.assertEqual(result.discovery_status, "blocked")
-        self.assertTrue(persisted["blocked"])
-        self.assertEqual(
-            persisted["output"]["limitations"],
-            ["verified_developer_documentation_url_missing"],
-        )
+        return result, fetched, persisted
 
-    async def test_unverified_developer_url_blocks_without_fetching(self):
-        lease = WorkerLease(
-            run_id=uuid4(),
-            investigation_id=uuid4(),
-            run_number=1,
-            execution_mode="initial",
-            lease_generation=1,
-            lease_expires_at=datetime.now(timezone.utc),
-            lease_capability="d" * 64,
-        )
+    async def test_missing_developer_url_starts_from_official_homepage(self):
+        result, fetched, persisted = await self._run_homepage_fallback(None, False)
+        self.assertEqual(fetched[0], "https://example.test/")
+        self.assertEqual(result.status, "completed")
+        self.assertFalse(persisted["blocked"])
+        self.assertEqual(persisted["sources"][0].discovery_method, "official_homepage_fallback")
 
-        class NeverFetch:
-            async def __call__(self, *_args, **_kwargs):
-                raise AssertionError("Unverified documentation URLs must not be fetched.")
-
-        stage = DocumentationDiscoveryStage(object(), fetcher=NeverFetch())
-        snapshot = {
-            "application_id": uuid4(),
-            "canonical_name": "Example",
-            "canonical_domain": "example.test",
-            "developer_url": ROOT,
-            "developer_url_verified": False,
-            "investigation_id": lease.investigation_id,
-            "execution_mode": "initial",
-            "trace_id": uuid4(),
-        }
-        stage._begin_stage = lambda _lease: (
-            snapshot, uuid4(), 1, datetime.now(timezone.utc), uuid4(), None
-        )
-        persisted = {}
-        stage._persist_result = lambda *args, **kwargs: persisted.update(
-            {"output": args[7], "blocked": kwargs["blocked"]}
-        )
-
-        result = await stage.execute(lease)
-        self.assertEqual(result.status, "blocked")
-        self.assertEqual(result.reason, "verified_developer_documentation_evidence_missing")
-        self.assertTrue(persisted["blocked"])
+    async def test_unverified_developer_url_is_not_fetched_homepage_is_used(self):
+        result, fetched, persisted = await self._run_homepage_fallback(ROOT, False)
+        self.assertNotIn(ROOT, fetched)
+        self.assertEqual(fetched[0], "https://example.test/")
+        self.assertEqual(result.status, "completed")
 
     async def test_transport_failure_is_recorded_as_partial_discovery(self):
         lease = WorkerLease(
