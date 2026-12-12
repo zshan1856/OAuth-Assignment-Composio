@@ -22,3 +22,8 @@ A URL supplied in an identity review answer (`none_of_these` + URL) is handled t
 - Stage 9 publishes automatically after Stage 8 returns `valid` (PR #78).
 
 No table, column, function, API operation, event type or Guide JSON property changes.
+
+## Stage 2: documentation starting point
+
+- When Stage 1 accepts the user-supplied URL, it also picks a documentation starting page on the same host: the most OAuth-relevant web search result (oauth, then auth/token/scope, then docs/developer/api), else a docs link from the homepage, else the homepage itself.
+- If an application still has no verified documentation URL, Stage 2 starts from `https://<canonical_domain>/` and follows its same-host documentation links instead of blocking.

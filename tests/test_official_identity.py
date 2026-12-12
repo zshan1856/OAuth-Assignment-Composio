@@ -938,8 +938,9 @@ class UserSuppliedOfficialUrlFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.canonical_name, "Huggingface")
         self.assertEqual(result.website_url, "https://huggingface.co/")
-        self.assertIsNone(result.developer_url)
-        self.assertEqual(len(result.evidence), 1)
+        # No search results or homepage docs links: the homepage is the docs root.
+        self.assertEqual(result.developer_url, "https://huggingface.co/")
+        self.assertEqual(len(result.evidence), 2)
         evidence = result.evidence[0]
         self.assertEqual(evidence["evidence_type"], "official_website")
         self.assertEqual(evidence["relationship"], "official_product_domain")
@@ -1030,3 +1031,49 @@ class UserSuppliedOfficialUrlFallbackTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertIsNotNone(result)
         self.assertEqual(result.developer_url, "https://verified-app.example/developers/oauth")
+
+
+class UserSuppliedDocsRootTests(unittest.IsolatedAsyncioTestCase):
+    async def test_picks_oauth_search_result_on_official_host_and_stage2_accepts_it(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            _has_verified_developer_documentation_url,
+        )
+        searcher = FakeSearcher([
+            SearchSource("https://github.com/huggingface/hub-docs", "Hub docs on GitHub"),
+            SearchSource("https://huggingface.co/docs/hub/index", "Hub documentation"),
+            SearchSource("https://huggingface.co/docs/hub/oauth", "Sign in with Hugging Face (OAuth)"),
+        ])
+        fetcher = FakeFetcher({
+            "https://huggingface.co/": html_response("https://huggingface.co/", BARE_HOME),
+            "https://huggingface.co/docs/hub/index": html_response(
+                "https://huggingface.co/docs/hub/index", BARE_HOME
+            ),
+        })
+        verifier = OfficialIdentityVerifier(searcher=searcher, fetcher=fetcher)
+        context = {
+            "submitted_input": "Huggingface",
+            "verification_homepage_url": "https://huggingface.co/",
+        }
+        result = await verifier(context)
+
+        self.assertEqual(result.developer_url, "https://huggingface.co/docs/hub/oauth")
+        metadata = {
+            "identity_policy_version": "domain.v1",
+            "identity_evidence": list(result.evidence),
+        }
+        self.assertTrue(_has_verified_developer_documentation_url(
+            metadata, result.developer_url, "huggingface.co"
+        ))
+
+    async def test_falls_back_to_homepage_docs_link(self):
+        home = """<!doctype html><html><head><title>Acme</title></head>
+        <body><a href="/pricing">Pricing</a><a href="/docs">Documentation</a></body></html>"""
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([]),
+            fetcher=FakeFetcher({"https://acme.example/": html_response("https://acme.example/", home)}),
+        )
+        result = await verifier({
+            "submitted_input": "Acme",
+            "verification_homepage_url": "https://acme.example/",
+        })
+        self.assertEqual(result.developer_url, "https://acme.example/docs")
