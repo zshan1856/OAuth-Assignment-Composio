@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oauth-assignment.local/schemas/oauth-guide-1.0.schema.json",
   "title": "OAuth Guide Schema 1.0",
-  "description": "Machine-readable transcription of the Phase 1D Complete OAuth Guide contract. This schema captures the documented fields, types, nullability and enums; cross-field consistency rules are additionally documented in the migration preparation specification.",
+  "description": "Machine-readable transcription of the Phase 1D Complete OAuth Guide contract. This schema captures the documented fields, types, nullability and enums; cross-field consistency rules are additionally documented in the migration preparation specification. Version 1.0 additive extensions (12 Dec 2026): optional developer-facing fields (overview.tldr, overview.recommended_path, overview.common_pitfalls, estimate confidence, oauth_configuration.app_types/endpoints/pkce/token_behavior, setup_steps[].form_fields, evidence_summary[].plain_summary, scenario.assumed, metadata.pipeline_notes). They are optional so earlier guides remain valid.",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -146,6 +146,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "assumed": {
+          "type": "boolean",
+          "description": "True when no scenario was supplied and the default scenario was assumed."
         }
       },
       "required": [
@@ -307,6 +311,88 @@
               "evidence_claim_keys"
             ]
           }
+        },
+        "tldr": {
+          "type": "string",
+          "description": "Two to four sentence answer for a developer: route, difficulty, effort and approval wait."
+        },
+        "difficulty_confidence": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "recommended_path": {
+          "type": "object",
+          "properties": {
+            "approach": {
+              "type": "string",
+              "enum": [
+                "managed_auth",
+                "custom_oauth_app",
+                "either",
+                "unknown"
+              ]
+            },
+            "rationale": {
+              "type": "string"
+            },
+            "evidence_claim_keys": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "approach",
+            "rationale",
+            "evidence_claim_keys"
+          ]
+        },
+        "common_pitfalls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pitfall_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "prevention": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "pitfall_key",
+              "title",
+              "description",
+              "prevention",
+              "severity",
+              "evidence_claim_keys"
+            ]
+          }
         }
       },
       "required": [
@@ -435,6 +521,14 @@
               "items": {
                 "type": "string"
               }
+            },
+            "confidence": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
             }
           },
           "required": [
@@ -492,6 +586,14 @@
               "items": {
                 "type": "string"
               }
+            },
+            "confidence": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
             }
           },
           "required": [
@@ -864,6 +966,182 @@
               "evidence_claim_keys"
             ]
           }
+        },
+        "app_types": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "recommended": {
+                "type": "boolean"
+              },
+              "when_to_use": {
+                "type": "string"
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "recommended",
+              "when_to_use",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "endpoint_type": {
+                "type": "string",
+                "enum": [
+                  "authorization",
+                  "token",
+                  "refresh",
+                  "revocation",
+                  "userinfo",
+                  "device_authorization",
+                  "introspection",
+                  "discovery",
+                  "jwks",
+                  "other"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "http_method": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "endpoint_type",
+              "url",
+              "http_method",
+              "notes",
+              "evidence_claim_keys"
+            ]
+          }
+        },
+        "pkce": {
+          "type": "object",
+          "properties": {
+            "support": {
+              "type": "string",
+              "enum": [
+                "required",
+                "supported",
+                "not_supported",
+                "unknown"
+              ]
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence_claim_keys": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "support",
+            "notes",
+            "evidence_claim_keys"
+          ]
+        },
+        "token_behavior": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "token_type": {
+                "type": "string",
+                "enum": [
+                  "access_token",
+                  "refresh_token",
+                  "id_token",
+                  "installation_token",
+                  "other"
+                ]
+              },
+              "lifetime": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refreshable": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence_claim_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "token_type",
+              "lifetime",
+              "refreshable",
+              "notes",
+              "evidence_claim_keys"
+            ]
+          }
         }
       },
       "required": [
@@ -966,6 +1244,35 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "form_fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "guidance": {
+                  "type": "string"
+                },
+                "required": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "guidance",
+                "required"
+              ]
             }
           }
         },
@@ -1762,6 +2069,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "plain_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-English restatement of the verbatim claim_text; the quote remains the evidence."
           }
         },
         "required": [
@@ -1887,6 +2205,13 @@
         "claim_count": {
           "type": "integer",
           "minimum": 0
+        },
+        "pipeline_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Internal pipeline diagnostics kept out of user-facing limitations."
         }
       },
       "required": [

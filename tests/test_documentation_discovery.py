@@ -82,7 +82,7 @@ class DocumentationDiscoveryParsingTests(unittest.TestCase):
         self.assertEqual(links[0].category, "oauth_setup")
 
     def test_parser_marks_truncated_page_even_when_selected_excerpt_is_shorter_than_limit(self):
-        intro = "This page describes the product interface and account dashboard. " * 100
+        intro = "This page describes the product interface and account dashboard. " * 250
         body = (
             "<html><body>"
             + intro
@@ -428,3 +428,113 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DocumentationResearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_targeted_research_fetches_official_pages_metadata_and_acts_on_assessment(self):
+        from types import SimpleNamespace
+        from oauth_investigation_api.worker.documentation_discovery import (
+            RESEARCH_INTENTS, _is_unhelpful_url,
+        )
+
+        lease = WorkerLease(
+            run_id=uuid4(), investigation_id=uuid4(), run_number=1,
+            execution_mode="initial", lease_generation=1,
+            lease_expires_at=datetime.now(timezone.utc), lease_capability="a" * 64,
+        )
+        fetched: list[str] = []
+        page_counter = iter(range(1000))
+
+        async def fetcher(url, *, budget, allowed_redirect_hosts=None):
+            fetched.append(url)
+            if url.endswith("/.well-known/openid-configuration") and "developers" not in url:
+                return WorkerFetchResult(
+                    requested_url=url, final_url=url, status_code=200,
+                    headers={"content-type": "application/json"},
+                    body=b'{"issuer":"https://example.test","authorization_endpoint":"https://example.test/oauth/authorize"}',
+                    redirects_followed=0,
+                )
+            if "/.well-known/" in url:
+                return WorkerFetchResult(
+                    requested_url=url, final_url=url, status_code=404,
+                    headers={"content-type": "text/html"}, body=b"", redirects_followed=0,
+                )
+            unique = f"<p>Unique page {next(page_counter)}.</p>".encode()
+            return response(url, body=HTML.replace(b"</body>", unique + b"</body>"))
+
+        searches: list[str] = []
+
+        class Searcher:
+            async def search(self, name, *, search_intent):
+                searches.append(search_intent)
+                return (
+                    SimpleNamespace(url="https://docs.example.test/apps/creating-an-oauth-app", title="Creating an OAuth app"),
+                    SimpleNamespace(url="https://evil.test/oauth", title="Not official"),
+                    SimpleNamespace(url="https://example.test/oauth/authorize?client_id={id}", title="Authorize"),
+                    SimpleNamespace(url="https://example.test/blog/oauth-news", title="Blog"),
+                    SimpleNamespace(url="https://example.test/docs/app-review", title="App review"),
+                )
+
+        async def agent_client(agent_name, context):
+            return {
+                "contract_version": "agent.output.v1",
+                "agent_name": "documentation_discovery",
+                "status": "completed",
+                "result": {
+                    "source_assessments": [
+                        {
+                            "source_id": item["source_id"],
+                            "relevance": "not_relevant" if "permissions" in item["url"] else "high",
+                            "reason": "assessment",
+                        }
+                        for item in context["sources"]
+                    ],
+                    "coverage_gaps": ["approval_and_verification"],
+                    "research_questions": ["How long does app review take?"],
+                },
+                "limitations": [],
+                "review_questions": [],
+            }
+
+        stage = DocumentationDiscoveryStage(
+            object(), fetcher=fetcher, agent_client=agent_client, searcher=Searcher()
+        )
+        snapshot = {
+            "application_id": uuid4(), "canonical_name": "Example",
+            "canonical_domain": "example.test", "developer_url": ROOT,
+            "developer_url_verified": True, "investigation_id": lease.investigation_id,
+            "execution_mode": "initial", "trace_id": uuid4(),
+        }
+        stage._begin_stage = lambda _lease: (
+            snapshot, uuid4(), 1, datetime.now(timezone.utc), uuid4(), None
+        )
+        persisted = {}
+        stage._persist_result = lambda *args, **kwargs: persisted.update(
+            {"sources": args[6], "output": args[7]}
+        )
+
+        result = await stage.execute(lease)
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(searches[: len(RESEARCH_INTENTS)], list(RESEARCH_INTENTS))
+        self.assertIn("How long does app review take?", searches)
+        self.assertIn("https://docs.example.test/apps/creating-an-oauth-app", fetched)
+        self.assertIn("https://example.test/docs/app-review", fetched)
+        self.assertFalse(any("evil.test" in url or "blog" in url or "client_id" in url for url in fetched))
+        urls = [item.url for item in persisted["sources"]]
+        self.assertIn("https://example.test/.well-known/openid-configuration", urls)
+        metadata = next(item for item in persisted["sources"] if "well-known" in item.url)
+        self.assertEqual(metadata.retrieval_status, "retrieved")
+        self.assertIn("authorization_endpoint", metadata.excerpt)
+        self.assertFalse(any("permissions" in url for url in urls))
+        self.assertTrue(persisted["output"]["research"]["searches_enabled"])
+        self.assertTrue(any("not relevant" in note for note in persisted["output"]["research"]["notes"]))
+        self.assertTrue(_is_unhelpful_url("https://docs.github.com/api/article/body?pathname=/en/apps"))
+        self.assertFalse(_is_unhelpful_url("https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app"))
+
+    def test_excerpt_does_not_split_domains_into_fragments(self):
+        text = ("Filler sentence about the dashboard. " * 400) + (
+            "Starting soon, GitHub.com will reject authorization requests that use a redirect URL containing a fragment."
+        )
+        excerpt = _select_bounded_excerpt(text)
+        self.assertIn("GitHub.com will reject authorization requests", excerpt)

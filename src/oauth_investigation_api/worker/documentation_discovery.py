@@ -34,7 +34,26 @@ OUTPUT_CONTRACT = "documentation_discovery.output.v1"
 MAX_DISCOVERED_LINKS = 24
 MAX_PARSED_ANCHORS = 2000
 MAX_SOURCE_PAGES = 8
-MAX_EXCERPT_CHARS = 4000
+MAX_RESEARCH_PAGES = 8  # extra pages found by targeted official-docs searches
+MAX_GAP_PAGES = 4  # extra pages fetched for the agent's research questions
+MAX_GAP_QUESTIONS = 2
+MAX_TOTAL_SOURCES = MAX_SOURCE_PAGES + MAX_RESEARCH_PAGES + MAX_GAP_PAGES + 2
+MAX_EXCERPT_CHARS = 12000
+MAX_AGENT_EXCERPT_CHARS = 2500
+RESEARCH_FETCH_BUDGET_SECONDS = 150.0
+# Fixed coverage checklist for targeted searches. Each intent is sent as a
+# search focus together with the application name; results are untrusted
+# candidates and only official-host pages are fetched.
+RESEARCH_INTENTS = (
+    "how to create or register an OAuth app or API client in the developer settings or console",
+    "OAuth 2.0 authorization code flow: authorize and token endpoints, PKCE, refresh tokens and token expiry",
+    "OAuth scopes or permissions reference for third-party apps",
+    "app review, verification, approval or publishing requirements before other users can authorize an OAuth app",
+)
+WELL_KNOWN_PATHS = (
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-authorization-server",
+)
 MAX_PARSED_BYTES = 2 * 1024 * 1024
 PRODUCER = {
     "producer_type": "deterministic_service",
@@ -191,10 +210,13 @@ def _select_bounded_excerpt(body_text: str) -> str:
     if len(normalized) <= MAX_EXCERPT_CHARS:
         return normalized
 
+    # Split only where sentence punctuation is followed by whitespace, so
+    # domains (GitHub.com), versions and abbreviations stay intact and quotes
+    # taken from the excerpt remain complete sentences.
     segments = [
-        match.group(0).strip()
-        for match in re.finditer(r"[^.!?]+(?:[.!?]+|$)", normalized)
-        if match.group(0).strip()
+        segment.strip()
+        for segment in re.split(r"(?<=[.!?])\s+", normalized)
+        if segment.strip()
     ]
     if not segments:
         return normalized[:MAX_EXCERPT_CHARS]
@@ -294,7 +316,7 @@ def _discover_links(page: _Page, base_url: str, trusted_host: str) -> list[_Link
     candidates: dict[str, _Link] = {}
     for href, label in page.links:
         url = _normalise_candidate_url(href, base_url, trusted_host)
-        if url is None:
+        if url is None or _is_unhelpful_url(url):
             continue
         category = _category_for(f"{href} {label}")
         if category is None:
@@ -311,6 +333,67 @@ def _discover_links(page: _Page, base_url: str, trusted_host: str) -> list[_Link
         candidates.values(),
         key=lambda item: (_CATEGORY_PRIORITY[item.category], item.url),
     )[:MAX_DISCOVERED_LINKS]
+
+
+_UNHELPFUL_URL = re.compile(
+    r"%7b|\{|/api/article/body|/changelog|/release-notes|/blog/|/community|/forum|"
+    r"/discussions?/|/audit-?logs?|/status\b|/careers|/pricing\b|/legal/|/privacy\b",
+    re.IGNORECASE,
+)
+_OAUTH_ENDPOINT_PATH = re.compile(r"/(?:oauth2?|login/oauth)/(?:authorize|token|device)\b", re.IGNORECASE)
+_RESEARCH_SIGNALS: tuple[tuple[re.Pattern[str], int], ...] = (
+    (re.compile(r"creat|regist|new[-_ ]app|set ?up|setting[-_ ]up", re.I), 6),
+    (re.compile(r"oauth|authori[sz]", re.I), 5),
+    (re.compile(r"scope|permission", re.I), 4),
+    (re.compile(r"review|verif|approv|publish|marketplace|distribut|go[-_ ]live|production", re.I), 4),
+    (re.compile(r"token|refresh|pkce|redirect|callback", re.I), 3),
+    (re.compile(r"quick ?start|getting[-_ ]started|overview", re.I), 2),
+)
+
+
+def _is_unhelpful_url(url: str) -> bool:
+    """Pages that are never useful OAuth setup documentation (or are live endpoints)."""
+    if _UNHELPFUL_URL.search(url):
+        return True
+    parsed = urlsplit(url)
+    if _OAUTH_ENDPOINT_PATH.search(parsed.path) or "client_id=" in parsed.query:
+        return True
+    return False
+
+
+def _research_score(url: str, title: str) -> int:
+    text = f"{url} {title}"
+    return sum(weight for pattern, weight in _RESEARCH_SIGNALS if pattern.search(text))
+
+
+def _is_official_host(host: str, canonical_domain: str, trusted_host: str) -> bool:
+    host = host.lower().rstrip(".")
+    domain = canonical_domain.lower().rstrip(".")
+    if domain.startswith("www."):
+        domain = domain[4:]
+    return (
+        host == trusted_host
+        or host == domain
+        or (bool(domain) and host.endswith("." + domain))
+    )
+
+
+def _official_candidate(url: str, canonical_domain: str, trusted_host: str) -> str | None:
+    try:
+        classified = classify_application_input(url)
+    except (TypeError, ValueError):
+        return None
+    if classified.kind != "url" or not classified.normalized_url:
+        return None
+    parsed = urlsplit(classified.normalized_url)
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or not _is_official_host(parsed.hostname, canonical_domain, trusted_host)
+        or _is_unhelpful_url(classified.normalized_url)
+    ):
+        return None
+    return urldefrag(classified.normalized_url)[0]
 
 
 def _category_for_page(url: str, title: str, excerpt: str) -> str:
@@ -449,10 +532,17 @@ class DocumentationDiscoveryStage:
         fetcher: Any = fetch_https_url,
         fetch_budget_seconds: float = 60.0,
         agent_client: Any | None = None,
+        searcher: Any | None = None,
     ) -> None:
         self.repository = repository
         self.fetcher = fetcher
-        self.fetch_budget_seconds = fetch_budget_seconds
+        # Targeted research (web search on official hosts, discovery metadata
+        # and a gap-driven second round) runs only when a searcher is injected.
+        self.searcher = searcher
+        self.fetch_budget_seconds = (
+            max(fetch_budget_seconds, RESEARCH_FETCH_BUDGET_SECONDS)
+            if searcher is not None else fetch_budget_seconds
+        )
         self.agent_client = agent_client
 
     async def __call__(self, lease: WorkerLease) -> DocumentationDiscoveryExecution:
@@ -553,6 +643,15 @@ class DocumentationDiscoveryStage:
             if not sources:
                 sources.append(self._failed_root(developer_url, "inaccessible"))
 
+        research_notes: list[str] = []
+        if self.searcher is not None:
+            await self._research(
+                snapshot, sources, budget, trusted_host,
+                intents=RESEARCH_INTENTS, max_pages=MAX_RESEARCH_PAGES,
+                discovery_method="official_docs_search", notes=research_notes,
+            )
+            await self._fetch_discovery_metadata(snapshot, sources, budget, trusted_host)
+
         output = self._build_output(snapshot, sources)
         output["agent_assessment"] = {
             "status": "not_configured",
@@ -566,7 +665,7 @@ class DocumentationDiscoveryStage:
                     "title": item.title,
                     "category": item.category,
                     "retrieval_status": item.retrieval_status,
-                    "excerpt": item.excerpt or "",
+                    "excerpt": (item.excerpt or "")[:MAX_AGENT_EXCERPT_CHARS],
                 }
                 for item in sources
             ]
@@ -605,6 +704,50 @@ class DocumentationDiscoveryStage:
                     "documentation_discovery", exc
                 )
 
+        # Act on the specialist's assessment: research the coverage gaps it
+        # names with a bounded second search round, and drop pages it judged
+        # not relevant so they do not dilute extraction or the guide.
+        assessment = output.get("agent_assessment")
+        proposal = assessment.get("proposal") if isinstance(assessment, dict) else None
+        if isinstance(proposal, dict):
+            questions = [
+                item for item in proposal.get("research_questions", [])
+                if isinstance(item, str) and item.strip()
+            ][:MAX_GAP_QUESTIONS]
+            if self.searcher is not None and questions:
+                await self._research(
+                    snapshot, sources, budget, trusted_host,
+                    intents=tuple(questions), max_pages=MAX_GAP_PAGES,
+                    discovery_method="research_question_search", notes=research_notes,
+                )
+            irrelevant = {
+                item.get("source_id") for item in proposal.get("source_assessments", [])
+                if isinstance(item, dict) and item.get("relevance") == "not_relevant"
+            }
+            if irrelevant:
+                kept = [
+                    item for index, item in enumerate(sources)
+                    if index == 0 or str(item.source_id) not in irrelevant
+                ]
+                dropped = len(sources) - len(kept)
+                if dropped:
+                    research_notes.append(
+                        f"{dropped} page(s) judged not relevant to OAuth setup were excluded."
+                    )
+                    sources = kept
+                    proposal["source_assessments"] = [
+                        item for item in proposal.get("source_assessments", [])
+                        if not (isinstance(item, dict) and item.get("source_id") in irrelevant)
+                    ]
+        if self.searcher is not None or research_notes:
+            agent_assessment = output.get("agent_assessment")
+            output = self._build_output(snapshot, sources)
+            output["agent_assessment"] = agent_assessment
+            output["research"] = {
+                "searches_enabled": self.searcher is not None,
+                "notes": research_notes,
+            }
+
         await asyncio.to_thread(
             self._persist_result, lease, snapshot, stage_run_id, attempt_number,
             started_at, started_event_id, sources, output, blocked=False,
@@ -617,6 +760,98 @@ class DocumentationDiscoveryStage:
             reason=output["discovery_status"],
             discovery_status=output["discovery_status"],
         )
+
+    async def _research(
+        self,
+        snapshot: dict[str, Any],
+        sources: list[_RetrievedSource],
+        budget: SourceFetchBudget,
+        trusted_host: str,
+        *,
+        intents: tuple[str, ...],
+        max_pages: int,
+        discovery_method: str,
+        notes: list[str],
+    ) -> None:
+        """Search for official pages on the provider's own hosts and fetch the best ones."""
+        name = snapshot.get("canonical_name")
+        domain = snapshot.get("canonical_domain") or trusted_host
+        if not isinstance(name, str) or not name.strip():
+            return
+        searches = await asyncio.gather(
+            *(self.searcher.search(name, search_intent=intent) for intent in intents),
+            return_exceptions=True,
+        )
+        failed = sum(isinstance(result, BaseException) for result in searches)
+        if failed:
+            notes.append(f"{failed} of {len(intents)} documentation search(es) failed.")
+        seen = {item.url for item in sources} | {
+            item.canonical_url for item in sources if item.canonical_url
+        } | {item.final_url for item in sources if item.final_url}
+        ranked: dict[str, tuple[int, int, str]] = {}
+        for intent_index, result in enumerate(searches):
+            if isinstance(result, BaseException) or not result:
+                continue
+            for position, candidate in enumerate(result):
+                url = _official_candidate(getattr(candidate, "url", ""), domain, trusted_host)
+                if url is None or url in seen:
+                    continue
+                title = getattr(candidate, "title", "") or ""
+                # Search rank matters; a page found by several intents ranks higher.
+                score = _research_score(url, title) * 10 - position
+                previous = ranked.get(url)
+                bonus = 5 if previous else 0
+                if previous is None or score + bonus > previous[0]:
+                    ranked[url] = (score + bonus, intent_index, title)
+        picks = sorted(ranked.items(), key=lambda item: (-item[1][0], item[0]))[:max_pages]
+        fetched = 0
+        for url, (_score, _intent, title) in picks:
+            if len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
+                break
+            host = (urlsplit(url).hostname or "").lower().rstrip(".")
+            source = await self._retrieve(
+                url, category_hint=None, relevance="high",
+                discovery_method=discovery_method, budget=budget,
+                trusted_host=host, fallback_title=title or None,
+            )
+            if source.retrieval_status == "retrieved":
+                duplicate = any(
+                    existing.content_hash and existing.content_hash == source.content_hash
+                    for existing in sources
+                )
+                if duplicate:
+                    continue
+            sources.append(source)
+            fetched += 1
+        if fetched:
+            notes.append(f"{fetched} page(s) added by {discovery_method.replace('_', ' ')}.")
+
+    async def _fetch_discovery_metadata(
+        self,
+        snapshot: dict[str, Any],
+        sources: list[_RetrievedSource],
+        budget: SourceFetchBudget,
+        trusted_host: str,
+    ) -> None:
+        """Fetch standard OAuth/OpenID discovery metadata from the provider's hosts."""
+        domain = (snapshot.get("canonical_domain") or "").lower().rstrip(".")
+        hosts = []
+        for host in (domain, trusted_host):
+            if host and host not in hosts:
+                hosts.append(host)
+        for host in hosts:
+            for path in WELL_KNOWN_PATHS:
+                if len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
+                    return
+                source = await self._retrieve(
+                    f"https://{host}{path}", category_hint="provider_configuration",
+                    relevance="high", discovery_method="oauth_discovery_metadata",
+                    budget=budget, trusted_host=host,
+                    fallback_title=f"{host} OAuth/OpenID discovery metadata",
+                )
+                if source.retrieval_status == "retrieved":
+                    sources.append(source)
+                    return  # one metadata document is enough
 
     def _parse_retrieved(self, source: _RetrievedSource, budget: SourceFetchBudget | None) -> _Page | None:
         # The body is parsed during _retrieve; this method is retained as a
@@ -665,6 +900,27 @@ class DocumentationDiscoveryStage:
         is_html = bool(content_type and (
             "text/html" in content_type.lower() or "application/xhtml+xml" in content_type.lower()
         ))
+        is_json = bool(content_type and "json" in content_type.lower())
+        if is_success and is_json and "/.well-known/" in url:
+            try:
+                document = json.loads(response.body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                document = None
+            if isinstance(document, dict) and any(
+                key in document for key in ("authorization_endpoint", "token_endpoint", "issuer")
+            ):
+                excerpt = json.dumps(document, ensure_ascii=False, separators=(", ", ": "))[:MAX_EXCERPT_CHARS]
+                return _RetrievedSource(
+                    source_id, url, fallback_title or url, category_hint or "provider_configuration",
+                    relevance, "retrieved", response.status_code, content_type, None,
+                    _timestamp(_utc_now()), sha256(response.body).hexdigest(), excerpt,
+                    discovery_method, final_url=response.final_url, page=None,
+                )
+            return _RetrievedSource(
+                source_id, url, fallback_title or url, category_hint or "provider_configuration",
+                relevance, "failed", response.status_code, content_type,
+                None, None, None, None, discovery_method,
+            )
         page = _parse_documentation(response.body) if is_success and is_html else None
         category = category_hint or (
             _category_for_page(url, page.title, page.body_text) if page else "developer_overview"

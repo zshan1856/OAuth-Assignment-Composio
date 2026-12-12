@@ -32,3 +32,12 @@ No table, column, function, API operation, event type or Guide JSON property cha
 
 - A site the user names as official is accepted even if it is on the search-discovery directory list (github.com, linkedin.com, x.com, ...). Only tenant shared hosting (for example `*.github.io`) is refused. Docs pages on subdomains of the official host (for example `docs.github.com`) can be the documentation starting point.
 - When an existing application is reused and has no `developer_url`, Stage 1 fills it from the fresh identity on the same domain and appends that documentation evidence. Existing values are never overwritten.
+
+## Guide quality policy (12 Dec 2026, approved by Zee)
+
+- Labelled estimates are allowed: difficulty, setup effort and approval wait are always estimated with a rubric, a `basis` (`official_documentation` or `inferred`) and a `confidence`.
+- The guide JSON may gain optional, provider-neutral fields (see the schema description); existing fields keep their meaning.
+- Read-only provider probes are allowed: discovery metadata fetches and opening a documented authorization endpoint with a deliberately invalid `client_id` on the provider's own domain. No sign-in, consent, `state` or `code` is ever sent.
+- Longer runs and more model calls are acceptable for output quality.
+- When no scenario description is given, the guide assumes a multi-tenant web app using the authorization code flow and says so once; a missing scenario is never a blocker.
+- Internal pipeline diagnostics go to `metadata.pipeline_notes`, not to user-facing limitations.

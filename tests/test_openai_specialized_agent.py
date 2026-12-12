@@ -87,7 +87,7 @@ class OpenAISpecializedAgentTests(unittest.TestCase):
         ))
         self.assertEqual(result["agent_name"], "application_resolver")
         self.assertEqual(captured["payload"]["store"], False)
-        self.assertEqual(captured["payload"]["max_output_tokens"], 3500)
+        self.assertEqual(captured["payload"]["max_output_tokens"], 10000)
         self.assertEqual(
             captured["payload"]["text"]["format"]["schema"],
             _agent_schema("application_resolver"),

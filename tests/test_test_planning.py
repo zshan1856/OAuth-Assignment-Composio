@@ -205,3 +205,64 @@ class TestPlanningAgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompactPlanTests(unittest.TestCase):
+    def test_claims_on_one_page_share_one_readable_check(self):
+        first = claim()
+        second = claim(key="scope.read", claim_type="scope_permission", text="Request the read scope.")
+        second["source_refs"][0]["source_url"] = first["source_refs"][0]["source_url"]
+        first["plain_summary"] = "Use the authorization code flow."
+        plans, coverage, _ = build_test_plan([first, second], application_name="Example App")
+        docs = [p for p in plans if p["test_type"] == "documentation_verification"]
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(set(docs[0]["plan"]["source_claim_ids"]), {first["claim_id"], second["claim_id"]})
+        self.assertIn("Re-check 2 documented requirements", docs[0]["test_name"])
+        self.assertNotIn("scope.read", " ".join(p["test_name"] for p in plans))
+        self.assertIn(docs[0]["test_run_id"], coverage["oauth_flow"]["planned_test_ids"])
+
+    def test_documented_authorize_endpoint_gets_a_harmless_probe(self):
+        from urllib.parse import parse_qs, urlsplit
+        item = claim(text="Redirect users to https://example.com/oauth/authorize.")
+        item["claim_value"] = "https://example.com/oauth/authorize"
+        plans, _, _ = build_test_plan([item], application_name="Example App")
+        probes = [p for p in plans if p["test_type"] == "endpoint_probe"]
+        self.assertEqual(len(probes), 1)
+        plan = probes[0]["plan"]
+        self.assertEqual(plan["execution_owner"], "agent")
+        self.assertEqual(plan["safety_classification"], "read_only")
+        query = parse_qs(urlsplit(plan["probe_url"]).query)
+        self.assertEqual(query["client_id"], ["oauth-guide-probe-invalid-client"])
+        self.assertNotIn("state", query)
+
+    def test_token_endpoint_is_never_probed(self):
+        item = claim()
+        item["claim_value"] = "https://example.com/oauth/token"
+        plans, _, _ = build_test_plan([item], application_name="Example App")
+        self.assertFalse(any(p["test_type"] == "endpoint_probe" for p in plans))
+
+    def test_configuration_checks_are_grouped_by_topic(self):
+        a = claim(claim_type="redirect_uri", key="redirect.a", text="Callback must match.")
+        b = claim(claim_type="redirect_uri", key="redirect.b", text="Up to 10 callbacks.")
+        plans, _, _ = build_test_plan([a, b], application_name="Example App")
+        human = [p for p in plans if p["test_type"] == "provider_configuration_review"]
+        self.assertEqual(len(human), 1)
+        self.assertIn("redirect", human[0]["test_name"])
+
+    def test_agent_human_checks_replace_generic_console_checks(self):
+        from oauth_investigation_api.worker.specialized_agent_contracts import TestProposal
+        from oauth_investigation_api.worker.test_planning import apply_agent_human_checks
+        a = claim(claim_type="redirect_uri", key="redirect.a", text="Callback must match.")
+        plans, _, _ = build_test_plan([a], application_name="Example App")
+        proposal = TestProposal(
+            objective="Compare registered redirect URIs with the client's, including the port",
+            rationale="Exact match including port is required",
+            source_claim_ids=[a["claim_id"]],
+            suggested_execution_mode="human_review",
+            expected_observation="Every redirect URI matches exactly",
+        )
+        updated = apply_agent_human_checks(plans, [proposal], application_name="Example App")
+        human = [p for p in updated if p["test_type"] == "provider_configuration_review"]
+        self.assertEqual(len(human), 1)
+        self.assertEqual(human[0]["plan"]["proposed_by"], "test_planner_agent")
+        self.assertEqual(human[0]["plan"]["execution_owner"], "human")

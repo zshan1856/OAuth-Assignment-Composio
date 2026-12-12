@@ -27,12 +27,15 @@ OUTPUT_CONTRACT = "evidence_extraction.output.v1"
 DEFAULT_EVIDENCE_MODEL = "gpt-6.2-astra"
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-MAX_INPUT_BYTES = 128 * 1024
-REQUEST_TIMEOUT_SECONDS = 45.0
+MAX_INPUT_BYTES = 640 * 1024
+REQUEST_TIMEOUT_SECONDS = 180.0
 MAX_CLAIMS = 80
 MAX_QUOTE_CHARS = 1000
 MAX_CLAIM_TEXT_CHARS = 1600
-MAX_EXCERPT_CHARS = 4000
+MAX_EXCERPT_CHARS = 12000
+MAX_SUMMARY_CHARS = 400
+MAX_CLAIM_VALUE_CHARS = 300
+MAX_APPLIES_TO_CHARS = 120
 
 PRODUCER = {
     "producer_type": "ai_agent",
@@ -153,11 +156,14 @@ def _schema() -> dict[str, Any]:
             "verification": {"type": "string", "enum": list(VERIFICATION_STATES)},
             "contradiction_group": {"type": "string"},
             "source_evidence": {"type": "array", "items": evidence_ref},
+            "plain_summary": {"type": "string"},
+            "claim_value": {"type": "string"},
+            "applies_to": {"type": "string"},
         },
         "required": [
             "claim_key", "claim_type", "claim_text", "evidence_status",
             "evidence_level", "confidence", "verification", "contradiction_group",
-            "source_evidence",
+            "source_evidence", "plain_summary", "claim_value", "applies_to",
         ],
     }
     return {
@@ -248,12 +254,23 @@ class OpenAIEvidenceExtractor:
             "Quotes must be verbatim substrings of content_excerpt, allowing whitespace "
             "normalization only. Do not cite inaccessible sources. Never claim testing occurred: "
             "this stage extracts documentation and does not execute OAuth or browser tests. "
+            "Be thorough: a developer will build the integration from these claims, so extract "
+            "every concrete requirement you can support (registration steps and form fields, "
+            "endpoints, grant types, PKCE, scopes, redirect rules, credentials, token lifetimes "
+            "and refresh, review or verification, plan or account prerequisites, limits). "
+            "For every claim also return: plain_summary, one plain-English sentence a developer "
+            "can read on its own (it may paraphrase; the verbatim quote remains the evidence); "
+            "claim_value, the exact value when the claim states one (an endpoint URL, scope "
+            "name, limit, lifetime or field name) copied from the quote, otherwise an empty "
+            "string; applies_to, the product, app type or edition the source says the claim "
+            "applies to (for example 'OAuth apps', 'GitHub Apps', 'public clients'), otherwise "
+            "an empty string. Never mix facts about different app types in one claim. "
             "Return the requested JSON schema only."
         )
         payload = {
             "model": self.model,
             "store": False,
-            "max_output_tokens": 6000,
+            "max_output_tokens": 24000,
             "input": [
                 {"role": "system", "content": system_text},
                 {"role": "user", "content": user_text},
@@ -439,9 +456,19 @@ def _validate_model_output(
             "evidence_level", "confidence", "verification", "contradiction_group",
             "source_evidence",
         }
-        if set(item) != required:
+        optional = {"plain_summary", "claim_value", "applies_to"}
+        if not required <= set(item) <= required | optional:
             reject(index, item, "claim_fields_invalid")
             continue
+        enrichment: dict[str, str] = {}
+        for field, limit in (
+            ("plain_summary", MAX_SUMMARY_CHARS),
+            ("claim_value", MAX_CLAIM_VALUE_CHARS),
+            ("applies_to", MAX_APPLIES_TO_CHARS),
+        ):
+            value = item.get(field)
+            if isinstance(value, str) and value.strip():
+                enrichment[field] = " ".join(value.split())[:limit]
         claim_key = item.get("claim_key")
         claim_type = item.get("claim_type")
         claim_text = item.get("claim_text")
@@ -581,6 +608,7 @@ def _validate_model_output(
             "verification": verification,
             "contradiction_group": group or None,
             "source_refs": validated_refs,
+            **enrichment,
             "_proposed_claim_index": index,
         })
 
@@ -769,7 +797,7 @@ class EvidenceExtractionStage:
 
         if any(source.excerpt_truncated for source in sources):
             limitations.append(
-                "One or more source excerpts reached the 4,000-character storage limit; requirements outside the stored excerpt may not have been examined."
+                f"One or more source excerpts reached the {MAX_EXCERPT_CHARS:,}-character storage limit; requirements outside the stored excerpt may not have been examined."
             )
         inaccessible_count = snapshot["unusable_source_count"]
         if inaccessible_count:
@@ -1131,7 +1159,10 @@ class EvidenceExtractionStage:
                             "contract_version": OUTPUT_CONTRACT,
                             "claim_type": claim["claim_type"],
                             "evidence_status": claim["evidence_status"],
-                        }, separators=(",", ":")),
+                            **({"summary": claim["plain_summary"]} if claim.get("plain_summary") else {}),
+                            **({"claim_value": claim["claim_value"]} if claim.get("claim_value") else {}),
+                            **({"applicability": {"applies_to": claim["applies_to"]}} if claim.get("applies_to") else {}),
+                        }, ensure_ascii=False, separators=(",", ":")),
                     ),
                 ).fetchone()
                 if inserted is None:

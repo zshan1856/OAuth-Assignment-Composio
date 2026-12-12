@@ -121,7 +121,8 @@ _AGENT_INSTRUCTIONS = {
     ),
     "test_planner": (
         "Propose useful verification checks from the supplied validated evidence claims. "
-        "Reference only supplied claim IDs. Suggestions are advisory and cannot authorize "
+        "Reference claims only by their claim_id values. Prefer specific, provider-aware "
+        "checks a developer would otherwise get wrong. Suggestions are advisory and cannot authorize "
         "provider-account changes, credential creation or rotation, app submission, scope "
         "changes, or real OAuth consent. Use only the permitted execution modes."
     ),
@@ -136,8 +137,8 @@ class OpenAISpecializedAgentClient:
         *,
         api_key: str,
         model: str,
-        timeout_seconds: float = 45.0,
-        max_output_tokens: int = 3500,
+        timeout_seconds: float = 120.0,
+        max_output_tokens: int = 10000,
         max_response_bytes: int = 128 * 1024,
         request: Any | None = None,
     ) -> None:

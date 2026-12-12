@@ -145,3 +145,16 @@ class BrowserExecutionPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndpointProbeValidationTests(unittest.TestCase):
+    def test_only_the_exact_harmless_probe_on_the_provider_domain_is_accepted(self):
+        from oauth_investigation_api.worker.browser_execution import _validated_probe_host
+        good = "https://github.com/login/oauth/authorize?client_id=oauth-guide-probe-invalid-client&response_type=code&redirect_uri=https%3A%2F%2Fexample.invalid%2Foauth%2Fcallback"
+        self.assertEqual(_validated_probe_host({"plan": {"probe_url": good}}, "github.com"), "github.com")
+        self.assertIsNone(_validated_probe_host({"plan": {"probe_url": good}}, "gitlab.com"))
+        tampered = good.replace("oauth-guide-probe-invalid-client", "real-client")
+        self.assertIsNone(_validated_probe_host({"plan": {"probe_url": tampered}}, "github.com"))
+        with_state = good + "&state=x"
+        self.assertIsNone(_validated_probe_host({"plan": {"probe_url": with_state}}, "github.com"))
+        self.assertIsNone(_validated_probe_host({"plan": {}}, "github.com"))
