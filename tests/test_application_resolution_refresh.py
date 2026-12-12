@@ -87,3 +87,11 @@ class RefreshMissingDeveloperUrlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompactNameTests(unittest.TestCase):
+    def test_spacing_and_punctuation_variants_match(self):
+        from oauth_investigation_api.worker.application_resolution import _compact_name
+        self.assertEqual(_compact_name("Hugging Face"), _compact_name("Huggingface"))
+        self.assertEqual(_compact_name("hugging-face"), _compact_name("HuggingFace"))
+        self.assertNotEqual(_compact_name("Hugging Face"), _compact_name("GitHub"))
