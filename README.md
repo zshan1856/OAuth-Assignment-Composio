@@ -41,7 +41,7 @@ Progress for a live view is available from API 4 (latest run and stage progress)
 
 ## Key decisions
 
-- **Live generation before the library.** The brief's goal is 100 ready guides. We proved the live agent on 11 varied apps first; with a working agent, the library is a batch of submissions through the same queue.
+- **Live generation before the library.** The brief's goal is 100 ready guides. I proved the live agent on 11 varied apps first; with a working agent, the library is a batch of submissions through the same queue.
 - **Fixed pipeline, advisory agents.** Five LLM agents each do one narrow job and return schema-checked JSON. Deterministic code decides identity, which claims are kept, the readiness score and whether a guide publishes.
 - **Evidence first, estimates labelled.** Provider facts must come from official documentation and carry a verbatim quote, and Stage 8 rejects fabricated citations. Difficulty, effort and approval wait are rarely stated in documentation, so the composer estimates them with an explicit rubric and marks each one `official_documentation` or `inferred`, with a confidence level.
 - **Trust the user's official URL.** Stage 1 accepts the submitted homepage (HTTPS, same host, no shared hosting) instead of looping on strict homepage heuristics.
@@ -111,7 +111,7 @@ A full run takes about 2.5 to 4 minutes (139–234 s in 12 of 13 published runs)
 
 ## Verification against real sources
 
-On 13 Dec we checked the Slack, Linear, Facebook and LinkedIn guides by hand against the providers' current docs. No real OAuth app was created and no review was submitted.
+On 13 Dec I checked the Slack, Linear, Facebook and LinkedIn guides by hand against the providers' current docs. No real OAuth app was created and no review was submitted.
 
 - **Correct:** Slack's v2 authorize URL, HTTPS redirect rule, `scope` vs `user_scope`, and the same-redirect rule; Linear's endpoints, PKCE methods, client-credentials lifetime and refresh-token rotation.
 - **Missed:** Linear refresh tokens expire 30 days after issue; the guide says no lifetime is documented.
