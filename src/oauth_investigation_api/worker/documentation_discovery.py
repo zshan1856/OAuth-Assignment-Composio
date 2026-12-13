@@ -53,6 +53,8 @@ RESEARCH_INTENTS = (
 WELL_KNOWN_PATHS = (
     "/.well-known/openid-configuration",
     "/.well-known/oauth-authorization-server",
+    # Some providers (for example LinkedIn) publish it under /oauth.
+    "/oauth/.well-known/openid-configuration",
 )
 MAX_PARSED_BYTES = 2 * 1024 * 1024
 PRODUCER = {
@@ -351,6 +353,8 @@ _RESEARCH_SIGNALS: tuple[tuple[re.Pattern[str], int], ...] = (
     # MCP-server and AI-tool pages describe connecting an AI client to the
     # provider, not registering an OAuth app for your own product.
     (re.compile(r"\bmcp\b|/mcp\b|model context protocol|/ai-tools/", re.I), -15),
+    # Pinned old API versions (/v2.1/, /v2.2/) are usually superseded pages.
+    (re.compile(r"/v\d+\.\d+/", re.I), -8),
 )
 
 
@@ -413,7 +417,10 @@ def _official_candidate(url: str, canonical_domain: str, trusted_host: str) -> s
         or _is_unhelpful_url(classified.normalized_url)
     ):
         return None
-    return urldefrag(classified.normalized_url)[0]
+    # An encoded "#" (%23) is a fragment that was escaped by a search result;
+    # it points at the same page, so drop it with the real fragment.
+    cleaned = re.sub(r"%23.*$", "", urldefrag(classified.normalized_url)[0], flags=re.I)
+    return cleaned or None
 
 
 def _category_for_page(url: str, title: str, excerpt: str) -> str:

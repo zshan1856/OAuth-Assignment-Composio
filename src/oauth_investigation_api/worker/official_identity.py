@@ -158,7 +158,9 @@ def display_application_name(submitted: Any, site_name: str | None, host: str) -
             and SequenceMatcher(None, compact_typed, label).ratio() >= 0.8
         ):
             return label.capitalize()
-        return typed
+        # "facebook" or "google calendar" typed in lower case reads better as
+        # a title; anything with capitals is kept exactly as typed.
+        return typed.title() if typed == typed.lower() else typed
     return site if site and len(site) <= 40 else label.capitalize()
 
 
