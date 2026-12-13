@@ -713,6 +713,36 @@ def build_composer_context(snapshot: GuideCompositionInput) -> dict[str, Any]:
 
 
 
+def _unknown_claim_keys(value: Any, valid: set[str]) -> set[str]:
+    found: set[str] = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "evidence_claim_keys" and isinstance(item, list):
+                found.update(k for k in item if isinstance(k, str) and k not in valid)
+            else:
+                found |= _unknown_claim_keys(item, valid)
+    elif isinstance(value, list):
+        for item in value:
+            found |= _unknown_claim_keys(item, valid)
+    return found
+
+
+def _strip_unknown_claim_keys(value: Any, valid: set[str]) -> Any:
+    """Remove citations to claims that do not exist; the item stays, unverified."""
+    if isinstance(value, dict):
+        return {
+            key: (
+                [k for k in item if isinstance(k, str) and k in valid]
+                if key == "evidence_claim_keys" and isinstance(item, list)
+                else _strip_unknown_claim_keys(item, valid)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_unknown_claim_keys(item, valid) for item in value]
+    return value
+
+
 def _validate_composer_material_support(
     draft: dict[str, Any], snapshot: GuideCompositionInput
 ) -> None:
@@ -957,6 +987,27 @@ async def compose_guide(
         raise GuideCompositionError("composer_output_invalid") from None
     if len(draft_bytes) > MAX_COMPOSER_OUTPUT_BYTES:
         raise GuideCompositionError("composer_output_too_large")
+    valid_claim_keys = {claim.claim_key or str(claim.id) for claim in snapshot.claims}
+    unknown_keys = _unknown_claim_keys(draft, valid_claim_keys)
+    unknown_keys_removed = 0
+    if unknown_keys:
+        # A citation to a claim that does not exist must never reach the
+        # guide. Ask once for a corrected draft; if it still cites unknown
+        # claims, drop those citations so the items show as unverified
+        # instead of failing the whole investigation.
+        repaired = await _repair_draft(composer, context, schema, draft, [
+            "evidence_claim_keys must only contain claim_key values from the supplied claims; "
+            "these keys do not exist: " + ", ".join(sorted(unknown_keys)[:20]),
+        ])
+        if (
+            isinstance(repaired, dict) and "limitations" in repaired
+            and not _unknown_claim_keys(repaired, valid_claim_keys)
+            and len(json.dumps(repaired, ensure_ascii=False, default=str).encode("utf-8")) <= MAX_COMPOSER_OUTPUT_BYTES
+        ):
+            draft = repaired
+        else:
+            unknown_keys_removed = len(unknown_keys)
+            draft = _strip_unknown_claim_keys(draft, valid_claim_keys)
     _validate_composer_material_support(draft, snapshot)
     issues_before = guide_usefulness_issues(draft, len(snapshot.claims))
     issues_after = issues_before
@@ -969,6 +1020,7 @@ async def compose_guide(
                     repaired, ensure_ascii=False, separators=(",", ":"), allow_nan=False
                 ).encode("utf-8")
                 if len(repaired_bytes) <= MAX_COMPOSER_OUTPUT_BYTES:
+                    repaired = _strip_unknown_claim_keys(repaired, valid_claim_keys)
                     _validate_composer_material_support(repaired, snapshot)
                     candidate_issues = guide_usefulness_issues(repaired, len(snapshot.claims))
                     if len(candidate_issues) < len(issues_before):
@@ -997,6 +1049,7 @@ async def compose_guide(
                 "issues_before_repair": issues_before,
                 "repair_applied": repaired_used,
                 "remaining_issues": issues_after,
+                "unknown_claim_keys_removed": unknown_keys_removed,
             },
         },
     }
