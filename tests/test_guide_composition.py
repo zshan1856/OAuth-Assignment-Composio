@@ -730,3 +730,27 @@ class PortalUrlFallbackTests(unittest.TestCase):
         self.assertEqual(steps[0]["portal_url"], "https://example.com/oauth")
         self.assertEqual(steps[1]["portal_url"], "https://example.com/console")
         self.assertIsNone(steps[2]["portal_url"])
+
+
+class DeveloperVoiceTests(unittest.TestCase):
+    def test_pipeline_wording_is_rewritten(self):
+        from oauth_investigation_api.worker.guide_composition import _developer_voice
+        self.assertEqual(
+            _developer_voice("Assuming the supplied production, multi-tenant web-app scenario, use X."),
+            "For the production, multi-tenant web-app scenario, use X.",
+        )
+        self.assertEqual(
+            _developer_voice("The supplied evidence does not establish token endpoints."),
+            "The available official documentation does not establish token endpoints.",
+        )
+        self.assertEqual(
+            _developer_voice({"a": ["No supplied source establishes callback rules."], "b": "user_supplied"}),
+            {"a": ["No official documentation establishes callback rules."], "b": "user_supplied"},
+        )
+
+    def test_well_known_metadata_is_never_a_step_link(self):
+        from oauth_investigation_api.worker.guide_composition import _fill_portal_urls
+        filled = _fill_portal_urls({"setup_steps": [
+            {"title": "Register", "evidence_claim_keys": [], "portal_url": "https://example.com/.well-known/openid-configuration"},
+        ]}, snapshot())
+        self.assertIsNone(filled["setup_steps"][0]["portal_url"])

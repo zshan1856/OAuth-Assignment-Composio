@@ -566,3 +566,18 @@ class ResearchScoreTests(unittest.TestCase):
         app_page = _research_score("https://developers.example.com/docs/apps/oauth/create-app", "Create an OAuth app")
         mcp_page = _research_score("https://developers.example.com/ai-tools/mcp", "Example MCP Server OAuth")
         self.assertGreater(app_page, mcp_page)
+
+
+class CandidateUrlTests(unittest.TestCase):
+    def test_versioned_pages_rank_lower_and_encoded_fragments_are_dropped(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            _official_candidate, _research_score, WELL_KNOWN_PATHS,
+        )
+        current = _research_score("https://developers.example.com/docs/facebook-login/overview/", "Facebook Login overview")
+        old = _research_score("https://developers.example.com/docs/facebook-login/overview/v2.1/", "Facebook Login overview")
+        self.assertGreater(current, old)
+        self.assertEqual(
+            _official_candidate("https://developers.example.com/docs/apps/review/faqs/%23graph-api", "example.com", "developers.example.com"),
+            "https://developers.example.com/docs/apps/review/faqs/",
+        )
+        self.assertIn("/oauth/.well-known/openid-configuration", WELL_KNOWN_PATHS)

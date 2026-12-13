@@ -166,3 +166,14 @@ class QuoteMatchNormalisationTests(unittest.TestCase):
         quote = _normalise_for_match("Add `hf_oauth: true` to your Space’s metadata — then redeploy.")
         page = _normalise_for_match("Add hf_oauth: true to your Space's metadata - then  redeploy.")
         self.assertIn(quote, page)
+
+
+class JsonMetadataMatchTests(unittest.TestCase):
+    def test_pretty_printed_quote_matches_compact_json_page(self):
+        from oauth_investigation_api.worker.browser_execution import (
+            _looks_like_json, _normalise_for_match, _squash_json,
+        )
+        page = '{"issuer":"https:\\/\\/example.com","authorization_endpoint":"https:\\/\\/example.com\\/oidc\\/auth"}'
+        quote = '"authorization_endpoint": "https://example.com/oidc/auth"'
+        self.assertTrue(_looks_like_json(page))
+        self.assertIn(_squash_json(_normalise_for_match(quote)), _squash_json(_normalise_for_match(page)))

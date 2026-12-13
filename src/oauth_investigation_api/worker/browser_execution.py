@@ -151,6 +151,15 @@ def _normalise_visible_text(value: str) -> str:
     return re.sub(r"\s+", " ", value or "").strip()
 
 
+def _looks_like_json(value: str) -> bool:
+    stripped = (value or "").lstrip()
+    return stripped.startswith("{") or stripped.startswith("[")
+
+
+def _squash_json(value: str) -> str:
+    return re.sub(r"[\s\"'\\]", "", value or "")
+
+
 def _normalise_for_match(value: str) -> str:
     """Compare quotes and rendered text without typography or Markdown noise."""
     text = (value or "").translate(_TYPOGRAPHY)
@@ -540,7 +549,13 @@ class PlaywrightBrowserExecutor:
                         visible_text = (await page.locator("body").inner_text(timeout=3000))[:MAX_PAGE_TEXT_CHARS]
                         page_cache[source_url] = (status_code, title, visible_text)
                     quote = _normalise_for_match(ref["quote"])
-                    matched = bool(quote) and quote in _normalise_for_match(visible_text)
+                    page_text = _normalise_for_match(visible_text)
+                    matched = bool(quote) and quote in page_text
+                    if not matched and quote and _looks_like_json(visible_text):
+                        # Browsers render JSON metadata compactly, while the
+                        # stored excerpt is pretty-printed: compare without
+                        # whitespace or JSON quoting.
+                        matched = _squash_json(quote) in _squash_json(page_text)
                     source_result = {
                         "source_id": ref["source_id"],
                         "source_url": source_url,

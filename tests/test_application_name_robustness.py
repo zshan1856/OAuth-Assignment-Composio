@@ -24,7 +24,8 @@ class ApplicationNameRobustnessTests(unittest.TestCase):
 
     def test_extra_words_are_kept(self):
         self.assertEqual(display_application_name("Google Calendar", "Google", "google.com"), "Google Calendar")
-        self.assertEqual(display_application_name("hubspot crm", "HubSpot", "hubspot.com"), "hubspot crm")
+        self.assertEqual(display_application_name("hubspot crm", "HubSpot", "hubspot.com"), "Hubspot Crm")
+        self.assertEqual(display_application_name("facebook", None, "www.facebook.com"), "Facebook")
 
     def test_missing_url_or_symbol_only_name_falls_back_to_site(self):
         self.assertEqual(display_application_name("https://zoom.us", None, "zoom.us"), "Zoom")
