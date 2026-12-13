@@ -658,6 +658,7 @@ COMPOSER_INSTRUCTIONS = [
     "agent_vs_human: be specific about which steps an agent can do (reading docs, generating config, writing the code) and which need a human (signing in, accepting terms, creating secrets, submitting for review).",
     "blockers: only real risks that can stop or delay the integration (review, verification, plan requirements, restrictions). Do not list missing documentation as a blocker; put documentation gaps in limitations.",
     "limitations: at most five, each a developer-relevant uncertainty with a recommended next action. Do not mention the agent, pipeline, stages, specialists, excerpts or validation.",
+    "Voice: write for the developer, about the provider. Never say 'supplied', 'the supplied evidence', 'excerpts', 'sources provided' or 'the stated scenario'; say what the provider's documentation does or does not state (for example 'LinkedIn's docs don't state token lifetimes') and refer to the scenario as 'this guide assumes ...'.",
     # Safety
     "Do not claim a planned test was executed. Do not include secrets or credential values.",
     "Return only the composer-owned Guide JSON sections.",
@@ -794,6 +795,31 @@ def _fill_effort_from_steps(draft: dict[str, Any]) -> dict[str, Any]:
     return {**draft, "estimates": {**estimates, "setup_effort": filled}}
 
 
+_SUPPLIED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bassuming the (?:supplied|stated) ", re.I), "For the "),
+    (re.compile(r"\bno supplied (?:official )?(?:evidence|excerpts?|sources?|material|documentation|records?|data)\b", re.I), "no official documentation"),
+    (re.compile(r"\b(?:the )?(?:supplied|stated) ((?:[\w,-]+ ){0,6}?)scenario\b", re.I), r"the assumed \1scenario"),
+    (re.compile(r"\b(?:the )?supplied (?:official )?(?:evidence|excerpts?|sources?|material|documentation|records?|data)\b", re.I), "the available official documentation"),
+    (re.compile(r"\bsupplied\b ", re.I), ""),
+)
+
+
+def _developer_voice(value: Any) -> Any:
+    """Remove pipeline wording ('the supplied evidence') from guide text."""
+    if isinstance(value, str):
+        text = value
+        for pattern, replacement in _SUPPLIED_PHRASES:
+            text = pattern.sub(replacement, text)
+        if text != value and text[:1].islower() and value[:1].isupper():
+            text = text[:1].upper() + text[1:]
+        return text
+    if isinstance(value, list):
+        return [_developer_voice(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _developer_voice(item) for key, item in value.items()}
+    return value
+
+
 def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) -> dict[str, Any]:
     """Link each step without a portal_url to the official page its evidence came from."""
     steps = draft.get("setup_steps")
@@ -805,11 +831,17 @@ def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) ->
         if not claim.claim_key:
             continue
         for ref in claim.source_refs:
-            if ref.source_id in official_ids and ref.source_url.startswith("https://"):
+            if (
+                ref.source_id in official_ids
+                and ref.source_url.startswith("https://")
+                and "/.well-known/" not in ref.source_url
+            ):
                 claim_urls.setdefault(claim.claim_key, ref.source_url)
                 break
     filled = []
     for step in steps:
+        if isinstance(step, dict) and "/.well-known/" in str(step.get("portal_url") or ""):
+            step = {**step, "portal_url": None}
         if isinstance(step, dict) and not step.get("portal_url"):
             url = next(
                 (claim_urls[key] for key in step.get("evidence_claim_keys", []) if key in claim_urls),
@@ -948,6 +980,7 @@ async def compose_guide(
         draft = _fill_effort_from_steps(draft)
         draft = _fill_portal_urls(draft, snapshot)
         draft = _merge_mandatory_limitations(draft, snapshot)
+        draft = _developer_voice(draft)
         guide = assemble_guide_document(draft, backend_fields)
     except Exception:
         raise GuideCompositionError("guide_validation_failed") from None
