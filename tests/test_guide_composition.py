@@ -250,21 +250,27 @@ class GuideCompositionTests(unittest.IsolatedAsyncioTestCase):
         flows = result["guide_json"]["oauth_configuration"]["supported_flows"]
         self.assertEqual(flows[0]["evidence_claim_keys"], [])
 
-    async def test_fabricated_claim_key_is_still_rejected(self):
-        async def composer(_context, _schema):
+    async def test_fabricated_claim_key_is_repaired_or_removed_never_published(self):
+        calls = []
+
+        async def composer(context, _schema):
+            calls.append(context)
             value = draft()
             value["oauth_configuration"]["supported_flows"] = [{
                 "flow": "authorization_code",
                 "supported": True,
                 "description": "Use the authorization code flow.",
                 "conditions": [],
-                "evidence_claim_keys": ["claim-that-does-not-exist"],
+                "evidence_claim_keys": ["claim-that-does-not-exist", "redirect_uri.exact"],
             }]
             return value
 
-        with self.assertRaises(GuideCompositionError) as raised:
-            await compose_guide(snapshot(), composer)
-        self.assertEqual(str(raised.exception), "composer_material_support_missing")
+        result = await compose_guide(snapshot(), composer)
+        flows = result["guide_json"]["oauth_configuration"]["supported_flows"]
+        self.assertEqual(flows[0]["evidence_claim_keys"], ["redirect_uri.exact"])
+        self.assertNotIn("claim-that-does-not-exist", str(result["guide_json"]))
+        self.assertIn("repair_feedback", calls[1])
+        self.assertEqual(result["generation"]["quality_gate"]["unknown_claim_keys_removed"], 1)
 
     async def test_approval_requirement_without_claim_keys_is_not_rejected_for_support(self):
         async def composer(_context, _schema):
