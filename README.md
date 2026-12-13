@@ -41,6 +41,8 @@ Progress for a live view is available from API 4 (latest run and stage progress)
 
 ## Key decisions
 
+- **Live generation before the library.** The brief's goal is 100 ready guides. We proved the live agent on 11 varied apps first; with a working agent, the library is a batch of submissions through the same queue.
+- **Fixed pipeline, advisory agents.** Five LLM agents each do one narrow job and return schema-checked JSON. Deterministic code decides identity, which claims are kept, the readiness score and whether a guide publishes.
 - **Evidence first, estimates labelled.** Provider facts must come from official documentation and carry a verbatim quote, and Stage 8 rejects fabricated citations. Difficulty, effort and approval wait are rarely stated in documentation, so the composer estimates them with an explicit rubric and marks each one `official_documentation` or `inferred`, with a confidence level.
 - **Trust the user's official URL.** Stage 1 accepts the submitted homepage (HTTPS, same host, no shared hosting) instead of looping on strict homepage heuristics.
 - **Default scenario.** When no description is given, the guide assumes a multi-tenant web app using the authorization code flow, and says so once.
@@ -85,21 +87,51 @@ python scripts/golden_set.py submit
 python scripts/golden_set.py evaluate
 ```
 
-Baseline before the quality work (guides published 12 Dec, 10:13–10:15 UTC):
+Before the quality work (guides published 12 Dec, 10:13–10:15 UTC), the GitHub guide scored 7 on usefulness and Hugging Face 43, with difficulty, effort and approval all left as "unknown".
 
-| App | Usefulness | Fact recall | Difficulty | Effort | Approval |
-|---|---|---|---|---|---|
-| GitHub | 7 | 75 | unknown | none | unknown |
-| Hugging Face | 43 | 100 | unknown | none | unknown |
+## Results so far
+
+Latest published guide per app, from the production database (13 Dec 2026). "Checks passed" counts browser checks the agent ran; each guide also lists 9 to 16 checks left for a human.
+
+| App | Difficulty | Setup effort | Approval wait | Claims | Checks passed | Readiness | Composio managed auth |
+|---|---|---|---|---|---|---|---|
+| GitHub | moderate | 3–4 h | none documented | 50 | 7 of 7 | 90 | available |
+| Google (Calendar) | moderate | 3–5 h | 5–15 days if sensitive scopes (inferred) | 46 | 6 of 12 | 80 | unknown |
+| Slack | moderate | 3.2–5 h | 0–30 days (inferred) | 27 | 7 of 8 | 88 | unknown (Composio does have it) |
+| Notion | moderate | 3–4 h | none documented | 26 | 1 of 6 | 63 | unknown |
+| HubSpot | moderate | 3.5–5 h | none documented | 22 | 1 of 4 | 75 | available |
+| Zoom | difficult | 4.3–5 h | 5–30 days (inferred) | 64 | 8 of 12 | 80 | unknown |
+| Linear | moderate | 3–4 h | 0–5 days if workspace approval is on | 58 | 12 of 12 | 100 | available |
+| Hugging Face | moderate | 3–4 h | none documented | 79 | 7 of 12 | 63 | not found |
+| LinkedIn | difficult | 4–6 h | 1–30 days (inferred) | 40 | 7 of 7 | 74 | unknown |
+| Facebook | moderate | 2–4 h | 2–7 days (from a stale page, see below) | 50 | 8 of 10 | 94 | available |
+| Replit | moderate | 2.5–4 h | none documented | 37 | 0 of 5 | 60 | not found |
+
+A full run takes about 2.5 to 4 minutes (139–234 s in 12 of 13 published runs).
+
+## Verification against real sources
+
+On 13 Dec we checked the Slack, Linear, Facebook and LinkedIn guides by hand against the providers' current docs. No real OAuth app was created and no review was submitted.
+
+- **Correct:** Slack's v2 authorize URL, HTTPS redirect rule, `scope` vs `user_scope`, and the same-redirect rule; Linear's endpoints, PKCE methods, client-credentials lifetime and refresh-token rotation.
+- **Missed:** Linear refresh tokens expire 30 days after issue; the guide says no lifetime is documented.
+- **Wrong, stale source:** the Facebook guide quotes an old FAQ (it still mentions `publish_actions`) saying `user_friends` needs no review, and gives a 2–7 day review wait. Meta's current FAQ says review may take up to several weeks, and `user_friends` now needs review. The quote was real; the page was out of date.
+- **Wrong, false negative:** Composio has managed Slack apps, but the lookup reported "unknown".
+- **Missing docs:** LinkedIn's OAuth docs are on Microsoft Learn, outside the official-host rule, so the guide could not establish its protocol settings.
+
+These are not fixed yet.
 
 ## Limitations
 
-- Estimates for effort and approval wait are inferred unless the provider documents them. Treat low-confidence values as a starting point.
-- Documentation discovery is limited to the provider's own domain and its subdomains. Docs hosted on another domain are found only through links or search results on that domain.
-- Verification is read-only. The agent cannot prove that a real app's configuration works, and it cannot see account-specific review status.
-- The agent never performs a real OAuth consent or token exchange.
-- A run takes about 2 to 4 minutes, and LLM output can vary between runs. The fact-recall checklist is a reviewer aid, not ground truth.
-- Supabase Broadcast is not implemented. The live view polls APIs 4 and 5.
+- **Stale pages are treated as current.** Evidence rules prove a quote exists on an official page, not that the page is up to date.
+- **Documentation must be on the provider's domain or its subdomains.** Docs hosted elsewhere (for example LinkedIn's on Microsoft Learn) are missed.
+- **The Composio lookup fails closed.** It needs an exact name and domain match, so it reports "unknown" for some toolkits that exist.
+- **The readiness score measures how much evidence there is, not whether it is right.**
+- **Estimates are mostly inferred.** Effort and approval wait are rarely documented; treat low-confidence values as a starting point.
+- **Browser checks are shallow.** Quote checks often fail on JavaScript-rendered pages, and the authorize-endpoint probe only shows the endpoint answers. Verification is read-only: the agent never performs a real consent or token exchange and cannot see account-specific review status.
+- **Runs vary.** Two Linear runs gave 66 and 58 claims and effort ranges of 2.3–3.5 h and 3–4 h.
+- **Guides are snapshots.** They are not re-checked when provider docs change.
+- **Demo shortcuts.** Supabase Broadcast is not implemented (the live view polls APIs 4 and 5), and the WeWeb front end uses one shared workspace token, so every visitor sees every investigation.
 
 ## Running it
 
@@ -125,6 +157,7 @@ The API and the worker are separate Railway services built from this repository.
 **Worker service** (`Dockerfile.worker`, which includes Chromium)
 - Variables: `WORKER_DATABASE_URL` (the `oauth_worker` login), `WORKER_ID`, `WORKER_ENABLE_INVESTIGATION_PIPELINE=1`, `OPENAI_API_KEY`, `OPENAI_GUIDE_MODEL`, `OPENAI_SPECIALIZED_AGENT_MODEL`, optional `OPENAI_EVIDENCE_EXTRACTION_MODEL` and `OPENAI_IDENTITY_SEARCH_MODEL`, and `COMPOSIO_API_KEY`.
 - Hosted documentation search reuses `OPENAI_API_KEY`.
+- Models: every agent uses the OpenAI Responses API with strict JSON schemas. The published guides used `gpt-6-luna` for evidence extraction and guide writing (the composer runs with high reasoning effort). Each role reads its model from its own variable, so they can be changed without code changes.
 
 Configure secrets only as Railway variables. Never commit them.
 
