@@ -157,6 +157,10 @@ def display_application_name(submitted: Any, site_name: str | None, host: str) -
     if typed and _compact(typed):
         # A close misspelling of the domain label gets the label's spelling.
         compact_typed = _compact(typed)
+        if not _name_relates(compact_typed, _compact(site), label):
+            # The typed name points at another product ("Slack" for zoom.us):
+            # the URL is the identity, so its own name is used instead.
+            return site if site and len(site) <= 40 else label.capitalize()
         if (
             compact_typed != label and abs(len(compact_typed) - len(label)) <= 2
             and SequenceMatcher(None, compact_typed, label).ratio() >= 0.8
@@ -166,6 +170,18 @@ def display_application_name(submitted: Any, site_name: str | None, host: str) -
         # a title; anything with capitals is kept exactly as typed.
         return typed.title() if typed == typed.lower() else typed
     return site if site and len(site) <= 40 else label.capitalize()
+
+
+def _name_relates(typed: str, site: str, label: str) -> bool:
+    """Whether a typed name plausibly names this site (typos and extra words allowed)."""
+    for other in (site, label):
+        if not other:
+            continue
+        if typed in other or other in typed:
+            return True
+        if SequenceMatcher(None, typed, other).ratio() >= 0.6:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -670,8 +686,11 @@ class OfficialIdentityVerifier:
         the guide never presents it as independently verified ownership.
         """
         verified = await self._verify_strict(context)
-        if verified is not None:
+        if verified is not None and _matches_user_url(verified.website_url, context):
             return verified
+        # The official URL is the identity (Zee, 17 Dec 2026): when the typed
+        # name led search to a different site ("Slack" + zoom.us), the name is
+        # treated as a mistake and the user's URL decides.
         return await self._user_supplied_identity(context)
 
     async def _user_supplied_identity(
@@ -1260,17 +1279,47 @@ def _best_homepage_documentation_link(
 
 
 def _user_url_redirect_is_safe(result: Any) -> bool:
-    """Allow same-host redirects plus www <-> apex for a user-supplied URL."""
+    """Accept where the user's official URL lands, if that is a real HTTPS site.
+
+    The site's own redirect decides its home (zoom.us -> www.zoom.com); only
+    landing on tenant-controlled shared hosting is refused.
+    """
     try:
+        final = urlsplit(result.final_url)
         requested_host = normalize_dns_hostname(urlsplit(result.requested_url).hostname or "")
-        final_host = normalize_dns_hostname(urlsplit(result.final_url).hostname or "")
+        final_host = normalize_dns_hostname(final.hostname or "")
     except (AttributeError, TypeError, ValueError):
         return False
-    if not requested_host or not final_host:
+    if not requested_host or not final_host or final.scheme != "https":
         return False
-    return (
-        requested_host == final_host
-        or requested_host.removeprefix("www.") == final_host.removeprefix("www.")
+    return not _is_shared_hosting_host(final_host)
+
+
+def _bare(host: str) -> str:
+    host = (host or "").casefold().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def _matches_user_url(website_url: str, context: dict[str, Any]) -> bool:
+    """True when no URL was supplied, or the identity is on the URL's site."""
+    submitted = context.get("verification_homepage_url")
+    if not isinstance(submitted, str) or not submitted.strip():
+        return True
+    hosts = set()
+    for value in (submitted, getattr(context.get("fetch_result"), "final_url", None)):
+        try:
+            host = _bare(urlsplit(value).hostname or "") if isinstance(value, str) else ""
+        except ValueError:
+            host = ""
+        if host:
+            hosts.add(host)
+    try:
+        identity = _bare(urlsplit(website_url).hostname or "")
+    except ValueError:
+        return False
+    return any(
+        identity == host or identity.endswith("." + host) or host.endswith("." + identity)
+        for host in hosts
     )
 
 

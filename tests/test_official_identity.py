@@ -972,10 +972,31 @@ class UserSuppliedOfficialUrlFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decision.status, "resolved")
         self.assertEqual(decision.identity_key, "domain:v1:huggingface.co")
 
-    async def test_rejects_user_supplied_url_that_redirects_to_another_host(self):
+    async def test_follows_the_sites_own_redirect_to_its_home(self):
+        # zoom.us -> www.zoom.com: where the official URL lands is the identity.
         redirected = WorkerFetchResult(
             requested_url="https://app.example/",
-            final_url="https://other.example/",
+            final_url="https://www.other.example/",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=BARE_HOME.encode(),
+            redirects_followed=1,
+        )
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([]),
+            fetcher=FakeFetcher({"https://app.example/": redirected}),
+        )
+        result = await verifier({
+            "submitted_input": "App",
+            "verification_homepage_url": "https://app.example/",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result.website_url, "https://www.other.example/")
+
+    async def test_redirect_to_shared_hosting_is_refused(self):
+        redirected = WorkerFetchResult(
+            requested_url="https://app.example/",
+            final_url="https://customer.github.io/",
             status_code=200,
             headers={"content-type": "text/html"},
             body=BARE_HOME.encode(),
@@ -990,6 +1011,29 @@ class UserSuppliedOfficialUrlFallbackTests(unittest.IsolatedAsyncioTestCase):
             "verification_homepage_url": "https://app.example/",
         })
         self.assertIsNone(result)
+
+    async def test_name_for_another_product_is_ignored_in_favour_of_the_url(self):
+        zoom_home = BARE_HOME.replace("<head>", '<head><meta property="og:site_name" content="Zoom">', 1)
+        redirected = WorkerFetchResult(
+            requested_url="https://zoom.us/",
+            final_url="https://www.zoom.com/",
+            status_code=200,
+            headers={"content-type": "text/html"},
+            body=zoom_home.encode(),
+            redirects_followed=1,
+        )
+        # Search by the typed name finds Slack; the URL still decides.
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([SearchSource("https://slack.com/", "Slack")]),
+            fetcher=FakeFetcher({"https://zoom.us/": redirected, "https://slack.com/": html_response("https://slack.com/", BARE_HOME)}),
+        )
+        result = await verifier({
+            "submitted_input": "Slack",
+            "verification_homepage_url": "https://zoom.us/",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result.website_url, "https://www.zoom.com/")
+        self.assertEqual(result.canonical_name, "Zoom")
 
     async def test_rejects_shared_hosting_user_supplied_url(self):
         verifier = OfficialIdentityVerifier(

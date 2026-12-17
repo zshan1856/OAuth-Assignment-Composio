@@ -866,9 +866,10 @@ class ApplicationResolutionStage:
                     fetch_observation,
                 )
             ):
-                # The typed name picked an app on a different site than the
-                # official URL the user gave ("Slack" + zoom.us). The URL is the
-                # identity, so never publish a guide for the other app silently.
+                # Safety net: the URL is the identity, and the verifier already
+                # resolves it even when the typed name names another product.
+                # Only if the URL itself could not be confirmed would a name
+                # match on another site remain; never publish that app's guide.
                 application_id = None
                 resolution_method = None
                 identity_evidence = []
