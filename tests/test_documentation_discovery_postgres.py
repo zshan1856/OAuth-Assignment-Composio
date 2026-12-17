@@ -13,7 +13,7 @@ from psycopg.conninfo import make_conninfo
 
 from oauth_investigation_api.worker.documentation_discovery import DocumentationDiscoveryStage
 from oauth_investigation_api.worker.lease import WorkerLeaseRepository
-from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+from oauth_investigation_api.worker.safe_http import WorkerFetchError, WorkerFetchResult
 
 CI_WORKER_PASSWORD = "oauth-worker-discovery-ci-only"
 ROOT = "https://developers.stage2.test/docs"
@@ -68,6 +68,10 @@ class FakeFetcher:
     async def __call__(self, url, *, budget, allowed_redirect_hosts=None):
         self.urls.append(url)
         self.budgets.append(budget)
+        if url != ROOT and url not in PAGES:
+            # Like the real fetcher: a host with nothing to serve fails cleanly
+            # (the stage may probe sibling docs hosts such as docs.<domain>).
+            raise WorkerFetchError("dns_no_addresses")
         body = ROOT_HTML if url == ROOT else PAGES[url]
         return WorkerFetchResult(
             requested_url=url,
