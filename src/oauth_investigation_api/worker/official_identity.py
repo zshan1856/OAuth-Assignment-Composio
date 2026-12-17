@@ -127,6 +127,28 @@ def _compact(value: str) -> str:
     return re.sub(r"[^0-9a-z]+", "", unicodedata.normalize("NFKD", value).casefold())
 
 
+def strip_domain_suffix(name: str, host: str | None = None) -> str:
+    """Drop a domain ending from a brand name: "Calendly.com" -> "Calendly".
+
+    Many sites publish their domain as og:site_name. Only a name that is a
+    single dotted word ending in a short TLD-like part is changed, so "Cal.com"
+    stays when the host is cal.com (the domain is the brand there).
+    """
+    if not isinstance(name, str):
+        return name
+    match = re.fullmatch(r"(?:www\.)?([A-Za-z0-9][A-Za-z0-9-]*)\.([A-Za-z]{2,6})", name.strip())
+    if not match:
+        return name
+    label = match.group(1)
+    bare_host = (host or "").casefold().removeprefix("www.")
+    # A brand like Cal.com, whose label alone is too short to stand on its own.
+    if len(label) <= 3:
+        return name
+    if bare_host and bare_host.split(".")[0] != label.casefold():
+        return name
+    return label[0].upper() + label[1:] if label.islower() else label
+
+
 def display_application_name(submitted: Any, site_name: str | None, host: str) -> str:
     """Choose the name shown in the guide for a user-supplied official site.
 
@@ -142,7 +164,7 @@ def display_application_name(submitted: Any, site_name: str | None, host: str) -
                 typed = ""
         except (TypeError, ValueError):
             pass
-    site = clean_application_name(site_name or "")
+    site = strip_domain_suffix(clean_application_name(site_name or ""), host)
     label = host.split(".")[-2] if host.count(".") >= 1 else host
     if site and len(site) <= 40:
         if not typed:

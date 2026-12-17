@@ -29,6 +29,7 @@ from .application_resolution import (
 )
 from ..identity_resolution import resolve_official_domain
 from .lease import WorkerLease, WorkerLeaseRepository
+from .official_identity import strip_domain_suffix
 from .safe_http import PinnedPublicResolver, WorkerFetchError
 
 STAGE_NAME = "managed_oauth_lookup"
@@ -323,6 +324,9 @@ class ComposioManagedOAuthClient:
     async def lookup(self, canonical_name: str, canonical_domain: str) -> dict[str, Any]:
         if not self.api_key:
             raise ManagedOAuthLookupError("api_key_missing")
+        # Older app rows can hold the site's domain as their name
+        # ("Calendly.com"); Composio lists the brand ("Calendly").
+        canonical_name = strip_domain_suffix(canonical_name, canonical_domain)
         search_url = (
             f"{COMPOSIO_API_BASE}/toolkits?"
             + urlencode({"search": canonical_name, "limit": MAX_SEARCH_RESULTS})

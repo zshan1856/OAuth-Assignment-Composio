@@ -807,6 +807,25 @@ class ExampleScopeTests(unittest.TestCase):
         self.assertIs(_fill_example_scopes(draft, self._with_scope_claims(["user"])), draft)
 
 
+class AppNameAndNoiseTests(unittest.TestCase):
+    def test_domain_suffix_is_dropped_from_brand_names(self):
+        from oauth_investigation_api.worker.official_identity import (
+            display_application_name, strip_domain_suffix,
+        )
+        self.assertEqual(strip_domain_suffix("Calendly.com", "calendly.com"), "Calendly")
+        self.assertEqual(strip_domain_suffix("Cal.com", "cal.com"), "Cal.com")
+        self.assertEqual(strip_domain_suffix("github.com", "gitlab.com"), "github.com")
+        self.assertEqual(display_application_name("Calendly", "Calendly.com", "calendly.com"), "Calendly")
+        from oauth_investigation_api.worker.guide_composition import _display_name
+        self.assertEqual(_display_name("Calendly.com"), "Calendly")
+
+    def test_empty_agent_notes_are_not_limitations(self):
+        from oauth_investigation_api.worker.guide_composition import _EMPTY_NOTE
+        self.assertTrue(_EMPTY_NOTE.search("No outside sources or information were used."))
+        self.assertTrue(_EMPTY_NOTE.search("None"))
+        self.assertFalse(_EMPTY_NOTE.search("No official source documents the approval wait."))
+
+
 class StepDependencyTests(unittest.TestCase):
     def test_invented_self_duplicate_and_forward_dependencies_are_dropped(self):
         from oauth_investigation_api.worker.guide_composition import _sanitize_step_dependencies

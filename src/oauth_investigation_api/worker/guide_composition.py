@@ -26,6 +26,7 @@ from .guide_composition_models import (
     validate_guide_document,
 )
 from .lease import WorkerLease, WorkerLeaseRepository
+from .official_identity import strip_domain_suffix
 
 STAGE_NAME = "guide_composition"
 INPUT_CONTRACT = "guide_composition.input.v1"
@@ -267,6 +268,14 @@ MAX_GUIDE_LIMITATIONS = 6
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _NOT_A_CONFLICT = re.compile(r"not (?:treated as |considered )?(?:a )?conflict|no conflict|do(?:es)? not conflict")
 _WORD = re.compile(r"[a-z0-9]+")
+# Agent notes that state an absence and tell the developer nothing
+# ("No outside sources or information were used.").
+_EMPTY_NOTE = re.compile(
+    r"^\W*(?:no|none of the) (?:outside|external|additional|other|third[- ]party) "
+    r"(?:sources?|information|data)(?: or (?:sources?|information|data))? (?:were|was) used\W*$"
+    r"|^\W*(?:none|n/?a|no limitations?(?: found| identified)?)\W*$",
+    re.IGNORECASE,
+)
 _STOPWORDS = frozenset(
     "a an and are as be by for from in is it its of on or that the this to was were with not "
     "do does any some supplied excerpt excerpts provider".split()
@@ -301,7 +310,10 @@ def _merge_mandatory_limitations(
     no conflict are dropped, and the list is capped so the guide stays readable.
     """
     merged = dict(draft)
-    current = [item for item in merged.get("limitations", []) if isinstance(item, dict)]
+    current = [
+        item for item in merged.get("limitations", [])
+        if isinstance(item, dict) and not _EMPTY_NOTE.search(str(item.get("description", "")).strip())
+    ]
     covered = [
         _limitation_words(f"{item.get('description', '')} {item.get('recommended_next_action', '')}")
         for item in current
@@ -321,7 +333,7 @@ def _merge_mandatory_limitations(
             related = set(existing.get("related_claim_keys", [])) | set(item.get("related_claim_keys", []))
             current[exact[key]] = {**existing, **item, "related_claim_keys": sorted(related)}
             continue
-        if _NOT_A_CONFLICT.search(description.casefold()):
+        if _NOT_A_CONFLICT.search(description.casefold()) or _EMPTY_NOTE.search(description.strip()):
             continue
         if item["category"] == "approval_uncertainty" and (
             categories & {"approval_uncertainty", "provider_policy_uncertainty"}
@@ -906,7 +918,10 @@ def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) ->
 
 def _display_name(name: str) -> str:
     """Older app rows kept the name as typed ("netflix"); show it title-cased."""
-    return name.title() if isinstance(name, str) and name == name.lower() else name
+    if not isinstance(name, str):
+        return name
+    name = strip_domain_suffix(name)
+    return name.title() if name == name.lower() else name
 
 
 def _sanitize_step_dependencies(draft: dict[str, Any]) -> dict[str, Any]:
