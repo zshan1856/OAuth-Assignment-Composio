@@ -763,6 +763,50 @@ class DeveloperVoiceTests(unittest.TestCase):
         self.assertEqual(filled["setup_steps"][0]["portal_url"], "https://example.com/developers")
 
 
+class DeveloperVoiceSentenceTests(unittest.TestCase):
+    def test_counted_supplied_sources_and_sentence_start(self):
+        from oauth_investigation_api.worker.guide_composition import _developer_voice
+        self.assertEqual(
+            _developer_voice("One supplied source has a failed retrieval."),
+            "One official source has a failed retrieval.",
+        )
+        self.assertTrue(
+            _developer_voice("Use the token. The supplied excerpt is short.").startswith("Use the token. The ")
+        )
+
+
+class ExampleScopeTests(unittest.TestCase):
+    def _with_scope_claims(self, values):
+        snap = snapshot()
+        base = snap.claims[0]
+        claims = [
+            base.model_copy(update={
+                "id": uuid4(), "claim_key": f"scope.{index}",
+                "claim_text": f"Scope claim {index}.",
+                "metadata": {**base.metadata, "claim_type": "scope_permission", "claim_value": value},
+            })
+            for index, value in enumerate(values)
+        ]
+        return snap.model_copy(update={"claims": [*snap.claims, *claims]})
+
+    def test_empty_scope_lists_get_documented_examples(self):
+        from oauth_investigation_api.worker.guide_composition import _fill_example_scopes
+        snap = self._with_scope_claims(["chat:write, channels:read", "chat:write", "30 days", "openid"])
+        filled = _fill_example_scopes(
+            {"oauth_configuration": {"required_scopes": [], "optional_scopes": []}}, snap,
+        )
+        scopes = filled["oauth_configuration"]["optional_scopes"]
+        self.assertEqual([item["scope"] for item in scopes], ["chat:write", "channels:read", "openid"])
+        self.assertEqual(scopes[0]["evidence_claim_keys"], ["scope.0"])
+        self.assertIn("Example scope", scopes[0]["purpose"])
+        self.assertEqual(filled["oauth_configuration"]["required_scopes"], [])
+
+    def test_composer_scopes_are_kept(self):
+        from oauth_investigation_api.worker.guide_composition import _fill_example_scopes
+        draft = {"oauth_configuration": {"required_scopes": [{"scope": "repo"}], "optional_scopes": []}}
+        self.assertIs(_fill_example_scopes(draft, self._with_scope_claims(["user"])), draft)
+
+
 class StepDependencyTests(unittest.TestCase):
     def test_invented_self_duplicate_and_forward_dependencies_are_dropped(self):
         from oauth_investigation_api.worker.guide_composition import _sanitize_step_dependencies

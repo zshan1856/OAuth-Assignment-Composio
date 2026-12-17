@@ -829,9 +829,12 @@ _SUPPLIED_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bassuming the (?:supplied|stated) ", re.I), "For the "),
     (re.compile(r"\bno supplied (?:official )?(?:evidence|excerpts?|sources?|material|documentation|records?|data)\b", re.I), "no official documentation"),
     (re.compile(r"\b(?:the )?(?:supplied|stated) ((?:[\w,-]+ ){0,6}?)scenario\b", re.I), r"the assumed \1scenario"),
+    # "One supplied source", "two supplied excerpts": keep the count, drop the pipeline word.
+    (re.compile(r"\b(one|a|an|each|every|any|this|that|these|those|some|several|two|three|four|five|\d+) supplied (?:official )?(sources?|excerpts?|pages?|records?|documents?)\b", re.I), r"\1 official \2"),
     (re.compile(r"\b(?:the )?supplied (?:official )?(?:evidence|excerpts?|sources?|material|documentation|records?|data)\b", re.I), "the available official documentation"),
     (re.compile(r"\bsupplied\b ", re.I), ""),
 )
+_SENTENCE_START = re.compile(r"(^|[.!?:]\s+)(the available official documentation|the assumed|no official documentation)\b")
 
 
 def _developer_voice(value: Any) -> Any:
@@ -840,8 +843,11 @@ def _developer_voice(value: Any) -> Any:
         text = value
         for pattern, replacement in _SUPPLIED_PHRASES:
             text = pattern.sub(replacement, text)
-        if text != value and text[:1].islower() and value[:1].isupper():
-            text = text[:1].upper() + text[1:]
+        if text != value:
+            # A rewritten phrase that now opens a sentence gets a capital letter.
+            text = _SENTENCE_START.sub(lambda m: m.group(1) + m.group(2)[:1].upper() + m.group(2)[1:], text)
+            if text[:1].islower() and value[:1].isupper():
+                text = text[:1].upper() + text[1:]
         return text
     if isinstance(value, list):
         return [_developer_voice(item) for item in value]
@@ -932,6 +938,70 @@ def _sanitize_step_dependencies(draft: dict[str, Any]) -> dict[str, Any]:
             step = {**step, "depends_on": kept}
         cleaned.append(step)
     return {**draft, "setup_steps": cleaned}
+
+
+_SCOPE_TOKEN = re.compile(r"^[A-Za-z][A-Za-z0-9_.:/\-]{1,99}$")
+MAX_EXAMPLE_SCOPES = 8
+
+
+def _scope_tokens(value: str) -> list[str]:
+    """Scope strings in a claim value: comma/semicolon lists, or a space-separated
+    list whose every word looks like a scope ("chat:write channels:read"), never
+    the words of a sentence or a duration ("30 days")."""
+    tokens: list[str] = []
+    for piece in re.split(r"[,;\n]+", value):
+        words = [word.strip("`'\"()[]") for word in piece.split()]
+        if len(words) > 1 and not all(re.search(r"[:./_]", word) for word in words):
+            continue
+        tokens.extend(
+            word for word in words
+            if _SCOPE_TOKEN.match(word) and not word.endswith((":", ".", "/"))
+        )
+    return tokens
+
+
+def _fill_example_scopes(draft: dict[str, Any], snapshot: GuideCompositionInput) -> dict[str, Any]:
+    """List documented scopes as examples when the composer left both scope lists empty.
+
+    Without a use-case description the composer cannot say which scopes are
+    required, so it often returns none (Slack, Zoom) although the evidence names
+    real scope values. Showing them as optional examples, each linked to its
+    claim, tells the developer what the scope strings look like without claiming
+    they are needed.
+    """
+    oauth = draft.get("oauth_configuration")
+    if not isinstance(oauth, dict) or oauth.get("required_scopes") or oauth.get("optional_scopes"):
+        return draft
+    examples: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for claim in snapshot.claims:
+        if claim.metadata.get("claim_type") != "scope_permission":
+            continue
+        value = claim.metadata.get("claim_value")
+        if not isinstance(value, str):
+            continue
+        summary = claim.metadata.get("summary")
+        description = summary if isinstance(summary, str) and summary.strip() else claim.claim_text
+        for token in _scope_tokens(value):
+            if token in seen:
+                continue
+            seen.add(token)
+            examples.append({
+                "scope": token,
+                "display_name": token,
+                "description": str(description)[:500],
+                "purpose": "Example scope named in the provider's documentation; request only the scopes your use case needs.",
+                "approval_sensitive": None,
+                "user_consent_required": None,
+                "evidence_claim_keys": [claim.claim_key or str(claim.id)],
+            })
+            if len(examples) >= MAX_EXAMPLE_SCOPES:
+                break
+        if len(examples) >= MAX_EXAMPLE_SCOPES:
+            break
+    if not examples:
+        return draft
+    return {**draft, "oauth_configuration": {**oauth, "optional_scopes": examples}}
 
 
 _CLARIFY_SCENARIO = re.compile(r"clarif|unspecified scenario|scenario (?:is )?(?:unspecified|unknown|undefined)", re.IGNORECASE)
@@ -1083,6 +1153,7 @@ async def compose_guide(
         draft = _fill_effort_from_steps(draft)
         draft = _sanitize_step_dependencies(draft)
         draft = _fill_portal_urls(draft, snapshot)
+        draft = _fill_example_scopes(draft, snapshot)
         draft = _merge_mandatory_limitations(draft, snapshot)
         draft = _developer_voice(draft)
         guide = assemble_guide_document(draft, backend_fields)

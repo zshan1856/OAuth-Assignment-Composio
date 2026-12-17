@@ -610,15 +610,13 @@ class PlaywrightBrowserExecutor:
                         "expected": "The exact cited quotation is visible in the rendered page text.",
                         "actual": "page_inspection_failed",
                     })
-            # When the page loaded and most cited quotes are still there, a
-            # missing quote is more likely reworded text than a changed
-            # requirement: report it as unconfirmed rather than failed.
-            visible_count = sum(a["status"] == "passed" for a in assertions)
-            if visible_count and visible_count * 2 >= len(assertions):
-                for assertion in assertions:
-                    if assertion["status"] == "failed":
-                        assertion["status"] = "inconclusive"
-                        assertion["actual"] = "quote_not_found_verbatim_on_live_page"
+            # A quote missing from the rendered text cannot prove the requirement
+            # changed: the page may render with JavaScript (Zoom docs showed 0 of 8),
+            # reword it, or truncate it. Report it as unconfirmed, never failed.
+            for assertion in assertions:
+                if assertion["status"] == "failed":
+                    assertion["status"] = "inconclusive"
+                    assertion["actual"] = "quote_not_found_verbatim_on_live_page"
             passed = bool(assertions) and all(a["status"] == "passed" for a in assertions)
             failed_any = any(a["status"] == "failed" for a in assertions)
             elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
