@@ -61,9 +61,9 @@ PAYLOAD_KEYS = {
     "investigation.created": (),
     "investigation.started": ("execution_mode",),
     "investigation.needs_review": (),
-    "investigation.completed": (),
-    "investigation.partial": (),
-    "investigation.failed": (),
+    "investigation.completed": ("usage",),
+    "investigation.partial": ("usage",),
+    "investigation.failed": ("usage",),
     "investigation.cancelled": (),
     "stage.started": ("stage_name", "attempt_number", "execution_reason"),
     "stage.completed": ("stage_name", "attempt_number", "stage_status", "duration_ms"),
@@ -208,6 +208,57 @@ def _bounded_int(value: Any, minimum: int, maximum: int) -> bool:
     return type(value) is int and minimum <= value <= maximum
 
 
+_USAGE_COUNTS = (
+    "calls", "input_tokens", "cached_input_tokens", "output_tokens",
+    "total_tokens", "web_search_calls",
+)
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
+
+def _project_usage_counts(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    counts: dict[str, Any] = {}
+    for key in _USAGE_COUNTS:
+        item = value.get(key)
+        if not _bounded_int(item, 0, 10**10):
+            return None
+        counts[key] = item
+    cost = value.get("estimated_cost_usd")
+    if type(cost) not in (int, float) or not 0 <= cost <= 10_000:
+        return None
+    counts["estimated_cost_usd"] = round(float(cost), 6)
+    return counts
+
+
+def _project_usage(value: Any) -> dict[str, Any] | None:
+    """Token counts and estimated cost for a run; anything malformed is dropped."""
+    totals = _project_usage_counts(value)
+    if totals is None:
+        return None
+    stages = value.get("by_stage")
+    by_stage: dict[str, Any] = {}
+    if isinstance(stages, dict):
+        for name, counts in stages.items():
+            projected = _project_usage_counts(counts)
+            if isinstance(name, str) and name in STAGE_NAMES and projected is not None:
+                by_stage[name] = projected
+    def models(key: str) -> list[str]:
+        items = value.get(key)
+        return sorted({
+            item for item in items if isinstance(item, str) and _MODEL_NAME.fullmatch(item)
+        })[:10] if isinstance(items, list) else []
+    as_of = value.get("prices_as_of")
+    return {
+        **totals,
+        "cost_is_estimate": True,
+        "prices_as_of": as_of if isinstance(as_of, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of) else None,
+        "models": models("models"),
+        "unpriced_models": models("unpriced_models"),
+        "by_stage": by_stage,
+    }
+
+
 def _project_payload(event_type: str, stored: Any) -> dict[str, Any]:
     if not isinstance(stored, dict):
         raise EventProjectionError
@@ -246,6 +297,10 @@ def _project_payload(event_type: str, stored: Any) -> dict[str, Any]:
         elif key == "delay_seconds":
             if _bounded_int(value, 0, 86_400):
                 result[key] = value
+        elif key == "usage":
+            usage = _project_usage(value)
+            if usage is not None:
+                result[key] = usage
 
     if event_type == "execution.retry_scheduled":
         if not (

@@ -34,6 +34,7 @@ from .safe_http import (
     WorkerFetchError,
     fetch_https_url,
 )
+from oauth_investigation_api.worker.usage import record_openai_response
 
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 DEFAULT_SEARCH_MODEL = "gpt-6-luna"
@@ -629,6 +630,7 @@ class OpenAIResponsesWebSearch:
                 raise OpenAIWebSearchError(
                     "OpenAI Responses API returned an invalid JSON response."
                 ) from exc
+            record_openai_response(decoded)
             if not isinstance(decoded, dict) or not isinstance(decoded.get("output"), list):
                 raise OpenAIWebSearchError(
                     "OpenAI Responses API response did not match the expected Responses shape."

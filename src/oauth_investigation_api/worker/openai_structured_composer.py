@@ -13,6 +13,7 @@ from copy import deepcopy
 from typing import Any, Awaitable, Callable
 
 import aiohttp
+from oauth_investigation_api.worker.usage import record_openai_response
 
 
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -330,6 +331,7 @@ class OpenAIStructuredComposer:
         except Exception:
             raise OpenAIStructuredGenerationError("provider_transport_error") from None
 
+        record_openai_response(body)
         if status < 200 or status >= 300:
             if status == 429:
                 code = "provider_rate_limited"

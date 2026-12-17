@@ -20,6 +20,7 @@ import aiohttp
 from .application_resolution import _append_event, _timestamp
 from .lease import WorkerLease, WorkerLeaseRepository
 from .safe_http import PinnedPublicResolver, WorkerFetchError
+from oauth_investigation_api.worker.usage import record_openai_response
 
 STAGE_NAME = "evidence_extraction"
 INPUT_CONTRACT = "evidence_extraction.input.v1"
@@ -292,6 +293,7 @@ class OpenAIEvidenceExtractor:
         else:
             response = await self._fetch(body)
         decoded = _json_object(response)
+        record_openai_response(decoded)
         if decoded.get("status") != "completed":
             if decoded.get("status") == "incomplete":
                 raise EvidenceExtractionError("openai_response_incomplete")

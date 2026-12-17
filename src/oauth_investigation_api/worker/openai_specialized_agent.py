@@ -14,6 +14,7 @@ from .openai_structured_composer import (
     OpenAIStructuredGenerationError,
     _aiohttp_request,
 )
+from oauth_investigation_api.worker.usage import record_openai_response
 
 def _agent_schema(agent_name: str) -> dict[str, Any]:
     string_array = {"type": "array", "items": {"type": "string"}}
@@ -236,6 +237,7 @@ class OpenAISpecializedAgentClient:
                 else "specialized_agent_request_rejected"
             )
             raise OpenAIStructuredGenerationError(code)
+        record_openai_response(body)
         if body.get("status") == "incomplete":
             raise OpenAIStructuredGenerationError("specialized_agent_output_incomplete")
         if body.get("status") != "completed":

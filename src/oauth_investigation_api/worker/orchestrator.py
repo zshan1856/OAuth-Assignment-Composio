@@ -27,6 +27,7 @@ from .guide_composition_stage import GuideCompositionStage
 from .guide_validation_stage import GuideValidationStage
 from .guide_publication_stage import GuidePublicationStage
 from .lease import WorkerLease
+from oauth_investigation_api.worker.usage import current_ledger, set_stage, start_ledger
 
 
 STAGE_ORDER = (
@@ -253,8 +254,10 @@ class InvestigationOrchestrator:
         self.assert_ready()
 
         completed: list[str] = []
+        start_ledger()
         for stage_name in STAGE_ORDER:
             halted: InvestigationExecutionResult | None = None
+            set_stage(stage_name)
             try:
                 result = await self._handlers[stage_name](lease)
                 status = getattr(result, "status", None)
@@ -386,6 +389,9 @@ class InvestigationOrchestrator:
             if result.halted_stage:
                 payload["stage_name"] = result.halted_stage
                 payload["reason_code"] = self._safe_reason_code(result.stage_result)
+            ledger = current_ledger()
+            if ledger is not None and ledger.by_stage:
+                payload["usage"] = ledger.summary()
 
             event = {
                 "event_id": str(uuid4()),
