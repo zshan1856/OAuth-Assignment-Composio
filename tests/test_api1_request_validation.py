@@ -58,10 +58,24 @@ class Api1RequestModelTests(unittest.TestCase):
             InvestigationCreateRequest.model_validate(self.payload(application_name=123))
 
     def test_rejects_invalid_homepage_urls(self):
-        invalid = ("http://example.com", "ftp://example.com", "file:///etc/passwd", "javascript:alert(1)", "data:text/plain,x", "gopher://example.com", "https://user:pass@example.com", "https://127.0.0.1", "https://[::1]", "https://example.com:8443", "https://example.com:", "https://exa mple.com", "https://example.com\\\\path", "https://example.com/%ZZ", "https://example..com", "https://127.1")
+        invalid = ("ftp://example.com", "file:///etc/passwd", "javascript:alert(1)", "data:text/plain,x", "gopher://example.com", "https://user:pass@example.com", "https://127.0.0.1", "https://[::1]", "https://example.com:8443", "https://example.com:", "https://exa mple.com", "https://example.com\\\\path", "https://example.com/%ZZ", "https://example..com", "https://127.1")
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValidationError):
                 InvestigationCreateRequest.model_validate(self.payload(official_website_url=value))
+
+    def test_bare_domains_and_http_are_accepted_as_https(self):
+        for typed, normalized in (
+            ("cal.com", "https://cal.com/"),
+            ("www.cal.com/", "https://www.cal.com/"),
+            ("  cal.com/docs ", "https://cal.com/docs"),
+            ("http://example.com", "https://example.com/"),
+        ):
+            with self.subTest(typed=typed):
+                parsed = InvestigationCreateRequest.model_validate(self.payload(official_website_url=typed))
+                self.assertEqual(parsed.official_website_url_classification.normalized_url, normalized)
+        for typed in ("localhost:8080", "127.0.0.1", "cal", "/cal.com"):
+            with self.subTest(typed=typed), self.assertRaises(ValidationError):
+                InvestigationCreateRequest.model_validate(self.payload(official_website_url=typed))
 
 class Api1InputClassificationTests(unittest.TestCase):
     def test_https_homepage_normalization_remains_syntax_only(self):

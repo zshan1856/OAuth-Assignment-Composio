@@ -30,6 +30,26 @@ class InvestigationCreateRequest(BaseModel):
         # Preserve the exact submitted value for traceability.
         return value
 
+    @field_validator("official_website_url", mode="before")
+    @classmethod
+    def official_website_url_add_https(cls, value: object) -> object:
+        """Accept what people type: "cal.com", "www.cal.com/", "http://cal.com".
+
+        A bare domain gets https:// and http:// is upgraded; the result must
+        still pass the strict HTTPS URL check below.
+        """
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        lowered = text.casefold()
+        if lowered.startswith("http://"):
+            return "https://" + text[len("http://"):]
+        host = text.split("/", 1)[0]
+        if text and ":" not in host and "." in host.strip(".") and not text.startswith("/"):
+            # No scheme at all (a scheme like javascript: or data: is left to fail).
+            return "https://" + text
+        return value  # already has a scheme: keep exactly what was sent
+
     @field_validator("official_website_url")
     @classmethod
     def official_website_url_must_be_valid_https(cls, value: str) -> str:
