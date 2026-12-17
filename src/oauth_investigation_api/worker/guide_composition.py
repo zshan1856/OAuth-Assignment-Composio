@@ -868,6 +868,19 @@ def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) ->
             ):
                 claim_urls.setdefault(claim.claim_key, ref.source_url)
                 break
+    fallback_url = next(
+        (
+            url
+            for url in [snapshot.application.developer_url]
+            + [
+                source.canonical_url or source.source_url
+                for source in snapshot.sources
+                if source.source_authority == "official" and source.retrieval_status == "retrieved"
+            ]
+            if isinstance(url, str) and url.startswith("https://") and "/.well-known/" not in url
+        ),
+        None,
+    )
     filled = []
     for step in steps:
         if isinstance(step, dict) and "/.well-known/" in str(step.get("portal_url") or ""):
@@ -877,10 +890,43 @@ def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) ->
                 (claim_urls[key] for key in step.get("evidence_claim_keys", []) if key in claim_urls),
                 None,
             )
+            if not url:
+                url = fallback_url
             if url:
                 step = {**step, "portal_url": url}
         filled.append(step)
     return {**draft, "setup_steps": filled}
+
+
+def _sanitize_step_dependencies(draft: dict[str, Any]) -> dict[str, Any]:
+    """Keep only dependencies on earlier, existing steps (no self, duplicates or cycles).
+
+    The composer sometimes invents a prerequisite key (Salesforce: "callback_ready")
+    that is not a step. Dropping it keeps the order intact; a dependency can only
+    point backwards, so the graph is always acyclic.
+    """
+    steps = draft.get("setup_steps")
+    if not isinstance(steps, list):
+        return draft
+    order: dict[str, int] = {}
+    for index, step in enumerate(steps):
+        if isinstance(step, dict) and isinstance(step.get("step_key"), str):
+            order.setdefault(step["step_key"], index)
+    cleaned = []
+    for index, step in enumerate(steps):
+        if isinstance(step, dict) and isinstance(step.get("depends_on"), list):
+            kept: list[str] = []
+            for dependency in step["depends_on"]:
+                if (
+                    isinstance(dependency, str)
+                    and dependency in order
+                    and order[dependency] < index
+                    and dependency not in kept
+                ):
+                    kept.append(dependency)
+            step = {**step, "depends_on": kept}
+        cleaned.append(step)
+    return {**draft, "setup_steps": cleaned}
 
 
 _CLARIFY_SCENARIO = re.compile(r"clarif|unspecified scenario|scenario (?:is )?(?:unspecified|unknown|undefined)", re.IGNORECASE)
@@ -1030,6 +1076,7 @@ async def compose_guide(
     backend_fields = _backend_fields(snapshot, generated_at or _utc_now())
     try:
         draft = _fill_effort_from_steps(draft)
+        draft = _sanitize_step_dependencies(draft)
         draft = _fill_portal_urls(draft, snapshot)
         draft = _merge_mandatory_limitations(draft, snapshot)
         draft = _developer_voice(draft)

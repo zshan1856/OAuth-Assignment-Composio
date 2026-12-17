@@ -735,7 +735,8 @@ class PortalUrlFallbackTests(unittest.TestCase):
         steps = filled["setup_steps"]
         self.assertEqual(steps[0]["portal_url"], "https://example.com/oauth")
         self.assertEqual(steps[1]["portal_url"], "https://example.com/console")
-        self.assertIsNone(steps[2]["portal_url"])
+        # No official page for its evidence: falls back to the developer docs page.
+        self.assertEqual(steps[2]["portal_url"], "https://example.com/developers")
 
 
 class DeveloperVoiceTests(unittest.TestCase):
@@ -759,4 +760,18 @@ class DeveloperVoiceTests(unittest.TestCase):
         filled = _fill_portal_urls({"setup_steps": [
             {"title": "Register", "evidence_claim_keys": [], "portal_url": "https://example.com/.well-known/openid-configuration"},
         ]}, snapshot())
-        self.assertIsNone(filled["setup_steps"][0]["portal_url"])
+        self.assertEqual(filled["setup_steps"][0]["portal_url"], "https://example.com/developers")
+
+
+class StepDependencyTests(unittest.TestCase):
+    def test_invented_self_duplicate_and_forward_dependencies_are_dropped(self):
+        from oauth_investigation_api.worker.guide_composition import _sanitize_step_dependencies
+        cleaned = _sanitize_step_dependencies({"setup_steps": [
+            {"step_key": "a", "depends_on": ["a", "c"]},
+            {"step_key": "b", "depends_on": ["a", "a"]},
+            {"step_key": "c", "depends_on": ["b", "callback_ready", "a"]},
+        ]})
+        self.assertEqual(
+            [step["depends_on"] for step in cleaned["setup_steps"]],
+            [[], ["a"], ["b", "a"]],
+        )
