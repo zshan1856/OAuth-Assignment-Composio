@@ -47,7 +47,7 @@ class Api1RouteIntegrationTests(unittest.TestCase):
     def test_missing_or_invalid_homepage_is_rejected_before_repository(self):
         with patch("oauth_investigation_api.api1_router.Api1Repository") as repository:
             missing = self.client.post("/api/v1/investigations", headers={"Idempotency-Key":"request-002"}, json={"application_name":"Example"})
-            invalid = self.client.post("/api/v1/investigations", headers={"Idempotency-Key":"request-003"}, json=self.request_body(official_website_url="http://example.com"))
+            invalid = self.client.post("/api/v1/investigations", headers={"Idempotency-Key":"request-003"}, json=self.request_body(official_website_url="ftp://example.com"))
         self.assertEqual(missing.status_code, 422)
         self.assertEqual(invalid.status_code, 422)
         repository.assert_not_called()
