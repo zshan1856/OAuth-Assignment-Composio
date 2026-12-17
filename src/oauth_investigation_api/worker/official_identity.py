@@ -115,7 +115,11 @@ def clean_application_name(value: Any) -> str:
     text = _INVISIBLE.sub("", text)
     text = re.sub(r"<[^>]*>", " ", text)
     text = re.sub(r"\s+", " ", text).strip(_EDGE_PUNCTUATION)
-    return text[:MAX_DISPLAY_NAME_CHARS].strip()
+    text = text[:MAX_DISPLAY_NAME_CHARS].strip()
+    # Edge stripping must not cut a closing bracket: "X (formerly Twitter)".
+    if text.count("(") > text.count(")"):
+        text += ")"
+    return text
 
 
 def _compact(value: str) -> str:
@@ -707,28 +711,39 @@ class OfficialIdentityVerifier:
         if not isinstance(budget, SourceFetchBudget):
             budget = SourceFetchBudget()
         initial_fetch = context.get("fetch_result")
+        fetched = None
+        blocked_reason: str | None = None
         try:
             fetched = initial_fetch if (
                 initial_fetch is not None
                 and _same_origin(getattr(initial_fetch, "requested_url", ""), candidate_url)
             ) else await self.fetcher(candidate_url, budget=budget)
         except (WorkerFetchError, ValueError, OSError, TimeoutError):
-            publish("user_supplied_url_fetch_error")
-            return None
-        if not _is_html_success(fetched):
-            publish("user_supplied_url_not_html_success")
-            return None
-        if not _user_url_redirect_is_safe(fetched):
-            publish("user_supplied_url_redirected_off_host")
-            return None
-        try:
-            final = classify_application_input(fetched.final_url)
-            if final.kind != "url" or not final.normalized_url:
-                raise ValueError("final URL is not HTTPS")
-            final_host = normalize_dns_hostname(urlsplit(final.normalized_url).hostname or "")
-        except (TypeError, ValueError):
-            publish("user_supplied_url_invalid")
-            return None
+            blocked_reason = "user_supplied_url_fetch_error"
+        if blocked_reason is None and not _is_html_success(fetched):
+            blocked_reason = "user_supplied_url_not_html_success"
+        if blocked_reason is not None:
+            # Many real sites (attio.com) refuse automated fetches. The user's
+            # URL is still accepted when web search independently returns
+            # pages on that same domain; otherwise a human confirms it.
+            candidate_host = normalize_dns_hostname(urlsplit(candidate_url).hostname or "")
+            if not _search_confirms_host(context.get("search_sources"), candidate_host):
+                publish(blocked_reason)
+                return None
+            fetched = None
+            final_host = candidate_host
+        else:
+            if not _user_url_redirect_is_safe(fetched):
+                publish("user_supplied_url_redirected_off_host")
+                return None
+            try:
+                final = classify_application_input(fetched.final_url)
+                if final.kind != "url" or not final.normalized_url:
+                    raise ValueError("final URL is not HTTPS")
+                final_host = normalize_dns_hostname(urlsplit(final.normalized_url).hostname or "")
+            except (TypeError, ValueError):
+                publish("user_supplied_url_invalid")
+                return None
         # Directory hosts (github.com, linkedin.com, x.com, ...) are excluded
         # from search discovery, but when the user names one as the official
         # site it is a real provider. Only tenant-controlled shared hosting
@@ -737,17 +752,17 @@ class OfficialIdentityVerifier:
             publish("user_supplied_url_shared_or_directory_host")
             return None
 
-        page = _parse_html(fetched.body)
+        page = _parse_html(fetched.body) if fetched is not None else None
         canonical_name = display_application_name(
             submitted_input, page.site_name if page else None, final_host
         )
         website_url = f"https://{final_host}/"
         retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        body_hash = sha256(fetched.body).hexdigest()
+        body_hash = sha256(fetched.body if fetched is not None else website_url.encode()).hexdigest()
         developer_url, developer_title = _best_same_domain_documentation_url(
             context.get("search_sources"), final_host
         )
-        if developer_url is None and page is not None:
+        if developer_url is None and page is not None and fetched is not None:
             developer_url, developer_title = _best_homepage_documentation_link(
                 fetched.final_url, page, final_host
             )
@@ -756,7 +771,7 @@ class OfficialIdentityVerifier:
         evidence = {
             "evidence_id": f"user-supplied-official-website-{body_hash[:12]}",
             "evidence_type": "official_website",
-            "source_url": fetched.final_url,
+            "source_url": fetched.final_url if fetched is not None else website_url,
             "source_title": (page.title if page and page.title else canonical_name)[:300],
             "source_authority": "official",
             "verification_status": "verified",
@@ -764,11 +779,16 @@ class OfficialIdentityVerifier:
             "observed_value": final_host,
             "relationship": "official_product_domain",
             "retrieved_at": retrieved_at,
-            "content_hash": body_hash,
+            "content_hash": body_hash if fetched is not None else None,
             "notes": (
                 "Accepted under the user-supplied official URL policy: the user named this "
                 "website as the application's official site and it loaded over HTTPS on the "
                 "same host. Ownership was not independently cross-verified."
+                if fetched is not None else
+                "Accepted under the user-supplied official URL policy: the user named this "
+                "website as the application's official site. The homepage refused automated "
+                "fetching, but web search independently returned pages on the same domain. "
+                "Ownership was not independently cross-verified."
             ),
         }
         docs_evidence = {
@@ -1155,6 +1175,24 @@ def _docs_priority(url: str, title: str) -> int | None:
         if pattern.search(text):
             return rank
     return None
+
+
+def _search_confirms_host(sources: Any, host: str) -> bool:
+    """True when web search returned at least one HTTPS page on this domain."""
+    if not host or _is_shared_hosting_host(host) or not isinstance(sources, (list, tuple)):
+        return False
+    bare = host[4:] if host.startswith("www.") else host
+    for source in sources:
+        if not isinstance(source, SearchSource):
+            continue
+        try:
+            parsed = urlsplit(source.url)
+            source_host = normalize_dns_hostname(parsed.hostname or "")
+        except (TypeError, ValueError):
+            continue
+        if parsed.scheme == "https" and source_host and _same_domain_or_subdomain(source_host, bare):
+            return True
+    return False
 
 
 def _best_same_domain_documentation_url(

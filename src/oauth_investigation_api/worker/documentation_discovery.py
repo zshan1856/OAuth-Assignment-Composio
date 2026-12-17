@@ -37,7 +37,10 @@ MAX_SOURCE_PAGES = 8
 MAX_RESEARCH_PAGES = 8  # extra pages found by targeted official-docs searches
 MAX_GAP_PAGES = 4  # extra pages fetched for the agent's research questions
 MAX_GAP_QUESTIONS = 2
-MAX_TOTAL_SOURCES = MAX_SOURCE_PAGES + MAX_RESEARCH_PAGES + MAX_GAP_PAGES + 2
+MAX_TOTAL_SOURCES = MAX_SOURCE_PAGES + MAX_RESEARCH_PAGES + MAX_GAP_PAGES + 2 + 1 + 4
+THIN_PAGE_CHARS = 600  # visible text below this is treated as an empty shell page
+DOCS_SUBDOMAIN_PREFIXES = ("docs", "developer", "developers")
+MAX_SUBDOMAIN_LINKS = 4
 MAX_EXCERPT_CHARS = 12000
 MAX_AGENT_EXCERPT_CHARS = 2500
 RESEARCH_FETCH_BUDGET_SECONDS = 150.0
@@ -671,6 +674,7 @@ class DocumentationDiscoveryStage:
                 sources.append(self._failed_root(developer_url, "inaccessible"))
 
         research_notes: list[str] = []
+        await self._probe_docs_subdomains(snapshot, sources, budget, trusted_host, research_notes)
         if self.searcher is not None:
             await self._research(
                 snapshot, sources, budget, trusted_host,
@@ -854,6 +858,60 @@ class DocumentationDiscoveryStage:
             fetched += 1
         if fetched:
             notes.append(f"{fetched} page(s) added by {discovery_method.replace('_', ' ')}.")
+
+    async def _probe_docs_subdomains(
+        self,
+        snapshot: dict[str, Any],
+        sources: list[_RetrievedSource],
+        budget: SourceFetchBudget,
+        trusted_host: str,
+        notes: list[str],
+    ) -> None:
+        """Try docs./developer./developers. when the starting page has almost no text.
+
+        Some developer landing pages render only with JavaScript (developer.x.com),
+        while the real reference lives on a sibling host (docs.x.com).
+        """
+        substantial = sum(
+            1 for item in sources
+            if item.retrieval_status == "retrieved" and len(item.excerpt or "") >= THIN_PAGE_CHARS
+        )
+        if substantial >= 2:
+            return
+        domain = (snapshot.get("canonical_domain") or trusted_host or "").lower().rstrip(".")
+        bare = domain[4:] if domain.startswith("www.") else domain
+        if not bare:
+            return
+        known = {url for item in sources for url in (item.url, item.canonical_url, item.final_url) if url}
+        for prefix in DOCS_SUBDOMAIN_PREFIXES:
+            host = f"{prefix}.{bare}"
+            url = f"https://{host}/"
+            if host == trusted_host or url in known:
+                continue
+            if len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
+                return
+            root = await self._retrieve(
+                url, category_hint=None, relevance="high",
+                discovery_method="official_docs_subdomain", budget=budget,
+                trusted_host=host,
+            )
+            if root.retrieval_status != "retrieved" or len(root.excerpt or "") < THIN_PAGE_CHARS:
+                continue
+            sources.append(root)
+            added = 1
+            if root.page is not None:
+                for link in _discover_links(root.page, root.final_url or root.url, host)[:MAX_SUBDOMAIN_LINKS]:
+                    if link.url in known or len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
+                        continue
+                    known.add(link.url)
+                    sources.append(await self._retrieve(
+                        link.url, category_hint=link.category, relevance=link.relevance,
+                        discovery_method="official_docs_subdomain", budget=budget,
+                        trusted_host=host, fallback_title=link.label,
+                    ))
+                    added += 1
+            notes.append(f"{added} page(s) added from {host}.")
+            return
 
     async def _fetch_discovery_metadata(
         self,

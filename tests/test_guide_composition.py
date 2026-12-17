@@ -775,3 +775,11 @@ class StepDependencyTests(unittest.TestCase):
             [step["depends_on"] for step in cleaned["setup_steps"]],
             [[], ["a"], ["b", "a"]],
         )
+
+
+class DisplayNameTests(unittest.TestCase):
+    def test_lowercase_legacy_names_are_title_cased(self):
+        from oauth_investigation_api.worker.guide_composition import _display_name
+        self.assertEqual(_display_name("netflix"), "Netflix")
+        self.assertEqual(_display_name("HubSpot"), "HubSpot")
+        self.assertEqual(_display_name("X (formerly Twitter)"), "X (formerly Twitter)")

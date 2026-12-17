@@ -572,8 +572,8 @@ def _backend_fields(snapshot: GuideCompositionInput, generated_at: datetime) -> 
         "application": {
             "id": str(app.application_id),
             "slug": _slug(app.canonical_name),
-            "name": app.canonical_name,
-            "provider_name": app.canonical_name,
+            "name": _display_name(app.canonical_name),
+            "provider_name": _display_name(app.canonical_name),
             "canonical_domain": app.canonical_domain,
             "website_url": app.website_url,
             "developer_portal_url": app.developer_url,
@@ -896,6 +896,11 @@ def _fill_portal_urls(draft: dict[str, Any], snapshot: GuideCompositionInput) ->
                 step = {**step, "portal_url": url}
         filled.append(step)
     return {**draft, "setup_steps": filled}
+
+
+def _display_name(name: str) -> str:
+    """Older app rows kept the name as typed ("netflix"); show it title-cased."""
+    return name.title() if isinstance(name, str) and name == name.lower() else name
 
 
 def _sanitize_step_dependencies(draft: dict[str, Any]) -> dict[str, Any]:

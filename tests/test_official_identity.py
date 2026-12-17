@@ -12,7 +12,7 @@ from oauth_investigation_api.worker.official_identity import (
     _extract_search_sources,
     _parse_html,
 )
-from oauth_investigation_api.worker.safe_http import WorkerFetchResult
+from oauth_investigation_api.worker.safe_http import WorkerFetchError, WorkerFetchResult
 
 
 def html_response(url: str, body: str) -> WorkerFetchResult:
@@ -37,6 +37,13 @@ class FakeSearcher:
         self.queries.append(application_name)
         self.intents.append(search_intent)
         return self.sources
+
+
+class BlockedFetcher:
+    """A site that refuses automated fetches (bot protection)."""
+
+    async def __call__(self, url, *, budget):
+        raise WorkerFetchError("http_status_blocked")
 
 
 class FakeFetcher:
@@ -846,7 +853,7 @@ class OfficialIdentityVerifierTests(unittest.IsolatedAsyncioTestCase):
         captured = {}
         verifier = OfficialIdentityVerifier(
             searcher=FailingSearcher(),
-            fetcher=FakeFetcher({}),
+            fetcher=BlockedFetcher(),
         )
         result = await verifier({
             "submitted_input": "Verified App",
@@ -1015,6 +1022,43 @@ class UserSuppliedOfficialUrlFallbackTests(unittest.IsolatedAsyncioTestCase):
             "verification_homepage_url": "https://app.example/",
         })
         self.assertIsNone(result)
+
+    async def test_blocked_homepage_is_accepted_when_search_confirms_the_domain(self):
+        # attio.com refuses automated fetches; search still returns its own pages.
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([
+                SearchSource("https://docs.attio.com/rest-api/how-to/authentication", "Authentication - Attio Docs"),
+            ]),
+            fetcher=BlockedFetcher(),
+        )
+        captured = {}
+        result = await verifier({
+            "submitted_input": "Attio",
+            "verification_homepage_url": "https://attio.com/",
+            "diagnostics_callback": captured.update,
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result.website_url, "https://attio.com/")
+        self.assertEqual(result.canonical_name, "Attio")
+        self.assertEqual(result.developer_url, "https://docs.attio.com/rest-api/how-to/authentication")
+        self.assertIn("refused automated fetching", result.evidence[0]["notes"])
+        self.assertEqual(captured["resolution_reason"], "user_supplied_official_url_accepted")
+
+    async def test_blocked_homepage_without_search_confirmation_still_needs_review(self):
+        verifier = OfficialIdentityVerifier(
+            searcher=FakeSearcher([SearchSource("https://unrelated.example/attio", "Attio review")]),
+            fetcher=BlockedFetcher(),
+        )
+        result = await verifier({
+            "submitted_input": "Attio",
+            "verification_homepage_url": "https://attio.com/",
+        })
+        self.assertIsNone(result)
+
+    def test_edge_cleanup_keeps_closing_bracket(self):
+        from oauth_investigation_api.worker.official_identity import clean_application_name
+        self.assertEqual(clean_application_name("X (formerly Twitter)"), "X (formerly Twitter)")
+        self.assertEqual(clean_application_name("  Zoom!  "), "Zoom")
 
     async def test_strict_verification_still_wins_when_it_succeeds(self):
         searcher = FakeSearcher([SearchSource("https://verified-app.example/", "Verified App")])

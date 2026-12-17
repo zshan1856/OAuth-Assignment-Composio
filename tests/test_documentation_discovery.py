@@ -306,16 +306,15 @@ class DocumentationDiscoveryExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.source_count, 5)
-        self.assertEqual(len(fetcher.urls), min(MAX_SOURCE_PAGES, 5))
+        # The fixture pages are short, so the sibling docs hosts are probed too
+        # (they fail here and add no sources); everything else stays on the root host.
+        probes = {"https://docs.example.test/", "https://developer.example.test/"}
+        core = [(url, allow) for url, allow in zip(fetcher.urls, fetcher.redirect_allowlists) if url not in probes]
+        self.assertEqual(set(fetcher.urls) - {url for url, _ in core}, probes)
+        self.assertEqual(len(core), min(MAX_SOURCE_PAGES, 5))
         self.assertEqual(len({id(item) for item in fetcher.budgets}), 1)
-        self.assertEqual(
-            fetcher.urls[1],
-            "https://developers.example.test/reference/v2/oauth/setup",
-        )
-        self.assertTrue(all(
-            item == frozenset({"developers.example.test"})
-            for item in fetcher.redirect_allowlists
-        ))
+        self.assertEqual(core[1][0], "https://developers.example.test/reference/v2/oauth/setup")
+        self.assertTrue(all(allow == frozenset({"developers.example.test"}) for _, allow in core))
         self.assertEqual(persisted["blocked"], False)
         self.assertEqual(persisted["output"]["contract_version"], "documentation_discovery.output.v1")
         self.assertEqual(len(agent_calls), 1)
@@ -538,6 +537,68 @@ class DocumentationResearchTests(unittest.IsolatedAsyncioTestCase):
         )
         excerpt = _select_bounded_excerpt(text)
         self.assertIn("GitHub.com will reject authorization requests", excerpt)
+
+
+class DocsSubdomainProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_landing_page_falls_through_to_docs_subdomain(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            SourceFetchBudget, _RetrievedSource,
+        )
+        long_text = ("OAuth 2.0 authorization code flow with PKCE. Scopes tweet.read and users.read. " * 20)
+        docs_html = (
+            "<html><head><title>X API docs</title></head><body><p>" + long_text
+            + '</p><a href="/fundamentals/authentication/oauth-2-0/authorization-code">OAuth 2.0</a></body></html>'
+        ).encode()
+        fetched: list[str] = []
+
+        async def fetcher(url, *, budget, allowed_redirect_hosts=None):
+            fetched.append(url)
+            if url.startswith("https://docs.x.com/"):
+                return response(url, body=docs_html)
+            raise WorkerFetchError("http_status_blocked")
+
+        stage = DocumentationDiscoveryStage(object(), fetcher=fetcher)
+        shell = _RetrievedSource(
+            source_id=uuid4(), url="https://developer.x.com/", title="X Developer Platform",
+            category="developer_overview", relevance="high", retrieval_status="retrieved",
+            http_status=200, content_type="text/html", canonical_url=None, retrieved_at=None,
+            content_hash="a", excerpt="X Developer Platform", discovery_method="test",
+        )
+        sources = [shell]
+        notes: list[str] = []
+        await stage._probe_docs_subdomains(
+            {"canonical_domain": "x.com"}, sources, SourceFetchBudget(), "developer.x.com", notes,
+        )
+        urls = [item.url for item in sources]
+        self.assertIn("https://docs.x.com/", urls)
+        self.assertIn("https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code", urls)
+        self.assertNotIn("https://developer.x.com/", fetched)  # the starting host is not re-fetched
+        self.assertTrue(any("docs.x.com" in note for note in notes))
+
+    async def test_substantial_pages_skip_the_probe(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            SourceFetchBudget, _RetrievedSource,
+        )
+        fetched: list[str] = []
+
+        async def fetcher(url, *, budget, allowed_redirect_hosts=None):
+            fetched.append(url)
+            raise WorkerFetchError("unexpected")
+
+        stage = DocumentationDiscoveryStage(object(), fetcher=fetcher)
+        sources = [
+            _RetrievedSource(
+                source_id=uuid4(), url=f"https://example.test/docs/{i}", title="Docs",
+                category="oauth_setup", relevance="high", retrieval_status="retrieved",
+                http_status=200, content_type="text/html", canonical_url=None, retrieved_at=None,
+                content_hash=str(i), excerpt="x" * 2000, discovery_method="test",
+            )
+            for i in range(2)
+        ]
+        await stage._probe_docs_subdomains(
+            {"canonical_domain": "example.test"}, sources, SourceFetchBudget(), "example.test", [],
+        )
+        self.assertEqual(fetched, [])
 
 
 class SourceDedupeTests(unittest.TestCase):
