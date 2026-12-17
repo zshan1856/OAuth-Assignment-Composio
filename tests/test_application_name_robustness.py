@@ -31,3 +31,19 @@ class ApplicationNameRobustnessTests(unittest.TestCase):
         self.assertEqual(display_application_name("https://zoom.us", None, "zoom.us"), "Zoom")
         self.assertEqual(display_application_name("!!!", "Notion", "notion.so"), "Notion")
         self.assertEqual(display_application_name("", None, "example.com"), "Example")
+
+
+class SubmittedUrlConflictTests(unittest.TestCase):
+    def test_app_on_another_domain_conflicts_with_submitted_url(self):
+        from oauth_investigation_api.worker.application_resolution import _app_matches_submitted_url
+        zoom = {"requested_url": "https://zoom.us/", "final_url": "https://www.zoom.com/", "final_host": "www.zoom.com"}
+        self.assertFalse(_app_matches_submitted_url("slack.com", zoom))
+        self.assertTrue(_app_matches_submitted_url("zoom.us", zoom))
+        self.assertTrue(_app_matches_submitted_url("zoom.com", zoom))
+
+    def test_redirects_subdomains_and_missing_url_still_match(self):
+        from oauth_investigation_api.worker.application_resolution import _app_matches_submitted_url
+        sf = {"requested_url": "https://www.salesforce.com/in/", "final_host": "www.salesforce.com"}
+        self.assertTrue(_app_matches_submitted_url("salesforce.com", sf))
+        self.assertTrue(_app_matches_submitted_url("attio.com", {"requested_url": "https://attio.com/", "reachable": False}))
+        self.assertTrue(_app_matches_submitted_url("slack.com", None))

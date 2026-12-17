@@ -41,6 +41,7 @@ MAX_TOTAL_SOURCES = MAX_SOURCE_PAGES + MAX_RESEARCH_PAGES + MAX_GAP_PAGES + 2 + 
 THIN_PAGE_CHARS = 600  # visible text below this is treated as an empty shell page
 DOCS_SUBDOMAIN_PREFIXES = ("docs", "developer", "developers")
 MAX_SUBDOMAIN_LINKS = 4
+LLMS_TXT_KEYWORDS = re.compile(r"oauth|authenticat|authoriz|scope|token|app-?(?:review|registration|listing)", re.IGNORECASE)
 MAX_EXCERPT_CHARS = 12000
 MAX_AGENT_EXCERPT_CHARS = 2500
 RESEARCH_FETCH_BUDGET_SECONDS = 150.0
@@ -388,6 +389,31 @@ def _dedupe_sources(sources: list["_RetrievedSource"]) -> list["_RetrievedSource
     return kept
 
 
+def _scenario_description(scenario_input: Any) -> str | None:
+    value = scenario_input.get("description") if isinstance(scenario_input, dict) else None
+    if not isinstance(value, str):
+        return None
+    value = " ".join(value.split())[:300]
+    return value or None
+
+
+def _research_intents(snapshot: dict[str, Any]) -> tuple[str, ...]:
+    """Base intents plus one for the developer's own use case.
+
+    "Upload videos" needs TikTok's Content Posting API, not just Login Kit; a
+    search phrased around the scenario finds the product-specific API and its
+    permission and audit rules.
+    """
+    description = snapshot.get("scenario_description")
+    if not isinstance(description, str) or not description.strip():
+        return RESEARCH_INTENTS
+    return (
+        *RESEARCH_INTENTS,
+        "official API, OAuth scopes or permissions, and any app review or audit needed for this use case: "
+        + description.strip(),
+    )
+
+
 def _research_score(url: str, title: str) -> int:
     text = f"{url} {title}"
     return sum(weight for pattern, weight in _RESEARCH_SIGNALS if pattern.search(text))
@@ -678,7 +704,7 @@ class DocumentationDiscoveryStage:
         if self.searcher is not None:
             await self._research(
                 snapshot, sources, budget, trusted_host,
-                intents=RESEARCH_INTENTS, max_pages=MAX_RESEARCH_PAGES,
+                intents=_research_intents(snapshot), max_pages=MAX_RESEARCH_PAGES,
                 discovery_method="official_docs_search", notes=research_notes,
             )
             await self._fetch_discovery_metadata(snapshot, sources, budget, trusted_host)
@@ -899,19 +925,57 @@ class DocumentationDiscoveryStage:
                 continue
             sources.append(root)
             added = 1
-            if root.page is not None:
-                for link in _discover_links(root.page, root.final_url or root.url, host)[:MAX_SUBDOMAIN_LINKS]:
-                    if link.url in known or len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
-                        continue
-                    known.add(link.url)
-                    sources.append(await self._retrieve(
-                        link.url, category_hint=link.category, relevance=link.relevance,
-                        discovery_method="official_docs_subdomain", budget=budget,
-                        trusted_host=host, fallback_title=link.label,
-                    ))
-                    added += 1
+            links = _discover_links(root.page, root.final_url or root.url, host) if root.page else []
+            targets = [(link.url, link.category, link.relevance, link.label) for link in links]
+            if len(targets) < 2:
+                # Docs sites that render their navigation with JavaScript often
+                # publish an llms.txt index of every page (Mintlify, GitBook).
+                targets += [
+                    (url, None, "high", None) for url in await self._llms_txt_links(host, budget)
+                ]
+            for url, category, relevance, label in targets[:MAX_SUBDOMAIN_LINKS]:
+                if url in known or len(sources) >= MAX_TOTAL_SOURCES or budget.remaining() <= 0:
+                    continue
+                known.add(url)
+                sources.append(await self._retrieve(
+                    url, category_hint=category, relevance=relevance,
+                    discovery_method="official_docs_subdomain", budget=budget,
+                    trusted_host=host, fallback_title=label,
+                ))
+                added += 1
             notes.append(f"{added} page(s) added from {host}.")
             return
+
+    async def _llms_txt_links(self, host: str, budget: SourceFetchBudget) -> list[str]:
+        """OAuth-related page URLs on this host listed in its /llms.txt index."""
+        try:
+            response = await self.fetcher(
+                f"https://{host}/llms.txt", budget=budget,
+                allowed_redirect_hosts=frozenset({host}),
+            )
+        except (WorkerFetchError, ValueError, OSError, asyncio.TimeoutError):
+            return []
+        if not 200 <= response.status_code < 300 or not response.body:
+            return []
+        text = response.body[:MAX_PARSED_BYTES].decode("utf-8", errors="ignore")
+        picked: list[str] = []
+        for match in re.finditer(r"https://[^\s)\]>\"']+", text):
+            url = match.group(0).rstrip(".,")
+            try:
+                parsed = urlsplit(url)
+            except ValueError:
+                continue
+            if parsed.path.endswith(".md") and not parsed.query and not parsed.fragment:
+                # llms.txt points at Markdown twins; the HTML page has no suffix.
+                url = url[:-3]
+                parsed = urlsplit(url)
+            if (parsed.hostname or "").lower() != host or url in picked:
+                continue
+            if LLMS_TXT_KEYWORDS.search(parsed.path):
+                picked.append(url)
+        # Prefer OAuth pages over general auth/token pages.
+        picked.sort(key=lambda url: 0 if "oauth" in url.lower() else 1)
+        return picked[:MAX_SUBDOMAIN_LINKS]
 
     async def _fetch_discovery_metadata(
         self,
@@ -1122,7 +1186,8 @@ class DocumentationDiscoveryStage:
             row = connection.execute(
                 """
                 SELECT r.investigation_id,r.execution_mode,i.application_id,
-                       a.canonical_name,a.canonical_domain,a.developer_url,a.metadata
+                       a.canonical_name,a.canonical_domain,a.developer_url,a.metadata,
+                       i.scenario_input
                 FROM private.oauth_investigation_runs r
                 JOIN private.oauth_investigations i ON i.id=r.investigation_id
                 LEFT JOIN private.oauth_applications a ON a.id=i.application_id
@@ -1133,7 +1198,7 @@ class DocumentationDiscoveryStage:
             ).fetchone()
             if row is None:
                 raise DocumentationDiscoveryError("The leased investigation run was not found.")
-            investigation_id, execution_mode, application_id, canonical_name, canonical_domain, developer_url, app_metadata = row
+            investigation_id, execution_mode, application_id, canonical_name, canonical_domain, developer_url, app_metadata, scenario_input = row
             if application_id is None or canonical_name is None:
                 raise DocumentationDiscoveryError("Application Resolution must complete before Documentation Discovery.")
             metadata = _json_object(app_metadata)
@@ -1250,6 +1315,7 @@ class DocumentationDiscoveryStage:
                 "investigation_id": UUID(str(investigation_id)),
                 "execution_mode": execution_mode,
                 "trace_id": trace_id,
+                "scenario_description": _scenario_description(scenario_input),
             }
             return snapshot, stage_run_id, attempt_number, started_at, started_event_id, None
 

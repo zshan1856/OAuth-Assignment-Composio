@@ -85,6 +85,38 @@ def normalize_application_name(value: str) -> str:
     return _NAME_SPACE.sub(" ", value.strip()).casefold()
 
 
+def _bare_host(host: Any) -> str:
+    host = str(host or "").casefold().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def _app_matches_submitted_url(app_domain: Any, fetch_observation: dict[str, Any] | None) -> bool:
+    """True unless the user gave a URL and the app lives on an unrelated domain.
+
+    The submitted host and the host it redirects to both count, and a parent or
+    subdomain relationship is a match (salesforce.com/in -> www.salesforce.com).
+    """
+    if not isinstance(fetch_observation, dict):
+        return True
+    submitted = []
+    for key in ("requested_url", "final_url"):
+        value = fetch_observation.get(key)
+        if isinstance(value, str) and value:
+            try:
+                submitted.append(_bare_host(urlsplit(value).hostname))
+            except ValueError:
+                continue
+    submitted.append(_bare_host(fetch_observation.get("final_host")))
+    submitted = [host for host in submitted if host]
+    domain = _bare_host(app_domain)
+    if not submitted or not domain:
+        return True
+    return any(
+        host == domain or host.endswith("." + domain) or domain.endswith("." + host)
+        for host in submitted
+    )
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -825,6 +857,22 @@ class ApplicationResolutionStage:
                 resolution_reason = "conflicting_identity_evidence"
             else:
                 resolution_reason = "insufficient_identity_evidence"
+
+            if (
+                application_id is not None
+                and selected_choice is None
+                and not _app_matches_submitted_url(
+                    self._canonical_application(connection, application_id).get("canonical_domain"),
+                    fetch_observation,
+                )
+            ):
+                # The typed name picked an app on a different site than the
+                # official URL the user gave ("Slack" + zoom.us). The URL is the
+                # identity, so never publish a guide for the other app silently.
+                application_id = None
+                resolution_method = None
+                identity_evidence = []
+                resolution_reason = "conflicting_identity_evidence"
 
             if application_id is not None:
                 current = connection.execute(

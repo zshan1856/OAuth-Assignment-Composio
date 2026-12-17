@@ -601,6 +601,51 @@ class DocsSubdomainProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fetched, [])
 
 
+class ScenarioAndLlmsTxtTests(unittest.IsolatedAsyncioTestCase):
+    def test_scenario_adds_one_use_case_search(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            RESEARCH_INTENTS, _research_intents, _scenario_description,
+        )
+        self.assertEqual(_research_intents({}), RESEARCH_INTENTS)
+        description = _scenario_description({"description": "  Let creators upload\nvideos  "})
+        intents = _research_intents({"scenario_description": description})
+        self.assertEqual(len(intents), len(RESEARCH_INTENTS) + 1)
+        self.assertTrue(intents[-1].endswith("Let creators upload videos"))
+        self.assertIsNone(_scenario_description({"description": ""}))
+
+    async def test_llms_txt_supplies_links_when_docs_root_has_none(self):
+        from oauth_investigation_api.worker.documentation_discovery import (
+            SourceFetchBudget, _RetrievedSource,
+        )
+        long_text = "Attio REST API documentation for developers. " * 30
+        root_html = ("<html><head><title>Attio Docs</title></head><body><p>" + long_text + "</p></body></html>").encode()
+        llms = (
+            "# Attio\n- [Connect an app through OAuth](https://docs.attio.com/rest-api/tutorials/connect-an-app-through-oauth.md)\n"
+            "- [Pricing](https://docs.attio.com/pricing)\n- [Other](https://evil.test/oauth)\n"
+        ).encode()
+
+        async def fetcher(url, *, budget, allowed_redirect_hosts=None):
+            if url == "https://docs.attio.com/llms.txt":
+                return WorkerFetchResult(
+                    requested_url=url, final_url=url, status_code=200,
+                    headers={"content-type": "text/plain"}, body=llms, redirects_followed=0,
+                )
+            if url.startswith("https://docs.attio.com/"):
+                return response(url, body=root_html)
+            raise WorkerFetchError("http_status_blocked")
+
+        stage = DocumentationDiscoveryStage(object(), fetcher=fetcher)
+        sources: list = []
+        await stage._probe_docs_subdomains(
+            {"canonical_domain": "attio.com"}, sources, SourceFetchBudget(), "attio.com", [],
+        )
+        urls = [item.url for item in sources]
+        self.assertIn("https://docs.attio.com/", urls)
+        self.assertIn("https://docs.attio.com/rest-api/tutorials/connect-an-app-through-oauth", urls)
+        self.assertNotIn("https://docs.attio.com/pricing", urls)
+        self.assertFalse(any("evil.test" in url for url in urls))
+
+
 class SourceDedupeTests(unittest.TestCase):
     def _source(self, url: str, content_hash: str | None, title: str = "Page"):
         from oauth_investigation_api.worker.documentation_discovery import _RetrievedSource
